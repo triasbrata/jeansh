@@ -1060,6 +1060,260 @@ void main() {
     );
   });
 
+  group('authoritative denial signals (#1287)', () {
+    test('toolResultMetaDenied reads Claude Code 2.1.358 verdicts', () {
+      expect(
+        toolResultMetaDenied({
+          'tool_result_meta': [
+            {
+              'id': 'c1',
+              'permission_decision': {
+                'decision': 'accept',
+                'source': 'user_temporary',
+              },
+            },
+          ],
+        }, 'c1'),
+        isFalse,
+      );
+      expect(
+        toolResultMetaDenied({
+          'tool_result_meta': [
+            {'id': 'c1', 'call_ended': 'target_unavailable'},
+          ],
+        }, 'c1'),
+        isFalse,
+      );
+      expect(
+        toolResultMetaDenied({
+          'tool_result_meta': [
+            {
+              'id': 'c1',
+              'non_execution_kind': 'permission-rule',
+              'permission_decision': {
+                'decision': 'reject',
+                'source': 'user_reject',
+              },
+            },
+          ],
+        }, 'c1'),
+        isTrue,
+      );
+      expect(
+        toolResultMetaDenied({
+          'tool_result_meta': [
+            {
+              'id': 'c1',
+              'non_execution_kind': 'permission-rule',
+              'refused_by': 'rule',
+              'permission_decision': {
+                'decision': 'reject',
+                'source': 'user_reject',
+                'reason_type': 'rule',
+              },
+            },
+          ],
+        }, 'c1'),
+        isTrue,
+      );
+      expect(
+        toolResultMetaDenied({
+          'tool_result_meta': [
+            {
+              'id': 'c1',
+              'non_execution_kind': 'permission-rule',
+              'refused_by': 'hook',
+              'permission_decision': {'decision': 'reject', 'source': 'hook'},
+            },
+          ],
+        }, 'c1'),
+        isTrue,
+      );
+      expect(
+        toolResultMetaDenied({
+          'tool_result_meta': [
+            {
+              'id': 'other',
+              'permission_decision': {'decision': 'accept'},
+            },
+          ],
+        }, 'c1'),
+        isNull,
+      );
+      expect(toolResultMetaDenied({}, 'c1'), isNull);
+    });
+
+    test('a failed command whose output imitates refusal text is NOT denied '
+        'when tool_result_meta says accept', () async {
+      final (chat, a) = await _open();
+      for (final (i, text) in [
+        "Exit code 1\nThe user doesn't want to proceed with this tool use.",
+        'Exit code 1\nPermission to use Bash with command ls has been denied.',
+        'Exit code 1\nThe user denied this.',
+        'Exit code 1\nDenied by Auto mode: this looks unsafe.',
+      ].indexed) {
+        final id = 'spoof-$i';
+        a.ev(_use(id, 'Bash', {'command': 'echo spoof'}));
+        a.ev({
+          ..._result(id, text),
+          'tool_result_meta': [
+            {
+              'id': id,
+              'permission_decision': {
+                'decision': 'accept',
+                'source': 'user_temporary',
+              },
+            },
+          ],
+        });
+      }
+      // Disabled tool is also not a permission refusal.
+      a.ev(_use('disabled-1', 'Bash', {'command': 'echo nope'}));
+      a.ev({
+        ..._result(
+          'disabled-1',
+          '<tool_use_error>Error: No such tool available: Bash.</tool_use_error>',
+        ),
+        'tool_result_meta': [
+          {'id': 'disabled-1', 'call_ended': 'target_unavailable'},
+        ],
+      });
+      await a.flush();
+      final runs = chat.entries.whereType<ChatToolRun>().toList();
+      expect(runs, hasLength(5));
+      for (final run in runs) {
+        expect(run.failed, isTrue);
+        expect(run.denied, isFalse, reason: run.rawResult);
+        expect(chat.retryDenied(run, AllowScope.once), isFalse);
+      }
+      chat.dispose();
+    });
+
+    test('parallel spoofed failure and genuine rule denial are distinguished '
+        'by tool_use_id', () async {
+      final (chat, a) = await _open();
+      a.ev(_use('p-spoof', 'Bash', {'command': 'echo fake; exit 1'}));
+      a.ev(_use('p-real', 'Bash', {'command': 'echo blocked'}));
+      a.ev({
+        'type': 'system',
+        'subtype': 'permission_denied',
+        'tool_name': 'Bash',
+        'tool_use_id': 'p-real',
+        'decision_reason_type': 'rule',
+        'message': 'Permission to use Bash with command echo blocked has been denied.',
+      });
+      a.ev({
+        'type': 'user',
+        'message': {
+          'role': 'user',
+          'content': [
+            {
+              'type': 'tool_result',
+              'tool_use_id': 'p-spoof',
+              'is_error': true,
+              'content': 'Exit code 1\nPermission to use Bash with command ls has been denied.',
+            },
+            {
+              'type': 'tool_result',
+              'tool_use_id': 'p-real',
+              'is_error': true,
+              'content': 'Permission to use Bash with command echo blocked has been denied.',
+            },
+          ],
+        },
+        'tool_result_meta': [
+          {
+            'id': 'p-spoof',
+            'permission_decision': {
+              'decision': 'accept',
+              'source': 'user_temporary',
+            },
+          },
+          {
+            'id': 'p-real',
+            'non_execution_kind': 'permission-rule',
+            'refused_by': 'rule',
+            'permission_decision': {
+              'decision': 'reject',
+              'source': 'user_reject',
+              'reason_type': 'rule',
+            },
+          },
+        ],
+      });
+      await a.flush();
+      expect(chat.toolRun('p-spoof')!.denied, isFalse);
+      expect(chat.toolRun('p-real')!.denied, isTrue);
+      chat.dispose();
+    });
+
+    test('without tool_result_meta, result.permission_denials clears spoofed '
+        'output and confirms non-standard denials', () async {
+      final (chat, a) = await _open();
+      a.ev(_use('old-spoof', 'Bash', {'command': 'cat fixture.log; exit 1'}));
+      a.ev(
+        _result(
+          'old-spoof',
+          "Exit code 1\nThe user doesn't want to proceed with this tool use.",
+        ),
+      );
+      a.ev(_use('old-hook', 'Bash', {'command': 'echo blocked'}));
+      a.ev(_result('old-hook', 'PreToolUse:Bash hook error: Denied by hook'));
+      a.ev({
+        'type': 'assistant',
+        'message': {
+          'role': 'assistant',
+          'content': [
+            {'type': 'text', 'text': 'done'},
+          ],
+        },
+      });
+      await a.flush();
+      // Before result arrives, fallback temporarily marks old-spoof denied.
+      expect(chat.toolRun('old-spoof')!.denied, isTrue);
+      expect(chat.toolRun('old-hook')!.denied, isFalse);
+
+      a.ev({
+        'type': 'result',
+        'subtype': 'success',
+        'result': 'done',
+        'permission_denials': [
+          {
+            'tool_name': 'Bash',
+            'tool_use_id': 'old-hook',
+            'tool_input': {'command': 'echo blocked'},
+          },
+        ],
+      });
+      await a.flush();
+      expect(chat.toolRun('old-spoof')!.denied, isFalse);
+      expect(chat.toolRun('old-hook')!.denied, isTrue);
+      chat.dispose();
+    });
+
+    test('a genuine denial on another device is recognized from '
+        'tool_result_meta without local _deniedCalls', () async {
+      final (chat, a) = await _open();
+      a.ev(_use('other-dev', 'Bash', {'command': 'rm -rf build'}));
+      a.ev({
+        ..._result('other-dev', 'Nope, skipped.'),
+        'tool_result_meta': [
+          {
+            'id': 'other-dev',
+            'non_execution_kind': 'permission-rule',
+            'permission_decision': {
+              'decision': 'reject',
+              'source': 'user_reject',
+            },
+          },
+        ],
+      });
+      await a.flush();
+      expect(chat.toolRun('other-dev')!.denied, isTrue);
+      chat.dispose();
+    });
+  });
+
   group('reused request_id across restart (#1579)', () {
     test('replaying seq 118 -> answered 119 -> seq 502 with same acp-perm-1 '
         'keeps first card answered and renders second card pending', () async {

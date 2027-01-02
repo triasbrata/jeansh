@@ -246,9 +246,43 @@ List<Map<String, Object?>>? updatesFor(
   ];
 }
 
-/// Whether a failed tool result is a refusal: the user's Deny, a permission
-/// rule, or Auto mode's classifier, rather than an error of the tool itself
-/// (a shell's own "Permission denied" is not one).
+/// Structured permission verdict carried by Claude Code 2.1.358+ (and
+/// jeansh-agent's own HTTP/ACP backends) in a `user` event's
+/// `tool_result_meta` array for [toolUseId].
+///
+/// Command stdout/stderr cannot write this field. Returns:
+/// - `true` when the CLI/relay explicitly refused the call
+///   (`permission_decision.decision == 'reject'` or
+///   `non_execution_kind == 'permission-rule'`).
+/// - `false` when the CLI/relay explicitly reported a non-refusal verdict
+///   (`permission_decision.decision == 'accept'`, or `call_ended` such as
+///   `target_unavailable` for a disabled tool).
+/// - `null` when [ev] carries no `tool_result_meta` verdict for [toolUseId]
+///   (e.g. older Claude Code CLIs or transcripts read from disk).
+bool? toolResultMetaDenied(Map<String, dynamic> ev, String toolUseId) {
+  final raw = ev['tool_result_meta'];
+  if (raw is! List) return null;
+  for (final item in raw) {
+    if (item is! Map || item['id'] != toolUseId) continue;
+    final decision = item['permission_decision'];
+    if (decision is Map) {
+      final d = decision['decision'];
+      if (d == 'reject') return true;
+      if (d == 'accept') return false;
+    }
+    if (item['non_execution_kind'] == 'permission-rule') return true;
+    if (item['call_ended'] != null) return false;
+    return null;
+  }
+  return null;
+}
+
+/// Text fallback for whether a failed tool result is a refusal: the user's
+/// Deny, a permission rule, or Auto mode's classifier, rather than an error of
+/// the tool itself (a shell's own "Permission denied" is not one).
+///
+/// Only used when neither this device's deny record, a CLI/relay denial event,
+/// nor [toolResultMetaDenied] gives an authoritative verdict.
 bool looksDenied(String result) {
   final t = result.toLowerCase();
   return t.contains("doesn't want to proceed") ||

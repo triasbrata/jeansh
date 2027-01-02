@@ -58,8 +58,9 @@ type acpPermOption struct {
 }
 
 type acpPendingPerm struct {
-	rpcID   json.RawMessage
-	options []acpPermOption
+	rpcID     json.RawMessage
+	options   []acpPermOption
+	toolUseID string
 }
 
 type acpToolState struct {
@@ -78,6 +79,7 @@ type acpToolState struct {
 	bgTaskID      string
 	parts         []string
 	rawOutput     json.RawMessage
+	permMeta      []map[string]any
 }
 
 type acpTurnUsage struct {
@@ -1123,6 +1125,11 @@ func (b *ACPBackend) AnswerPermission(line []byte) bool {
 	// Always reply allow_once / reject_once to `agy acp`: Wren owns the narrow
 	// remembered rules (per-agent and per-project) and auto-approves matches.
 	optionID := pickACPPermissionOption(perm.options, allow, false)
+	if allow {
+		b.recordPermMeta(perm.toolUseID, true, "user_temporary")
+	} else {
+		b.recordPermMeta(perm.toolUseID, false, "user_reject")
+	}
 
 	err := client.Respond(perm.rpcID, map[string]any{
 		"outcome": map[string]any{
@@ -1769,6 +1776,7 @@ func (b *ACPBackend) onRequest(id json.RawMessage, method string, params json.Ra
 	// and `wren-history`) so users only see Wren's own AdeDbCard gate,
 	// matching Claude's `--allowedTools mcp__jeansh-db mcp__wren-history`.
 	if isBuiltinWrenMCPTool(toolName) {
+		b.recordPermMeta(req.ToolCall.ToolCallID, true, "config")
 		if client, _ := b.activeClient(); client != nil {
 			optionID := pickACPPermissionOption(req.Options, true, false)
 			_ = client.Respond(id, map[string]any{
@@ -1784,6 +1792,7 @@ func (b *ACPBackend) onRequest(id json.RawMessage, method string, params json.Ra
 	// Check remembered per-agent and per-project allow rules before interrupting
 	// the user with a `can_use_tool` permission card.
 	if rule, dest, matched := b.matchRemembered(toolName, input); matched {
+		b.recordPermMeta(req.ToolCall.ToolCallID, true, "config")
 		if client, _ := b.activeClient(); client != nil {
 			optionID := pickACPPermissionOption(req.Options, true, false)
 			_ = client.Respond(id, map[string]any{
@@ -1807,8 +1816,9 @@ func (b *ACPBackend) onRequest(id json.RawMessage, method string, params json.Ra
 	reqID := b.nextID("perm", &b.permSeq)
 	b.mu.Lock()
 	b.pendingPerms[reqID] = acpPendingPerm{
-		rpcID:   append(json.RawMessage(nil), id...),
-		options: append([]acpPermOption(nil), req.Options...),
+		rpcID:     append(json.RawMessage(nil), id...),
+		options:   append([]acpPermOption(nil), req.Options...),
+		toolUseID: req.ToolCall.ToolCallID,
 	}
 	b.mu.Unlock()
 
@@ -1864,6 +1874,7 @@ func (b *ACPBackend) handleToolCall(raw json.RawMessage) {
 	var resultRaw json.RawMessage
 	var resultName string
 	var resultInput map[string]any
+	var resultPermMeta []map[string]any
 	var isErr bool
 	var sid, model string
 	var taskEvents []acpTaskEvent
@@ -1917,6 +1928,7 @@ func (b *ACPBackend) handleToolCall(raw json.RawMessage) {
 		resultRaw = append(json.RawMessage(nil), st.rawOutput...)
 		resultName = st.name
 		resultInput = st.input
+		resultPermMeta = st.permMeta
 		if st.isManageKill && !isErr {
 			b.lastManageKillAt = b.timeNow()
 		}
@@ -1935,7 +1947,7 @@ func (b *ACPBackend) handleToolCall(raw json.RawMessage) {
 		b.observeSubAgentToolStart(toolName, input)
 	}
 	if emitResult {
-		b.emitToolResult(sid, tc.ToolCallID, resultText, isErr)
+		b.emitToolResult(sid, tc.ToolCallID, resultText, isErr, resultPermMeta)
 		b.observeSubAgentToolResult(sid, tc.ToolCallID, resultName, resultInput, resultText, resultRaw, isErr)
 	}
 	if len(taskEvents) > 0 {
@@ -1959,6 +1971,7 @@ func (b *ACPBackend) handleToolCallUpdate(raw json.RawMessage) {
 	var resultRaw json.RawMessage
 	var resultName string
 	var resultInput map[string]any
+	var resultPermMeta []map[string]any
 	var isErr bool
 	var completeSched bool
 	var completeSchedCancelled bool
@@ -2034,6 +2047,7 @@ func (b *ACPBackend) handleToolCallUpdate(raw json.RawMessage) {
 			resultRaw = append(json.RawMessage(nil), st.rawOutput...)
 			resultName = st.name
 			resultInput = st.input
+			resultPermMeta = st.permMeta
 			if st.isManageKill && !isErr {
 				b.lastManageKillAt = b.timeNow()
 			}
@@ -2060,7 +2074,7 @@ func (b *ACPBackend) handleToolCallUpdate(raw json.RawMessage) {
 		b.observeSubAgentToolStart(startName, startInput)
 	}
 	if emitResult {
-		b.emitToolResult(sid, upd.ToolCallID, resultText, isErr)
+		b.emitToolResult(sid, upd.ToolCallID, resultText, isErr, resultPermMeta)
 		b.observeSubAgentToolResult(sid, upd.ToolCallID, resultName, resultInput, resultText, resultRaw, isErr)
 	}
 	if len(taskEvents) > 0 {
@@ -2151,7 +2165,7 @@ func (b *ACPBackend) promoteOpenSchedulesToBackground() {
 	}
 	b.mu.Unlock()
 	for _, p := range list {
-		b.emitToolResult(p.sid, p.id, p.text, false)
+		b.emitToolResult(p.sid, p.id, p.text, false, nil)
 	}
 }
 
@@ -2500,8 +2514,26 @@ func (b *ACPBackend) emitToolUse(sid, model, id, name string, input map[string]a
 	})
 }
 
-func (b *ACPBackend) emitToolResult(sid, toolUseID, content string, isErr bool) {
-	b.emitJSON(map[string]any{
+func (b *ACPBackend) recordPermMeta(toolUseID string, accepted bool, source string) {
+	if toolUseID == "" {
+		return
+	}
+	meta := toolResultMetaEntry(toolUseID, accepted, source, "", "")
+	b.mu.Lock()
+	if b.tools == nil {
+		b.tools = make(map[string]*acpToolState)
+	}
+	st := b.tools[toolUseID]
+	if st == nil {
+		st = &acpToolState{id: toolUseID}
+		b.tools[toolUseID] = st
+	}
+	st.permMeta = meta
+	b.mu.Unlock()
+}
+
+func (b *ACPBackend) emitToolResult(sid, toolUseID, content string, isErr bool, meta []map[string]any) {
+	ev := map[string]any{
 		"type":       "user",
 		"session_id": sid,
 		"message": map[string]any{
@@ -2515,7 +2547,11 @@ func (b *ACPBackend) emitToolResult(sid, toolUseID, content string, isErr bool) 
 				},
 			},
 		},
-	})
+	}
+	if len(meta) > 0 {
+		ev["tool_result_meta"] = meta
+	}
+	b.emitJSON(ev)
 }
 
 func (b *ACPBackend) emitStatusLine() {

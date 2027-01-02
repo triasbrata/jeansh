@@ -493,6 +493,53 @@ func TestAgyPermissionsAllowAndDeny(t *testing.T) {
 	}
 }
 
+func TestACPBackendToolResultMeta(t *testing.T) {
+	var emitted []map[string]any
+	b := &ACPBackend{
+		tools: make(map[string]*acpToolState),
+		onEvent: func(ev BackendEvent) {
+			if ev.Kind == BackendEventLine {
+				var m map[string]any
+				if json.Unmarshal(ev.Line, &m) == nil {
+					emitted = append(emitted, m)
+				}
+			}
+		},
+	}
+	b.recordPermMeta("call_allow", true, "user_temporary")
+	b.recordPermMeta("call_deny", false, "user_reject")
+
+	b.handleToolCall(json.RawMessage(`{"toolCallId":"call_allow","name":"run_command","status":"failed","content":[{"type":"content","content":{"type":"text","text":"The user doesn't want to proceed."}}]}`))
+	b.handleToolCall(json.RawMessage(`{"toolCallId":"call_deny","name":"run_command","status":"failed","content":[{"type":"content","content":{"type":"text","text":"Permission denied."}}]}`))
+
+	metaByID := map[string]map[string]any{}
+	for _, ev := range emitted {
+		if raw, ok := ev["tool_result_meta"].([]any); ok {
+			for _, item := range raw {
+				if entry, ok := item.(map[string]any); ok {
+					if id, _ := entry["id"].(string); id != "" {
+						metaByID[id] = entry
+					}
+				}
+			}
+		}
+	}
+	allowPD, _ := metaByID["call_allow"]["permission_decision"].(map[string]any)
+	if allowPD["decision"] != "accept" || allowPD["source"] != "user_temporary" {
+		t.Fatalf("call_allow permission_decision = %#v, want accept/user_temporary", allowPD)
+	}
+	if _, has := metaByID["call_allow"]["non_execution_kind"]; has {
+		t.Fatalf("call_allow unexpectedly set non_execution_kind: %#v", metaByID["call_allow"])
+	}
+	denyPD, _ := metaByID["call_deny"]["permission_decision"].(map[string]any)
+	if denyPD["decision"] != "reject" || denyPD["source"] != "user_reject" {
+		t.Fatalf("call_deny permission_decision = %#v, want reject/user_reject", denyPD)
+	}
+	if metaByID["call_deny"]["non_execution_kind"] != "permission-rule" {
+		t.Fatalf("call_deny non_execution_kind = %#v, want permission-rule", metaByID["call_deny"]["non_execution_kind"])
+	}
+}
+
 func TestAgyControlsModelEffortAndMode(t *testing.T) {
 	r, acpState := newAgyRig(t)
 	r.start("w", "t", "--backend", "agy")
