@@ -416,8 +416,7 @@ func (s *server) deliverOutboxHeadLocked() []byte {
 	s.outboxInFlight = item.ID
 	s.emitRelayLocked(s.outboxEventLocked())
 	s.emitRelayLocked(ev)
-	s.recordLedgerUserLocked(s.seq, rawLine)
-	userSeq := int64(s.seq)
+	userSeq := s.recordLedgerUserLocked(s.seq, rawLine)
 	s.lastActive = time.Now()
 	s.restoreHoldLocked()
 

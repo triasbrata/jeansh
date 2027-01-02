@@ -992,6 +992,8 @@ func pruneHistoryIndexes(tabs []searchTab, allRead bool) {
 				continue
 			}
 			_ = os.Remove(filepath.Join(dir, name))
+			_ = os.Remove(agyTranscriptCachePath(key))
+			_ = os.Remove(agyTranscriptCacheMetaPath(key))
 			lk.Close()
 			_ = os.Remove(lockPath)
 		} else if strings.HasSuffix(name, ".lock") {

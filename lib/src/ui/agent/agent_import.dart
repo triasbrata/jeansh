@@ -3,7 +3,9 @@ import 'package:flutter/material.dart';
 import '../../agent/agent_import.dart';
 import '../../agent/agent_search.dart' show agentAgo;
 import '../../agent/agent_workspaces.dart';
+import '../../agent/workspace.dart' show AgentBackend;
 import '../tui.dart';
+import 'agent_composer.dart' show agentBackendIcon;
 
 /// "Import Claude sessions" (issue #538): pick sessions the host's Claude Code
 /// knows, pick the workspace they go into, and a project is made for each
@@ -68,7 +70,12 @@ class _ImportSessionsDialogState extends State<ImportSessionsDialog> {
   bool _matches(ImportSession s, String q) =>
       q.isEmpty ||
       s.title.toLowerCase().contains(q) ||
-      s.cwd.toLowerCase().contains(q);
+      s.cwd.toLowerCase().contains(q) ||
+      s.backend.toLowerCase().contains(q) ||
+      s.backendLabel.toLowerCase().contains(q);
+
+  bool get _hasMultiBackend =>
+      _all.any((s) => s.backend != AgentBackend.defaultId);
 
   List<ImportSession> get _all => [
     for (final g in _groups ?? const <ImportGroup>[]) ...g.sessions,
@@ -103,8 +110,14 @@ class _ImportSessionsDialogState extends State<ImportSessionsDialog> {
       fullscreen: narrow,
       maxWidth: 640,
       title: switch (_step) {
-        _Step.pick => 'Import Claude sessions · 1 of 2 · Pick sessions',
-        _Step.target => 'Import Claude sessions · 2 of 2 · Into',
+        _Step.pick =>
+          _hasMultiBackend
+              ? 'Import agent sessions · 1 of 2 · Pick sessions'
+              : 'Import Claude sessions · 1 of 2 · Pick sessions',
+        _Step.target =>
+          _hasMultiBackend
+              ? 'Import agent sessions · 2 of 2 · Into'
+              : 'Import Claude sessions · 2 of 2 · Into',
         _Step.running => 'Importing…',
         _Step.done => 'Import',
       },
@@ -182,14 +195,14 @@ class _ImportSessionsDialogState extends State<ImportSessionsDialog> {
     final groups = _groups;
     if (groups == null) {
       return const Center(
-        child: TuiText('Looking for Claude sessions…', tone: TuiTextTone.muted),
+        child: TuiText('Looking for sessions…', tone: TuiTextTone.muted),
       );
     }
     if (groups.isEmpty) {
       return const Align(
         alignment: Alignment.topLeft,
         child: TuiText(
-          'Claude Code has no sessions on this host.',
+          'This host has no sessions to import.',
           tone: TuiTextTone.muted,
         ),
       );
@@ -255,14 +268,30 @@ class _ImportSessionsDialogState extends State<ImportSessionsDialog> {
       key: ValueKey('import-session-${s.sessionId}'),
       value: into != null || _picked.contains(s.sessionId),
       onChanged: into != null ? null : (_) => toggle(),
-      label: [s.title, line, ?more].join(', '),
+      label: [s.title, s.backendLabel, line, ?more].join(', '),
       touch: TermulCards.phone(context),
-      child: TuiRowWords(
-        title: s.title,
-        titleLines: 2,
-        note: line,
-        more: more,
-        muted: into != null,
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Expanded(
+            child: TuiRowWords(
+              title: s.title,
+              titleLines: 2,
+              note: line,
+              more: more,
+              muted: into != null,
+            ),
+          ),
+          const SizedBox(width: 8),
+          TuiBadge(
+            key: ValueKey('import-backend-${s.sessionId}'),
+            label: s.backendLabel,
+            icon: agentBackendIcon(s.backend),
+            tone: s.backend == AgentBackend.agy
+                ? TuiTextTone.accent
+                : TuiTextTone.muted,
+          ),
+        ],
       ),
     );
   }

@@ -110,6 +110,7 @@ type ACPBackend struct {
 	onEvent   BackendEventHandler
 
 	suppressReplay atomic.Bool
+	replay         *acpReplayCollector
 	msgSeq         atomic.Int64
 	permSeq        atomic.Int64
 
@@ -359,7 +360,14 @@ func (b *ACPBackend) Start(resume bool) error {
 		}, &sessRes)
 	}
 
+	var replayCollector *acpReplayCollector
 	if resume && existingSid != "" {
+		if b.s != nil && b.s.dir != "" && !ledgerExists(b.s.dir) {
+			replayCollector = newACPReplayCollector()
+		}
+		b.mu.Lock()
+		b.replay = replayCollector
+		b.mu.Unlock()
 		b.suppressReplay.Store(true)
 		loadCtx, loadCancel := context.WithTimeout(context.Background(), acpInitTimeout)
 		loadErr := client.Call(loadCtx, "session/load", map[string]any{
@@ -369,6 +377,9 @@ func (b *ACPBackend) Start(resume bool) error {
 		}, &sessRes)
 		loadCancel()
 		b.suppressReplay.Store(false)
+		b.mu.Lock()
+		b.replay = nil
+		b.mu.Unlock()
 
 		if loadErr == nil {
 			usedResume = true
@@ -381,6 +392,7 @@ func (b *ACPBackend) Start(resume bool) error {
 			<-client.Done()
 			return formatACPError("session/load", loadErr)
 		} else if isACPSessionNotFound(loadErr) {
+			replayCollector = nil
 			fellBackFrom = existingSid
 			sessRes = sessionResp{}
 			if newErr := callSessionNew(); newErr != nil {
@@ -428,6 +440,40 @@ func (b *ACPBackend) Start(resume bool) error {
 		b.applyConfigOptions(sessRes.ConfigOptions, false)
 	} else {
 		b.applyLegacySessionMeta(sessRes.Modes, sessRes.Models)
+	}
+
+	// If this tab had no ledger yet (newly imported agy session), flush the
+	// official session/load replay turns into ledger.jsonl and advance the agy
+	// delivery watermarks so history/transcript load the prior conversation and
+	// future turns do not re-inject it.
+	if usedResume && b.s != nil && b.s.dir != "" && !ledgerExists(b.s.dir) {
+		if collectorEntries := func() []LedgerEntry {
+			b.mu.Lock()
+			model := b.curModel
+			b.mu.Unlock()
+			if replayCollector == nil {
+				return nil
+			}
+			return replayCollector.toLedgerEntries(actualSid, model)
+		}(); len(collectorEntries) > 0 {
+			for _, e := range collectorEntries {
+				_ = appendLedgerEntry(b.s.dir, e)
+			}
+			lastSeq := collectorEntries[len(collectorEntries)-1].Seq
+			b.s.mu.Lock()
+			if lastSeq > b.s.ledgerSeq {
+				b.s.ledgerSeq = lastSeq
+			}
+			b.s.spoken = true
+			st := m.backendState(b.backendID)
+			if lastSeq > st.DeliveredSeq {
+				st.DeliveredSeq = lastSeq
+			}
+			if lastSeq > st.CompletedSeq {
+				st.CompletedSeq = lastSeq
+			}
+			b.s.mu.Unlock()
+		}
 	}
 
 	// Apply persisted model / effort / permission mode BEFORE any prompt runs.
@@ -1538,16 +1584,22 @@ func (b *ACPBackend) onNotification(method string, params json.RawMessage) {
 			}
 		}
 	case "agent_message_chunk":
-		if suppress {
-			return
-		}
 		var u struct {
-			Content struct {
+			MessageID string `json:"messageId"`
+			Content   struct {
 				Type string `json:"type"`
 				Text string `json:"text"`
 			} `json:"content"`
 		}
 		if json.Unmarshal(env.Update, &u) == nil && u.Content.Type == "text" && u.Content.Text != "" {
+			if suppress {
+				b.mu.Lock()
+				if b.replay != nil {
+					b.replay.addAgentText(u.Content.Text, u.MessageID)
+				}
+				b.mu.Unlock()
+				return
+			}
 			b.promoteOpenSchedulesToBackground()
 			b.mu.Lock()
 			b.cancelBgIdleTimerLocked()
@@ -1578,16 +1630,43 @@ func (b *ACPBackend) onNotification(method string, params json.RawMessage) {
 				b.mu.Unlock()
 			}
 		}
-	case "user_message_chunk", "agent_thought_chunk", "plan":
-		// Replayed user chunks, thinking chunks, and plan summaries are ignored.
+	case "user_message_chunk":
+		if suppress {
+			var u struct {
+				Content struct {
+					Type string `json:"type"`
+					Text string `json:"text"`
+				} `json:"content"`
+			}
+			if json.Unmarshal(env.Update, &u) == nil && u.Content.Type == "text" && u.Content.Text != "" {
+				b.mu.Lock()
+				if b.replay != nil {
+					b.replay.addUserText(u.Content.Text)
+				}
+				b.mu.Unlock()
+			}
+		}
+		return
+	case "agent_thought_chunk", "plan":
+		// Thinking chunks and plan summaries are ignored.
 		return
 	case "tool_call":
 		if suppress {
+			b.mu.Lock()
+			if b.replay != nil {
+				b.replay.addToolCall(env.Update)
+			}
+			b.mu.Unlock()
 			return
 		}
 		b.handleToolCall(env.Update)
 	case "tool_call_update":
 		if suppress {
+			b.mu.Lock()
+			if b.replay != nil {
+				b.replay.addToolCallUpdate(env.Update)
+			}
+			b.mu.Unlock()
 			return
 		}
 		b.handleToolCallUpdate(env.Update)

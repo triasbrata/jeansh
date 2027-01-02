@@ -160,6 +160,7 @@ type server struct {
 	pickSent  map[string]string
 	ultraPick string
 	// Handover / dual watermark state (#1419), all under mu.
+	ledgerSeq       int64 // highest seq written to ledger.jsonl
 	pendingDeltaSeq int64 // latest ledger seq covered by the delta prepended to the in-flight user message
 	inFlightUserSeq int64 // ledger seq of the in-flight user message
 	turnDelivered   bool  // whether the active backend visibly accepted the current turn
@@ -1125,10 +1126,12 @@ func (s *server) openLog() error {
 			last = l
 		}
 	}
-	if l := ledgerLastSeq(s.dir); l > 0 && uint64(l) > last {
-		last = uint64(l)
+	ledgerLast := ledgerLastSeq(s.dir)
+	if ledgerLast > 0 && uint64(ledgerLast) > last {
+		last = uint64(ledgerLast)
 	}
 	s.seq = last
+	s.ledgerSeq = ledgerLast
 	f, err := os.OpenFile(s.logPath(0), os.O_WRONLY|os.O_CREATE|os.O_APPEND, 0o600)
 	if err != nil {
 		return err
@@ -2144,8 +2147,7 @@ func (s *server) userInput(c *client, line []byte) {
 		}
 	}
 	s.emitRelayLocked(ev)
-	s.recordLedgerUserLocked(s.seq, line)
-	userSeq := int64(s.seq)
+	userSeq := s.recordLedgerUserLocked(s.seq, line)
 	s.lastActive = time.Now()
 	s.restoreHoldLocked() // here, not at the tick: a short turn can pass between two
 	switch s.state {
@@ -2630,7 +2632,7 @@ func (s *server) observeUsageAndWatermarksLocked(line []byte, p *evProbe, resIsE
 		}
 		firstDelivery := !s.turnDelivered
 		s.turnDelivered = true
-		target := max(s.pendingDeltaSeq, max(s.inFlightUserSeq, int64(s.seq)))
+		target := max(s.pendingDeltaSeq, max(s.inFlightUserSeq, max(int64(s.seq), s.ledgerSeq)))
 		if target > st.DeliveredSeq {
 			st.DeliveredSeq = target
 			// Persist meta.json once on first delivery of a turn; subsequent
@@ -2642,7 +2644,7 @@ func (s *server) observeUsageAndWatermarksLocked(line []byte, p *evProbe, resIsE
 	case "tool_use", "tool_call":
 		firstDelivery := !s.turnDelivered
 		s.turnDelivered = true
-		target := max(s.pendingDeltaSeq, max(s.inFlightUserSeq, int64(s.seq)))
+		target := max(s.pendingDeltaSeq, max(s.inFlightUserSeq, max(int64(s.seq), s.ledgerSeq)))
 		if target > st.DeliveredSeq {
 			st.DeliveredSeq = target
 			if firstDelivery {
@@ -2654,7 +2656,7 @@ func (s *server) observeUsageAndWatermarksLocked(line []byte, p *evProbe, resIsE
 		// backend; advance DeliveredSeq so a mid-turn follow-up never treats
 		// this backend's own tool_result as an unseen cross-backend delta.
 		if s.turnDelivered {
-			if curSeq := int64(s.seq); curSeq > st.DeliveredSeq {
+			if curSeq := max(int64(s.seq), s.ledgerSeq); curSeq > st.DeliveredSeq {
 				st.DeliveredSeq = curSeq
 			}
 		}
@@ -2683,7 +2685,7 @@ func (s *server) observeUsageAndWatermarksLocked(line []byte, p *evProbe, resIsE
 			}
 		}
 		clean := !resIsErr && p.Subtype == "success" && !interrupted
-		curSeq := int64(s.seq)
+		curSeq := max(int64(s.seq), s.ledgerSeq)
 		if clean {
 			s.turnDelivered = true
 			if curSeq > st.DeliveredSeq {

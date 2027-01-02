@@ -1754,7 +1754,10 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
       if (state == 'running' || state == 'sleeping') return null;
     }
     try {
-      final status = await _ws.cli.sessionStatus(session);
+      final status = await _ws.cli.sessionStatus(
+        session,
+        backend: tab?.backend == AgentBackend.defaultId ? null : tab?.backend,
+      );
       if (!status.live) return null;
       return BackgroundHold(session: session, id: status.id, busy: status.busy);
     } catch (_) {
@@ -1807,8 +1810,16 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
     final key = '$wsId/$tabId';
     final held = _chats[key]?.hold;
     if (held == null || !mounted) return;
+    final tab = _ws.workspaces
+        .where((w) => w.id == wsId)
+        .expand((w) => w.allTabs)
+        .where((t) => t.id == tabId)
+        .firstOrNull;
     try {
-      final status = await _ws.cli.sessionStatus(held.session);
+      final status = await _ws.cli.sessionStatus(
+        held.session,
+        backend: tab?.backend == AgentBackend.defaultId ? null : tab?.backend,
+      );
       if (status.live || !mounted || _chats[key]?.hold == null) return;
     } catch (_) {
       return;
@@ -1850,6 +1861,7 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
         session: hold.session,
         ws: w.id,
         tab: t.id,
+        backend: t.backend == AgentBackend.defaultId ? null : t.backend,
         stop: true,
         force: hold.busy,
       );

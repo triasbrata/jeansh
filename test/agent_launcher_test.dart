@@ -2573,6 +2573,45 @@ void main() {
       await tester.pumpAndSettle();
       await _end(tester);
     });
+
+    testWidgets('Enter on an agy session shows Antigravity badge, passes '
+        '--backend agy, and persists backend agy on the tab', (tester) async {
+      final h = _Harness();
+      const agyId = 'eeeeeeee-0000-4000-8000-000000000005';
+      h.host.importGroups = [
+        {
+          'cwd': '/srv/ops',
+          'sessions': [
+            {
+              'id': '',
+              'sessionId': agyId,
+              'name': 'agy launcher session',
+              'backend': 'agy',
+              'startedAt': 1700000000000,
+              'updatedAt': 1700000000000,
+              'state': 'done',
+              'live': false,
+              'busy': false,
+            },
+          ],
+        },
+      ];
+      await _pump(tester, h);
+      await _newAgent(tester);
+      await tester.pumpAndSettle();
+      expect(find.text('Antigravity'), findsOneWidget);
+      await tester.enterText(_key('launcher-field'), 'agy launcher');
+      await tester.pump();
+      await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+      await tester.pumpAndSettle();
+      final adopt = h.host.commands.singleWhere(
+        (c) => c.contains(' import adopt '),
+      );
+      expect(adopt, contains("--backend 'agy'"));
+      final tab = h.ws.selected!.allTabs.firstWhere((t) => t.session == agyId);
+      expect(tab.backend, 'agy');
+      await _end(tester);
+    });
   });
 }
 
@@ -2668,6 +2707,7 @@ class _Harness {
           tab: tab.id,
           device: 'test',
           sessionId: sid,
+          backend: tab.backend,
           history: ws.cli.transcript,
         );
       },
