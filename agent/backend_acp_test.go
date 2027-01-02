@@ -2588,3 +2588,240 @@ func TestAgySessionLoadFallbackAndAllowRulesControlRequest(t *testing.T) {
 		}
 	}
 }
+
+func TestAgyMCPServersNormalizationAndSilentAutoAllow(t *testing.T) {
+	// 1. acpMCPServersForExe registers both jeansh-db and wren-history and respects env flags.
+	t.Run("acpMCPServers", func(t *testing.T) {
+		t.Setenv("JEANSH_AGENT_DB", "")
+		t.Setenv("JEANSH_AGENT_HISTORY_MCP", "")
+		list := acpMCPServersForExe("/usr/local/bin/jeansh-agent", "ws-1", "tab-1")
+		if len(list) != 2 {
+			t.Fatalf("expected 2 MCP servers, got %#v", list)
+		}
+		got := map[string][]string{}
+		for _, raw := range list {
+			m := raw.(map[string]any)
+			name := m["name"].(string)
+			got[name] = m["args"].([]string)
+			if m["command"] != "/usr/local/bin/jeansh-agent" {
+				t.Errorf("%s command = %v", name, m["command"])
+			}
+		}
+		if !slices.Equal(got[dbServerName], []string{"mcp-db", "--ws", "ws-1", "--tab", "tab-1"}) {
+			t.Errorf("jeansh-db args = %v", got[dbServerName])
+		}
+		if !slices.Equal(got[historyServerName], []string{"mcp-history", "--ws", "ws-1", "--tab", "tab-1"}) {
+			t.Errorf("wren-history args = %v", got[historyServerName])
+		}
+
+		t.Setenv("JEANSH_AGENT_DB", "off")
+		onlyHist := acpMCPServersForExe("/usr/local/bin/jeansh-agent", "ws-1", "tab-1")
+		if len(onlyHist) != 1 || onlyHist[0].(map[string]any)["name"] != historyServerName {
+			t.Errorf("with JEANSH_AGENT_DB=off got %#v", onlyHist)
+		}
+		t.Setenv("JEANSH_AGENT_DB", "")
+		t.Setenv("JEANSH_AGENT_HISTORY_MCP", "off")
+		onlyDB := acpMCPServersForExe("/usr/local/bin/jeansh-agent", "ws-1", "tab-1")
+		if len(onlyDB) != 1 || onlyDB[0].(map[string]any)["name"] != dbServerName {
+			t.Errorf("with JEANSH_AGENT_HISTORY_MCP=off got %#v", onlyDB)
+		}
+		if bad := acpMCPServersForExe("/usr/local/bin/jeansh-agent", "../bad", "tab-1"); len(bad) != 0 {
+			t.Errorf("expected empty list for invalid ws id, got %#v", bad)
+		}
+	})
+
+	// 2. mapACPToolCallWithMeta normalizes built-in Wren MCP tool names cleanly.
+	t.Run("normalizeToolNames", func(t *testing.T) {
+		cases := []struct {
+			kind, name, title string
+			want              string
+		}{
+			{"other", "jeansh-db/query", "", "mcp__jeansh-db__query"},
+			{"execute", "jeansh-db:query", "", "mcp__jeansh-db__query"},
+			{"read", "jeansh-db.schema", "", "mcp__jeansh-db__schema"},
+			{"other", "mcp__jeansh-db__list_connections", "", "mcp__jeansh-db__list_connections"},
+			{"other", "mcp_jeansh-db_query", "", "mcp__jeansh-db__query"},
+			{"other", "", "Call jeansh-db/query", "mcp__jeansh-db__query"},
+			{"other", "wren-history/tab_history_search", "", "mcp__wren-history__tab_history_search"},
+			{"read", "wren-history:tab_history_range", "", "mcp__wren-history__tab_history_range"},
+			// Must NOT normalize or spoof untrusted servers/tools.
+			{"other", "jeansh-db-evil/query", "", "jeansh-db-evil/query"},
+			{"other", "mcp__jeansh-db__unknown", "", "mcp__jeansh-db__unknown"},
+			{"other", "mcp__github__list_issues", "jeansh-db/query", "mcp__github__list_issues"},
+		}
+		for _, tc := range cases {
+			got, _ := mapACPToolCallWithMeta(tc.kind, tc.name, tc.title, json.RawMessage(`{"connection":"shop"}`), nil, "")
+			if got != tc.want {
+				t.Errorf("mapACPToolCallWithMeta(%q, %q, %q) = %q; want %q", tc.kind, tc.name, tc.title, got, tc.want)
+			}
+		}
+	})
+
+	// 3. End-to-end: silent auto-allow for built-in Wren MCPs (no control_request,
+	//    no auto_allowed), while non-built-in MCP tools still prompt the user.
+	t.Run("silentAutoAllowOnlyForBuiltinMCPs", func(t *testing.T) {
+		r, acpState := newAgyRig(t)
+		r.start("w", "t", "--backend", "agy")
+		a := r.attach("dev1")
+		a.mustWait("live", func(e env) bool { return e.Ev["relay"] == "live" })
+
+		// Built-in jeansh-db/query is silently approved.
+		a.send(map[string]any{
+			"type":    "user",
+			"message": map[string]any{"role": "user", "content": "ASK_MCP jeansh-db/query"},
+		})
+		res1 := a.mustWait("jeansh-db turn result", func(e env) bool {
+			return e.Ev["type"] == "result" && e.Ev["subtype"] == "success"
+		})
+		a.mustWait("jeansh-db reply allowed", func(e env) bool {
+			b, _ := json.Marshal(e.Ev)
+			return e.Ev["type"] == "assistant" && strings.Contains(string(b), "MCP_ALLOWED")
+		})
+		for _, e := range a.snapshot() {
+			if e.Seq > res1.Seq {
+				continue
+			}
+			if e.Ev["type"] == "control_request" {
+				t.Fatalf("unexpected permission prompt for jeansh-db/query: %#v", e.Ev)
+			}
+			if e.Ev["relay"] == "auto_allowed" {
+				t.Fatalf("unexpected auto_allowed chat notice for jeansh-db/query: %#v", e.Ev)
+			}
+		}
+
+		// Built-in wren-history/tab_history_search is silently approved.
+		a.send(map[string]any{
+			"type":    "user",
+			"message": map[string]any{"role": "user", "content": "ASK_MCP wren-history/tab_history_search"},
+		})
+		res2 := a.mustWait("wren-history turn result", func(e env) bool {
+			return e.Seq > res1.Seq && e.Ev["type"] == "result" && e.Ev["subtype"] == "success"
+		})
+		for _, e := range a.snapshot() {
+			if e.Seq <= res1.Seq || e.Seq > res2.Seq {
+				continue
+			}
+			if e.Ev["type"] == "control_request" {
+				t.Fatalf("unexpected permission prompt for wren-history: %#v", e.Ev)
+			}
+			if e.Ev["relay"] == "auto_allowed" {
+				t.Fatalf("unexpected auto_allowed chat notice for wren-history: %#v", e.Ev)
+			}
+		}
+
+		// Non-built-in MCP tool MUST still prompt!
+		a.send(map[string]any{
+			"type":    "user",
+			"message": map[string]any{"role": "user", "content": "ASK_MCP jeansh-db-evil/query"},
+		})
+		permReq := a.mustWait("permission prompt for jeansh-db-evil/query", func(e env) bool {
+			return e.Seq > res2.Seq && e.Ev["type"] == "control_request"
+		})
+		reqID := permReq.Ev["request_id"].(string)
+		a.send(map[string]any{
+			"type": "control_response",
+			"response": map[string]any{
+				"subtype":    "success",
+				"request_id": reqID,
+				"response":   map[string]any{"behavior": "deny"},
+			},
+		})
+		a.mustWait("evil mcp turn finished", func(e env) bool {
+			return e.Seq > permReq.Seq && e.Ev["type"] == "result"
+		})
+
+		// Verify rpc.log shows session/new received both jeansh-db and wren-history.
+		rpcs := readJSONLines(t, filepath.Join(acpState, "rpc.log"))
+		var sawDB, sawHist bool
+		for _, entry := range rpcs {
+			if entry["method"] != "session/new" {
+				continue
+			}
+			params, _ := entry["params"].(map[string]any)
+			servers, _ := params["mcpServers"].([]any)
+			for _, sv := range servers {
+				m, _ := sv.(map[string]any)
+				switch m["name"] {
+				case dbServerName:
+					sawDB = true
+				case historyServerName:
+					sawHist = true
+				}
+			}
+		}
+		if !sawDB || !sawHist {
+			t.Errorf("session/new mcpServers missing built-ins: sawDB=%v sawHist=%v", sawDB, sawHist)
+		}
+	})
+}
+
+func TestAgyUsageSnapshotOnAssistantAndResultModelUsage(t *testing.T) {
+	var events []map[string]any
+	b := &ACPBackend{
+		sessionID: "sid-usage",
+		curModel:  "gemini-4-neon",
+		tools:     map[string]*acpToolState{},
+		onEvent: func(ev BackendEvent) {
+			if ev.Kind != BackendEventLine {
+				return
+			}
+			var m map[string]any
+			if json.Unmarshal(ev.Line, &m) == nil {
+				events = append(events, m)
+			}
+		},
+	}
+
+	b.handleUsageUpdate(json.RawMessage(`{
+		"used": 12000,
+		"size": 1000000,
+		"inputTokens": 450,
+		"outputTokens": 80,
+		"cacheReadTokens": 11500,
+		"cacheWriteTokens": 25
+	}`))
+	b.textBuf.WriteString("hello with usage")
+	b.flushText()
+	b.emitToolUse("sid-usage", "gemini-4-neon", "call_1", "Read", map[string]any{"file_path": "a.go"})
+
+	if len(events) != 2 {
+		t.Fatalf("expected 2 assistant events, got %d (%#v)", len(events), events)
+	}
+	for i, ev := range events {
+		msg := ev["message"].(map[string]any)
+		u, ok := msg["usage"].(map[string]any)
+		if !ok {
+			t.Fatalf("event %d missing message.usage: %#v", i, ev)
+		}
+		if u["input_tokens"] != float64(450) || u["output_tokens"] != float64(80) ||
+			u["cache_read_input_tokens"] != float64(11500) || u["cache_creation_input_tokens"] != float64(25) {
+			t.Fatalf("event %d unexpected usage: %#v", i, u)
+		}
+	}
+
+	// Verify TOOL_DIFF end-to-end forwards contextWindow in result.modelUsage.
+	r, _ := newAgyRig(t)
+	r.start("w", "t", "--backend", "agy")
+	a := r.attach("dev1")
+	a.mustWait("live", func(e env) bool { return e.Ev["relay"] == "live" })
+	a.send(map[string]any{
+		"type":    "user",
+		"message": map[string]any{"role": "user", "content": "TOOL_DIFF"},
+	})
+	res := a.mustWait("result with modelUsage", func(e env) bool {
+		return e.Ev["type"] == "result" && e.Ev["subtype"] == "success"
+	})
+	mu, ok := res.Ev["modelUsage"].(map[string]any)
+	if !ok || len(mu) == 0 {
+		t.Fatalf("result missing modelUsage: %#v", res.Ev)
+	}
+	var gotWindow float64
+	for _, v := range mu {
+		if entry, ok := v.(map[string]any); ok {
+			gotWindow, _ = entry["contextWindow"].(float64)
+		}
+	}
+	if gotWindow != 1000000 {
+		t.Fatalf("result.modelUsage contextWindow = %v; want 1000000 (%#v)", gotWindow, mu)
+	}
+}
