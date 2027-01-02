@@ -107,11 +107,14 @@ class _TableNameState extends State<_TableName> {
         onPressed: () => Navigator.of(context).pop(_name.text),
       ),
     ],
-    child: TextField(
+    child: TuiField(
       key: const ValueKey('export-table'),
+      label: 'Table',
       controller: _name,
       autofocus: true,
-      decoration: const InputDecoration(hintText: 'schema.table'),
+      hint: 'schema.table',
+      autocorrect: false,
+      enableSuggestions: false,
     ),
   );
 }
