@@ -2759,8 +2759,8 @@ class _AgentTabViewState extends State<AgentTabView>
         'The host no longer keeps this picture.',
         type: TuiToastType.warning,
       );
-    } else if (all.length > 1 && !kept.unread) {
-      // The gallery shows one still being read as loading.
+    } else if (!kept.unread && (all.length > 1 || kept.bytes == null)) {
+      // The gallery shows one still being read, or dropped, as loading.
       _openGallery(all, i);
     } else {
       unawaited(_loadAndOpen(name, ref!));
@@ -2774,8 +2774,8 @@ class _AgentTabViewState extends State<AgentTabView>
     ),
   );
 
-  /// A tap on a single picture, or one that could not be read: asked of the
-  /// host where it is not kept, and opened when it is there.
+  /// A tap on a picture that could not be read, or a kept single one: asked of
+  /// the host where it is not kept, and opened when it is there.
   Future<void> _loadAndOpen(String name, String ref) async {
     final chat = widget.tabContext.chat;
     if (chat == null) return;

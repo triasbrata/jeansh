@@ -420,10 +420,6 @@ class AgentChat extends ChangeNotifier {
   final Map<String, bool> _picturesGone = {};
   final Set<String> _picturesUnread = {};
 
-  /// How often the relay has become live: a read begun before the last time
-  /// is not held against its picture.
-  int _lives = 0;
-
   /// What this host's picture [ref] is kept under.
   PictureKey pictureKey(String ref) => (host: hostKey, ref: ref);
 
@@ -464,7 +460,6 @@ class AgentChat extends ChangeNotifier {
 
   Future<Uint8List?> _fetchPicture(String ref, AgentPictures read) async {
     Uint8List? got;
-    final since = _lives;
     // A connection with many channels open refuses one more for a moment.
     for (var i = 0; i < 3; i++) {
       if (i > 0) await Future<void>.delayed(reconnectDelay);
@@ -484,8 +479,7 @@ class AgentChat extends ChangeNotifier {
         appLog.error(
           'agent chat $tab: picture not read: ${'$e'.split('\n').first}',
         );
-        // Read while the connection was away: a chip on screen asks again.
-        if (i == 2 && since == _lives) _picturesUnread.add(ref);
+        if (i == 2) _picturesUnread.add(ref);
       }
     }
     _pictureFetches.remove(ref);
@@ -2518,7 +2512,6 @@ class AgentChat extends ChangeNotifier {
         _limit = null;
         _link = AgentLink.live;
         // What could not be read while it was away may be now.
-        _lives++;
         _picturesUnread.clear();
         _replaying = false;
         _liveMark = _entries.length;
