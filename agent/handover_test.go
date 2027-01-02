@@ -172,12 +172,22 @@ func appendSyntheticTurn(t *testing.T, dir string, seq *int64, backend, userText
 	}
 }
 
+func setHandoverTestHome(t *testing.T) string {
+	t.Helper()
+	h := t.TempDir()
+	t.Setenv("HOME", h)
+	t.Setenv("USERPROFILE", h)
+	t.Setenv("CLAUDE_CONFIG_DIR", "")
+	t.Setenv("LOCALAPPDATA", filepath.Join(h, "local"))
+	return h
+}
+
 // 1. 300-turn and 1,000-turn gap: budget holds strictly, turn ~120 user
 // decision is preserved via Priority #2 (300-turn) and retrievable via
 // tab_history_search (1,000-turn), and omitted ranges accurately name
 // tab_history_range / tab_history_search.
 func TestHandoverLargeGaps300And1000Turns(t *testing.T) {
-	t.Setenv("HOME", t.TempDir())
+	setHandoverTestHome(t)
 	const decision = "do not use library X"
 
 	for _, turnCount := range []int{300, 1000} {
@@ -646,7 +656,7 @@ func TestHandoverWarmResumeFailedPromptDedup(t *testing.T) {
 // 7. limit.go cancel-on-switch & session guard: armed 5h limit timer for Claude
 // does NOT fire after cancelLimitForSwitchLocked() or when s.limit.Session != s.meta.SessionID.
 func TestLimitCancelOnSwitchAndSessionGuard(t *testing.T) {
-	t.Setenv("HOME", t.TempDir())
+	setHandoverTestHome(t)
 	t.Setenv("JEANSH_AGENT_LIMIT_DELAY", "0")
 	resetHostIdleCache()
 	t.Cleanup(resetHostIdleCache)
@@ -871,7 +881,7 @@ func captureStdout(t *testing.T, fn func() int) (int, string) {
 // flips LimitContinue="off", writes handover-fence.json, calls StopFn,
 // preserves jobs.json, and prevents limit.go from resuming on quota reset.
 func TestHandoverFreezeAndFencePreventsLimitResume(t *testing.T) {
-	t.Setenv("HOME", t.TempDir())
+	setHandoverTestHome(t)
 	t.Setenv("JEANSH_AGENT_LIMIT_DELAY", "0")
 	resetHostIdleCache()
 	t.Cleanup(resetHostIdleCache)
@@ -1034,8 +1044,7 @@ func TestHandoverFreezeAndFencePreventsLimitResume(t *testing.T) {
 // 2. Full 0-token extraction from rate-limited ledger.jsonl + subagent .jsonl
 // + dirty git worktree + jobs.json, verifying <1s and handover-<ts>.md persistence.
 func TestHandoverZeroTokenExtractionEndToEnd(t *testing.T) {
-	tmpHome := t.TempDir()
-	t.Setenv("HOME", tmpHome)
+	tmpHome := setHandoverTestHome(t)
 
 	ws, tab := "ws-e2e", "tab-e2e"
 	tabDir := agentDir(ws, tab)
@@ -1267,8 +1276,7 @@ func TestHandoverZeroTokenExtractionEndToEnd(t *testing.T) {
 
 // 3. Native .jsonl fallback + TaskCreate/TaskUpdate + budgeted git diff clipping.
 func TestHandoverNativeJSONLFallbackAndLargeDiffClipping(t *testing.T) {
-	tmpHome := t.TempDir()
-	t.Setenv("HOME", tmpHome)
+	tmpHome := setHandoverTestHome(t)
 
 	ws, tab := "ws-nat", "tab-nat"
 	tabDir := agentDir(ws, tab)
@@ -1406,7 +1414,7 @@ func TestHandoverEnvelopeBudgetAndInjectionSafety(t *testing.T) {
 
 // 5. CLI subcommand `jeansh-agent handover` JSON / markdown / envelope & flag checks.
 func TestHandoverCLISubcommand(t *testing.T) {
-	t.Setenv("HOME", t.TempDir())
+	setHandoverTestHome(t)
 	ws, tab := "ws-cli", "tab-cli"
 	dir := agentDir(ws, tab)
 	if err := os.MkdirAll(dir, 0o700); err != nil {
