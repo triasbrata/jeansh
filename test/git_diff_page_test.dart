@@ -383,12 +383,21 @@ void main() {
 
     await tester.tap(find.byTooltip('Find'));
     await tester.pumpAndSettle();
+    expect(find.byType(TuiFindBar), findsOneWidget);
+    expect(find.byType(IconButton), findsNothing);
+    expect(
+      tester.getSize(find.byType(TuiFindBar)).height,
+      TuiFindBar.rowHeight + TuiFindBar.border,
+    );
     await tester.enterText(find.byType(TextField), 'new');
     await tester.pumpAndSettle();
     expect(find.text('1/2'), findsOneWidget);
     await tester.tap(find.byTooltip('Next match'));
     await tester.pumpAndSettle();
     expect(find.text('2/2'), findsOneWidget);
+    await tester.tap(find.byTooltip('Previous match'));
+    await tester.pumpAndSettle();
+    expect(find.text('1/2'), findsOneWidget);
 
     await tester.tap(find.byTooltip('More'));
     await tester.pumpAndSettle();
@@ -396,6 +405,51 @@ void main() {
     await tester.pumpAndSettle();
     expect(copied, _diff);
   });
+
+  testWidgets('diff bar uses TuiIconButton, Cmd+F opens TuiFindBar, Esc closes '
+      'it', (tester) async {
+    await pump(tester, width: 1400);
+
+    // Every action button in the app bar uses TuiIconButton, never Material
+    // IconButton.
+    expect(find.byType(IconButton), findsNothing);
+    expect(find.byType(TuiIconButton), findsWidgets);
+    expect(find.byType(TuiFindBar), findsNothing);
+
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.metaLeft);
+    await tester.sendKeyEvent(LogicalKeyboardKey.keyF);
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.metaLeft);
+    await tester.pumpAndSettle();
+
+    final bar = tester.widget<TuiFindBar>(find.byType(TuiFindBar));
+    expect(bar.readOnly, isTrue);
+    expect(bar.findFocusNode!.hasPrimaryFocus, isTrue);
+    expect(
+      tester.getSize(find.byType(TuiFindBar)).height,
+      TuiFindBar.rowHeight + TuiFindBar.border,
+    );
+
+    await tester.enterText(find.byType(TextField), 'does-not-exist');
+    await tester.pumpAndSettle();
+    expect(find.text('No results'), findsOneWidget);
+    expect(tester.widget<TuiFindBar>(find.byType(TuiFindBar)).noMatch, isTrue);
+
+    await tester.enterText(find.byType(TextField), 'new');
+    await tester.pumpAndSettle();
+    expect(find.text('1/2'), findsOneWidget);
+
+    await tester.testTextInput.receiveAction(TextInputAction.done);
+    await tester.pumpAndSettle();
+    expect(find.text('2/2'), findsOneWidget);
+
+    await tester.tap(find.byTooltip('Previous match'));
+    await tester.pumpAndSettle();
+    expect(find.text('1/2'), findsOneWidget);
+
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await tester.pumpAndSettle();
+    expect(find.byType(TuiFindBar), findsNothing);
+  }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
 
   testWidgets('a binary file says so rather than drawing nothing', (
     tester,
