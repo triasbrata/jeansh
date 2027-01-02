@@ -71,6 +71,9 @@ type acpToolState struct {
 	isSchedule    bool
 	bgSchedule    bool
 	isManageKill  bool
+	runCmd        acpRunCmdMeta
+	manageTask    acpManageTaskMeta
+	bgTaskID      string
 	parts         []string
 	rawOutput     json.RawMessage
 }
@@ -134,6 +137,7 @@ type ACPBackend struct {
 	turnText         strings.Builder
 	turnErr          *acpError
 	tools            map[string]*acpToolState
+	tasks            *acpTaskTracker
 	turnUsage        acpTurnUsage
 	pendingPerms     map[string]acpPendingPerm
 	projectRoot      string
@@ -180,6 +184,7 @@ func newAgyBackend(s *server, kept *meta, extra []string, onEvent BackendEventHa
 		childDone:    done,
 		modelEfforts: map[string][]string{},
 		tools:        map[string]*acpToolState{},
+		tasks:        newACPTaskTracker(),
 		pendingPerms: map[string]acpPendingPerm{},
 		promptClosed: true,
 	}, nil
@@ -286,6 +291,7 @@ func (b *ACPBackend) Start(resume bool) error {
 	b.turnText.Reset()
 	b.turnErr = nil
 	b.tools = map[string]*acpToolState{}
+	b.tasks = newACPTaskTracker()
 	b.turnUsage = acpTurnUsage{}
 	b.pendingPerms = map[string]acpPendingPerm{}
 	b.projectRoot = ""
@@ -1404,6 +1410,7 @@ func (b *ACPBackend) WriteRaw(line []byte) bool {
 			Subtype  string         `json:"subtype"`
 			Model    string         `json:"model"`
 			Mode     string         `json:"mode"`
+			TaskID   string         `json:"task_id"`
 			Settings map[string]any `json:"settings"`
 		} `json:"request"`
 	}
@@ -1443,6 +1450,8 @@ func (b *ACPBackend) WriteRaw(line []byte) bool {
 			go b.emitControlResponse(rid, "error", "this setting is not supported by agy", nil)
 		}
 		return true
+	case "stop_task":
+		return b.StopTask(rid, msg.Request.TaskID)
 	default:
 		if rid != "" {
 			go b.emitControlResponse(rid, "error", "control request "+msg.Request.Subtype+" is not supported by agy", nil)
@@ -1787,14 +1796,20 @@ func (b *ACPBackend) handleToolCall(raw json.RawMessage) {
 	isFinal := tc.Status == "completed" || tc.Status == "failed"
 	isSched := isACPScheduleCall(toolName, tc.Title, input)
 	isKill := isACPManageTaskKill(toolName, tc.Title, input)
+	runCmd := extractACPRunCmdMeta(tc.Kind, tc.Name, tc.Title, tc.RawInput, tc.Args)
+	manageTask := extractACPManageTaskMeta(tc.Name, tc.Title, tc.RawInput, tc.Args)
 
 	var emitStart bool
 	var emitResult bool
 	var resultText string
 	var isErr bool
 	var sid, model string
+	var taskEvents []acpTaskEvent
 
 	b.mu.Lock()
+	if b.tasks == nil {
+		b.tasks = newACPTaskTracker()
+	}
 	sid, model = b.sessionID, b.curModel
 	st := b.tools[tc.ToolCallID]
 	if st == nil {
@@ -1806,6 +1821,8 @@ func (b *ACPBackend) handleToolCall(raw json.RawMessage) {
 			input:        input,
 			isSchedule:   isSched,
 			isManageKill: isKill,
+			runCmd:       runCmd,
+			manageTask:   manageTask,
 		}
 		b.tools[tc.ToolCallID] = st
 	} else if hasRawInput {
@@ -1813,6 +1830,12 @@ func (b *ACPBackend) handleToolCall(raw json.RawMessage) {
 		st.input = input
 		st.isSchedule = isSched
 		st.isManageKill = isKill
+		if runCmd.isRunCmd {
+			st.runCmd = runCmd
+		}
+		if manageTask.isManage {
+			st.manageTask = manageTask
+		}
 	}
 	if !st.emittedStart && (hasRawInput || isFinal) {
 		st.emittedStart = true
@@ -1833,6 +1856,13 @@ func (b *ACPBackend) handleToolCall(raw json.RawMessage) {
 			b.lastManageKillAt = b.timeNow()
 		}
 	}
+	if emitStart || emitResult {
+		now := b.timeNow()
+		taskEvents = append(taskEvents, b.collectRunCmdEventsLocked(st, tc.ToolCallID, emitResult, isErr, resultText, now)...)
+		if emitResult {
+			taskEvents = append(taskEvents, b.collectManageTaskEventsLocked(st, isErr, resultText, now)...)
+		}
+	}
 	b.mu.Unlock()
 
 	if emitStart {
@@ -1840,6 +1870,9 @@ func (b *ACPBackend) handleToolCall(raw json.RawMessage) {
 	}
 	if emitResult {
 		b.emitToolResult(sid, tc.ToolCallID, resultText, isErr)
+	}
+	if len(taskEvents) > 0 {
+		b.emitTaskEvents(taskEvents)
 	}
 }
 
@@ -1860,8 +1893,12 @@ func (b *ACPBackend) handleToolCallUpdate(raw json.RawMessage) {
 	var completeSched bool
 	var completeSchedCancelled bool
 	var sid, model string
+	var taskEvents []acpTaskEvent
 
 	b.mu.Lock()
+	if b.tasks == nil {
+		b.tasks = newACPTaskTracker()
+	}
 	b.cancelBgIdleTimerLocked()
 	sid, model = b.sessionID, b.curModel
 	st := b.tools[upd.ToolCallID]
@@ -1877,6 +1914,8 @@ func (b *ACPBackend) handleToolCallUpdate(raw json.RawMessage) {
 			input:        input,
 			isSchedule:   isACPScheduleCall(name, upd.Title, input),
 			isManageKill: isACPManageTaskKill(name, upd.Title, input),
+			runCmd:       extractACPRunCmdMeta(upd.Kind, upd.Name, upd.Title, upd.RawInput, upd.Args),
+			manageTask:   extractACPManageTaskMeta(upd.Name, upd.Title, upd.RawInput, upd.Args),
 		}
 		b.tools[upd.ToolCallID] = st
 	} else if hasInput {
@@ -1893,6 +1932,16 @@ func (b *ACPBackend) handleToolCallUpdate(raw json.RawMessage) {
 		st.input = input
 		st.isSchedule = isACPScheduleCall(name, title, input)
 		st.isManageKill = isACPManageTaskKill(name, title, input)
+		nameHint := upd.Name
+		if nameHint == "" {
+			nameHint = st.name
+		}
+		if rc := extractACPRunCmdMeta(kind, nameHint, title, upd.RawInput, upd.Args); rc.isRunCmd {
+			st.runCmd = rc
+		}
+		if mt := extractACPManageTaskMeta(nameHint, title, upd.RawInput, upd.Args); mt.isManage {
+			st.manageTask = mt
+		}
 	}
 	if !st.emittedStart {
 		st.emittedStart = true
@@ -1923,6 +1972,13 @@ func (b *ACPBackend) handleToolCallUpdate(raw json.RawMessage) {
 			completeSchedCancelled = isErr || (!b.lastManageKillAt.IsZero() && b.timeNow().Sub(b.lastManageKillAt) <= 2*time.Second)
 		}
 	}
+	if emitStart || emitResult {
+		now := b.timeNow()
+		taskEvents = append(taskEvents, b.collectRunCmdEventsLocked(st, upd.ToolCallID, emitResult, isErr, resultText, now)...)
+		if emitResult {
+			taskEvents = append(taskEvents, b.collectManageTaskEventsLocked(st, isErr, resultText, now)...)
+		}
+	}
 	b.mu.Unlock()
 
 	if emitStart {
@@ -1931,6 +1987,9 @@ func (b *ACPBackend) handleToolCallUpdate(raw json.RawMessage) {
 	}
 	if emitResult {
 		b.emitToolResult(sid, upd.ToolCallID, resultText, isErr)
+	}
+	if len(taskEvents) > 0 {
+		b.emitTaskEvents(taskEvents)
 	}
 	if completeSched && b.s != nil {
 		b.s.completeACPSchedule(upd.ToolCallID, completeSchedCancelled)

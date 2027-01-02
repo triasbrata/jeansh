@@ -1010,6 +1010,155 @@ func handlePrompt(id json.RawMessage, params json.RawMessage) {
 		sendResult(id, map[string]any{"stopReason": "end_turn"})
 		return
 
+	case strings.Contains(text, "RUN_BG_DAEMON"):
+		sendSessionUpdate(sid, map[string]any{
+			"sessionUpdate": "tool_call",
+			"toolCallId":    "call_bg_daemon_1",
+			"name":          "run_command",
+			"title":         "Start dev server",
+			"kind":          "execute",
+			"status":        "in_progress",
+			"rawInput": map[string]any{
+				"CommandLine": "npm run dev",
+				"IsDaemon":    true,
+				"toolSummary": "Start dev server",
+			},
+		})
+		sendSessionUpdate(sid, map[string]any{
+			"sessionUpdate": "tool_call_update",
+			"toolCallId":    "call_bg_daemon_1",
+			"status":        "completed",
+			"rawOutput": map[string]any{
+				"taskId": sid + "/task-1",
+				"status": "running",
+			},
+			"content": []map[string]any{
+				{"type": "content", "content": map[string]any{"type": "text", "text": "Started background task " + sid + "/task-1"}},
+			},
+		})
+		recordTurn(st, text, "Dev server running in background.")
+		sendResult(id, map[string]any{"stopReason": "end_turn"})
+		return
+
+	case strings.Contains(text, "RUN_BG_ASYNC"):
+		sendSessionUpdate(sid, map[string]any{
+			"sessionUpdate": "tool_call",
+			"toolCallId":    "call_bg_async_1",
+			"name":          "run_command",
+			"title":         "Build project",
+			"kind":          "execute",
+			"status":        "in_progress",
+			"rawInput": map[string]any{
+				"CommandLine":       "make build",
+				"WaitMsBeforeAsync": 500,
+				"toolSummary":       "Build project",
+			},
+		})
+		sendSessionUpdate(sid, map[string]any{
+			"sessionUpdate": "tool_call_update",
+			"toolCallId":    "call_bg_async_1",
+			"status":        "completed",
+			"content": []map[string]any{
+				{"type": "content", "content": map[string]any{"type": "text", "text": "Command running in background task bg-build-42"}},
+			},
+		})
+		recordTurn(st, text, "Build moved to background.")
+		sendResult(id, map[string]any{"stopReason": "end_turn"})
+		return
+
+	case strings.HasPrefix(text, "MANAGE_TASK_KILL "):
+		tid := strings.TrimSpace(strings.TrimPrefix(text, "MANAGE_TASK_KILL "))
+		if tid == "DAEMON" {
+			tid = sid + "/task-1"
+		}
+		callID := "call_mt_kill_" + nextReqNum()
+		sendSessionUpdate(sid, map[string]any{
+			"sessionUpdate": "tool_call",
+			"toolCallId":    callID,
+			"name":          "manage_task",
+			"title":         "Run manage_task",
+			"kind":          "other",
+			"status":        "in_progress",
+			"rawInput": map[string]any{
+				"Action": "kill",
+				"TaskId": tid,
+			},
+		})
+		sendSessionUpdate(sid, map[string]any{
+			"sessionUpdate": "tool_call_update",
+			"toolCallId":    callID,
+			"status":        "completed",
+			"content": []map[string]any{
+				{"type": "content", "content": map[string]any{"type": "text", "text": "Killed task " + tid}},
+			},
+		})
+		recordTurn(st, text, "Killed "+tid)
+		sendResult(id, map[string]any{"stopReason": "end_turn"})
+		return
+
+	case strings.HasPrefix(text, "MANAGE_TASK_STATUS "):
+		parts := strings.Fields(strings.TrimPrefix(text, "MANAGE_TASK_STATUS "))
+		tid := parts[0]
+		status := "completed"
+		exitCode := 0
+		if len(parts) > 1 {
+			status = parts[1]
+		}
+		if len(parts) > 2 {
+			fmt.Sscanf(parts[2], "%d", &exitCode)
+		}
+		callID := "call_mt_status_" + nextReqNum()
+		sendSessionUpdate(sid, map[string]any{
+			"sessionUpdate": "tool_call",
+			"toolCallId":    callID,
+			"name":          "manage_task",
+			"title":         "Run manage_task",
+			"kind":          "other",
+			"status":        "in_progress",
+			"rawInput": map[string]any{
+				"Action": "status",
+				"TaskId": tid,
+			},
+		})
+		sendSessionUpdate(sid, map[string]any{
+			"sessionUpdate": "tool_call_update",
+			"toolCallId":    callID,
+			"status":        "completed",
+			"rawOutput": map[string]any{
+				"taskId":   tid,
+				"status":   status,
+				"exitCode": exitCode,
+			},
+		})
+		recordTurn(st, text, "Status "+status)
+		sendResult(id, map[string]any{"stopReason": "end_turn"})
+		return
+
+	case strings.Contains(text, "MANAGE_TASK_LIST_EMPTY"):
+		callID := "call_mt_list_" + nextReqNum()
+		sendSessionUpdate(sid, map[string]any{
+			"sessionUpdate": "tool_call",
+			"toolCallId":    callID,
+			"name":          "manage_task",
+			"title":         "Run manage_task",
+			"kind":          "other",
+			"status":        "in_progress",
+			"rawInput": map[string]any{
+				"Action": "list",
+			},
+		})
+		sendSessionUpdate(sid, map[string]any{
+			"sessionUpdate": "tool_call_update",
+			"toolCallId":    callID,
+			"status":        "completed",
+			"rawOutput": map[string]any{
+				"tasks": []any{},
+			},
+		})
+		recordTurn(st, text, "No active tasks.")
+		sendResult(id, map[string]any{"stopReason": "end_turn"})
+		return
+
 	case strings.Contains(text, "CONFIG_CHECK"):
 		sessMu.Lock()
 		reply := fmt.Sprintf("config model=%s effort=%s mode=%s bypass=%v", st.Model, st.Effort, st.Mode, launchedBypass)
