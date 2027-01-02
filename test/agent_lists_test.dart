@@ -1867,6 +1867,81 @@ void main() {
       }, result: '{"success":false,"message":"No agent named t-a1"}');
       await _frames(tester);
       expect(find.text('Not passed on'), findsNWidgets(2));
+      // Mid-turn: Try again is withheld until the turn ends so the model can
+      // retry by itself without passing the words on twice.
+      expect(_k('sub-try-again-1'), findsNothing);
+      h.wire.ev({'type': 'result', 'subtype': 'success'});
+      await _frames(tester);
+      expect(_k('sub-try-again-1'), findsOneWidget);
+      await _end(tester);
+    });
+
+    testWidgets('an old host message settled on end does not revert to Waiting '
+        'after a restart', (tester) async {
+      final h = _Harness();
+      await _pumpCard(tester, h);
+      h.wire.subAgent('a1', 'Explore', 'Looking');
+      await _frames(tester);
+      await openSubTab(tester);
+      await pass(tester, h, 'first');
+      h.wire.call('s1', 'SendMessage', {'to': 't-a1', 'message': 'first'});
+      await _frames(tester);
+      expect(find.text('Waiting'), findsOneWidget);
+
+      h.wire.taskEnded('a1', 'completed');
+      await _frames(tester);
+      expect(find.text('Waiting'), findsNothing);
+
+      // Restart via a second message: only the new message shows Waiting.
+      await pass(tester, h, 'second');
+      h.wire.call('s2', 'SendMessage', {'to': 't-a1', 'message': 'second'});
+      h.wire.ev({
+        'type': 'system',
+        'subtype': 'task_started',
+        'task_id': 't-a1',
+        'tool_use_id': 's2',
+        'task_type': 'local_agent',
+      });
+      await _frames(tester);
+      expect(find.text('Waiting'), findsOneWidget);
+      await _end(tester);
+    });
+
+    testWidgets('repeat transcript looks back off while the sub-agent works '
+        'and resets on a new message', (tester) async {
+      final h = _Harness();
+      await _pumpCard(tester, h);
+      h.wire.subAgent('a1', 'Explore', 'Looking');
+      await _frames(tester);
+      await openSubTab(tester);
+      final before = h.subLooks;
+      await pass(tester, h, 'one');
+      h.wire.call('s1', 'SendMessage', {'to': 't-a1', 'message': 'one'});
+      await _frames(tester);
+      // 60 events over 10 minutes (one every 10 s): backed off well below 60.
+      for (var i = 0; i < 60; i++) {
+        h.wire.ev({
+          'type': 'assistant',
+          'parent_tool_use_id': 'a1',
+          'message': {
+            'content': [
+              {'type': 'text', 'text': 'work $i'},
+            ],
+          },
+        });
+        await tester.pump(const Duration(seconds: 10));
+        await _frames(tester);
+      }
+      final looks = h.subLooks - before;
+      expect(looks, lessThan(20));
+
+      // A new message resets backoff and triggers a look promptly.
+      final atNew = h.subLooks;
+      await pass(tester, h, 'two');
+      h.wire.call('s2', 'SendMessage', {'to': 't-a1', 'message': 'two'});
+      await tester.pump(const Duration(seconds: 3));
+      await _frames(tester);
+      expect(h.subLooks, greaterThan(atNew));
       await _end(tester);
     });
 

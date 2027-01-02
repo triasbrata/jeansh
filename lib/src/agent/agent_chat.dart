@@ -1064,6 +1064,7 @@ class AgentChat extends ChangeNotifier {
   }
 
   final Set<String> _loadingSubs = {};
+  final Map<String, ({String session, String line})> _subHistoryCache = {};
 
   /// Reads a sub-agent's own transcript from the host and makes it the run's
   /// conversation, for what the relay's log no longer holds (after a gap, or
@@ -1088,10 +1089,26 @@ class AgentChat extends ChangeNotifier {
       return false;
     }
     try {
-      final found = SubAgent.allIn((await list(session)).join('\n'))
-          .where((a) => a.toolUseId == toolUseId)
-          .firstOrNull;
-      if (found == null) return false;
+      SubAgent? found;
+      String? foundLine;
+      for (final rawLine in await list(session)) {
+        final parsed = SubAgent.allIn(
+          rawLine,
+        ).where((a) => a.toolUseId == toolUseId).firstOrNull;
+        if (parsed != null) {
+          found = parsed;
+          foundLine = rawLine;
+          break;
+        }
+      }
+      if (found == null || foundLine == null) return false;
+      final cached = _subHistoryCache[toolUseId];
+      if (cached != null &&
+          cached.session == session &&
+          cached.line == foundLine &&
+          (_subRuns[toolUseId]?.entries.isNotEmpty ?? false)) {
+        return true;
+      }
       final read = await lines(session, found.file);
       if (_disposed) return false;
       final fresh = SubAgentRun(
@@ -1121,12 +1138,28 @@ class AgentChat extends ChangeNotifier {
         ..addEntries([
           for (final e in merged.whereType<ChatToolRun>()) MapEntry(e.id, e),
         ]);
+      _subHistoryCache[toolUseId] = (session: session, line: foundLine);
       notifyListeners();
       return true;
     } catch (_) {
       return false;
     } finally {
       _loadingSubs.remove(toolUseId);
+    }
+  }
+
+  void _settleSubRun(BackgroundTask task) {
+    if (!task.isSubAgent || task.running) return;
+    final call = task.toolUseId;
+    if (call != null) _subRuns[call]?.settleUnread();
+    for (final r in subRelays([..._entries, ...queued], taskId: task.taskId)) {
+      if (r.state == SubRelayState.passed) subSettled[r.entry] = true;
+    }
+  }
+
+  void _settleEndedSubRuns() {
+    for (final task in _bg.all) {
+      if (task.isSubAgent && !task.running) _settleSubRun(task);
     }
   }
 
@@ -2801,6 +2834,7 @@ class AgentChat extends ChangeNotifier {
         // What runs now, said to a device whose replay began after the task
         // did: it wins over whatever the replay made of it.
         _bg.replaceRunning(ev['tasks']);
+        _settleEndedSubRuns();
       case 'jobs':
         _jobsSaid(ev['jobs']);
       case 'started':
@@ -2813,6 +2847,7 @@ class AgentChat extends ChangeNotifier {
         }
         // A new process: none of the old one's tasks run.
         _bg.endAll();
+        _settleEndedSubRuns();
         // What the old one applied is read again for this one.
         _appliedEffort = _recommendedEffort = null;
         _ultracode = _ultracodeAsk = null;
@@ -2991,6 +3026,7 @@ class AgentChat extends ChangeNotifier {
         _sleep = null;
         _restartWaiting = null;
         _bg.endAll();
+        _settleEndedSubRuns();
         for (final p in _permissions.values) {
           if (p.pending) p.state = PermissionState.withdrawn;
         }
@@ -3602,6 +3638,7 @@ class AgentChat extends ChangeNotifier {
       // the ones on show, which keep the calls on show.
       final told = Map.of(_subRuns);
       _subRuns.clear();
+      _subHistoryCache.clear();
       for (final (id, run, call) in shown) {
         told.remove(id);
         run.call = call ?? run.call;
@@ -3857,6 +3894,7 @@ class AgentChat extends ChangeNotifier {
     _pastReloadNotes.clear();
     _pastRestoreWaiting.clear();
     _subRuns.clear();
+    _subHistoryCache.clear();
     _dbAsks.clear();
     _stateEntries.clear();
     _historyUuids.clear();
@@ -3954,6 +3992,7 @@ class AgentChat extends ChangeNotifier {
         _bg.apply(e);
       }
     }
+    _settleEndedSubRuns();
     // The sub-agents that run: known, without a row of their own here.
     for (final call in list(ev['calls'])) {
       final content = map(call['message'])?['content'];
@@ -4189,7 +4228,15 @@ class AgentChat extends ChangeNotifier {
         _subRun(parent).apply(ev);
         return;
       }
-      if (type == 'system') _bg.apply(ev);
+      if (type == 'system') {
+        _bg.apply(ev);
+        final sub = ev['subtype'];
+        if (sub == 'task_notification' ||
+            sub == 'task_updated' ||
+            sub == 'background_tasks_changed') {
+          _settleEndedSubRuns();
+        }
+      }
     }
     final uuid = ev['uuid'];
     // Said by the log after a page already brought it: it is on show.
@@ -4618,6 +4665,7 @@ class AgentChat extends ChangeNotifier {
     final task = known != null && !known.running
         ? known
         : _bg.apply(n.asEvent());
+    if (task != null) _settleSubRun(task);
     _note(task);
     return true;
   }
@@ -4879,7 +4927,28 @@ class AgentChat extends ChangeNotifier {
     final task = _bg.byId(to);
     final call = task?.toolUseId;
     if (task == null || !task.isSubAgent || call == null) return;
-    _subRun(call).tell(message);
+    final norm = normalTold(message);
+    var sent = 0;
+    for (final e in _entries) {
+      if (e is! ChatToolRun) continue;
+      final eAgy = e.name == 'send_message';
+      if (!eAgy && e.name != 'SendMessage') continue;
+      final eTo = eAgy ? e.input['Recipient'] : e.input['to'];
+      final eMsg = eAgy ? e.input['Message'] : e.input['message'];
+      if (eTo == to &&
+          eMsg is String &&
+          e.done &&
+          !e.failed &&
+          !undelivered(e) &&
+          normalTold(eMsg) == norm) {
+        sent++;
+      }
+      if (identical(e, run)) break;
+    }
+    if (sent == 0) sent = 1;
+    final sub = _subRun(call);
+    if ((!_gapped || _replaying) && sub.toldCount(norm) >= sent) return;
+    sub.tell(message);
   }
 
   /// The rows of a message that is jeansh-agent's own and not the user's:
