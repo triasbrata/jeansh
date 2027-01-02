@@ -16,6 +16,7 @@ import '../../dictation.dart';
 import '../../agent/agent_attach.dart';
 import '../../agent/agent_background.dart' show BgStatus;
 import '../../agent/agent_chat.dart';
+import '../../agent/agent_draft_store.dart';
 import '../../agent/agent_history.dart';
 import '../../agent/picture_cache.dart';
 import '../../agent/agent_cli.dart' show AgentCommands, HostBackend;
@@ -156,7 +157,8 @@ class AgentTabContext {
   final AgentChat? chat;
 
   /// The agent is not running and opening it did not start it (a search hit
-  /// opened it): [onStart] resumes it when the user asks.
+  /// opened it, or its tab was moved here): [onStart] resumes it when the user
+  /// asks.
   final bool dormant;
   final VoidCallback? onStart;
 
@@ -214,7 +216,7 @@ Widget? agentNotStarted(AgentTabContext t) {
           const TuiText('This agent is not running.', tone: TuiTextTone.muted),
           const SizedBox(height: 4),
           const TuiText(
-            'Opening it from a search does not start it.',
+            'Start it to go on with the conversation.',
             tone: TuiTextTone.muted,
             size: 11,
           ),
@@ -228,9 +230,13 @@ Widget? agentNotStarted(AgentTabContext t) {
       ),
     );
   }
-  if (chat == null &&
-      t.startError != null &&
-      startErrorIsClaudeMissing(t.startError!)) {
+  final missingBackend = t.startError == null
+      ? null
+      : (missingBackendFromError(t.startError!) ??
+            (startErrorIsBackendMissing(t.startError!, backend: t.tab.backend)
+                ? t.tab.backend
+                : null));
+  if (chat == null && t.startError != null && missingBackend != null) {
     return Center(
       child: Padding(
         padding: const EdgeInsets.all(24),
@@ -240,6 +246,7 @@ Widget? agentNotStarted(AgentTabContext t) {
             key: const ValueKey('install-card'),
             host: t.session.host.displayName,
             windows: t.session.agentOnWindows,
+            backend: missingBackend,
             onType: t.onTypeInTerminal,
             onRetry: t.onRetry,
             onTerminal: t.onOpenTerminal,
@@ -299,41 +306,7 @@ Widget? agentNotStarted(AgentTabContext t) {
   return null;
 }
 
-/// What the box holds: its words and what is attached to them.
-typedef AgentDraft = ({String text, List<ComposerAttachment> attached});
-typedef _Held = AgentDraft;
-
-/// The boxes on screen, for a close to ask what was not sent.
-final _onScreen = <_AgentTabViewState>{};
-
-/// Drafts an Undo of a close gives back, by host, workspace and agent: each
-/// taken by the next box of its agent.
-final _givenBack = <(String, String, String), AgentDraft>{};
-
-/// What is written to the agent [tab] and not sent, in a box on screen; null
-/// with nothing.
-AgentDraft? unsentDraft(String hostId, String workspace, String tab) {
-  for (final box in _onScreen) {
-    if (box._agent != (hostId, workspace, tab)) continue;
-    if (box._unsent case final draft?) return draft;
-  }
-  return null;
-}
-
-/// Puts [draft] back into the agent's next box, but for what was still going
-/// up: its upload ended with the box that began it.
-void giveBackDraft(
-  String hostId,
-  String workspace,
-  String tab,
-  AgentDraft draft,
-) => _givenBack[(hostId, workspace, tab)] = (
-  text: draft.text,
-  attached: [
-    for (final a in draft.attached)
-      if (!a.uploading) a,
-  ],
-);
+typedef _Held = DraftPiece;
 
 /// The conversation of one agent, its composer and, below, its terminal.
 class AgentTabView extends StatefulWidget {
@@ -367,6 +340,11 @@ class _AgentTabViewState extends State<AgentTabView>
         )
       : TextEditingController();
   final _focus = FocusNode();
+  AgentDraftStore? _ownDrafts;
+  AgentDraftStore? _boundDrafts;
+  AgentDraftStore get _drafts => _boundDrafts ??=
+      AgentDraftScope.maybeOf(context) ?? (_ownDrafts ??= AgentDraftStore());
+  bool _restoringDraft = false;
   late final _dictation = Dictation(
     _text,
     onProblem: (message) {
@@ -448,17 +426,16 @@ class _AgentTabViewState extends State<AgentTabView>
     super.initState();
     _chat?.addListener(_onChat);
     _text.addListener(_onText);
+    attachTick.addListener(_saveDraft);
     HardwareKeyboard.instance.addHandler(_onTypeKey);
     HardwareKeyboard.instance.addHandler(_onJumpKey);
     HardwareKeyboard.instance.addHandler(_onStopKey);
     FocusManager.instance.addEarlyKeyEventHandler(_onAskKey);
     FocusManager.instance.addEarlyKeyEventHandler(_onPageKey);
-    _onScreen.add(this);
-    if (_givenBack.remove(_agent) case final draft?) {
-      _put(draft, atEnd: true);
-      // A picture still being read: a send from this box waits for it too.
-      draft.attached.where((a) => a.loading).forEach(_awaitPicture);
-    }
+    _boundDrafts =
+        AgentDraftScope.maybeOf(context) ?? (_ownDrafts ??= AgentDraftStore());
+    _drafts.registerAgentBox(_agentKey, _readUnsent);
+    _restoreDraftFor(_agentKey);
     _stopRefused = _chat?.stopUnsupported ?? 0;
     // Answered while no view was up.
     WidgetsBinding.instance.addPostFrameCallback((_) => _showTakenBack());
@@ -966,6 +943,12 @@ class _AgentTabViewState extends State<AgentTabView>
   @override
   void didUpdateWidget(AgentTabView old) {
     super.didUpdateWidget(old);
+    final oldKey = _keyOf(old.tabContext);
+    if (oldKey != _agentKey) {
+      _drafts.unregisterAgentBox(oldKey, _readUnsent);
+      _drafts.registerAgentBox(_agentKey, _readUnsent);
+      _restoreDraftFor(_agentKey);
+    }
     if (old.tabContext.chat != widget.tabContext.chat) {
       old.tabContext.chat?.removeListener(_onChat);
       _chat?.addListener(_onChat);
@@ -1101,7 +1084,8 @@ class _AgentTabViewState extends State<AgentTabView>
 
   @override
   void dispose() {
-    _onScreen.remove(this);
+    _boundDrafts?.unregisterAgentBox(_agentKey, _readUnsent);
+    attachTick.removeListener(_saveDraft);
     HardwareKeyboard.instance.removeHandler(_onTypeKey);
     HardwareKeyboard.instance.removeHandler(_onJumpKey);
     _pin.dispose();
@@ -1120,6 +1104,7 @@ class _AgentTabViewState extends State<AgentTabView>
     _chord?.cancel();
     _text.dispose();
     _focus.dispose();
+    _ownDrafts?.clear();
     super.dispose();
   }
 
@@ -2099,8 +2084,15 @@ class _AgentTabViewState extends State<AgentTabView>
   Future<({String path, String name})?> Function() get attachClipboard =>
       widget.tabContext.clipboardPicture ?? clipboardImage;
 
+  @override
+  void attachmentsChanged({bool added = false}) {
+    super.attachmentsChanged(added: added);
+    _saveDraft();
+  }
+
   void _onText() {
     syncAttachTokens();
+    _saveDraft();
     final sel = _text.selection;
     final at = sel.isValid && sel.isCollapsed
         ? mentionAt(_text.text, sel.baseOffset)
@@ -2180,6 +2172,7 @@ class _AgentTabViewState extends State<AgentTabView>
   /// kept until the reader is back or has sent something.
   int? _recall;
   _Held? _draft;
+  TextSelection? _draftSelection;
   final Map<int, _Held> _edited = {};
 
   /// The earlier sessions' prompts as they were when the walk began: one
@@ -2228,11 +2221,91 @@ class _AgentTabViewState extends State<AgentTabView>
     return (caret.top - other.top).abs() < caret.height / 2;
   }
 
-  (String, String, String) get _agent => (
-    widget.tabContext.session.host.id,
-    widget.tabContext.workspace.id,
-    widget.tabContext.tab.id,
+  static AgentDraftKey _keyOf(AgentTabContext t) => (
+    hostId: t.session.host.id,
+    workspaceId: t.workspace.id,
+    agentId: t.tab.id,
   );
+
+  AgentDraftKey get _agentKey => _keyOf(widget.tabContext);
+
+  DraftPiece? _readUnsent() => _unsent;
+
+  void _saveDraft() {
+    if (_restoringDraft) return;
+    _drafts.setAgent(
+      _agentKey,
+      SavedAgentDraft(
+        text: _text.text,
+        selection: _text.selection,
+        attached: [...attached],
+        recall: _recall,
+        underlyingText: _draft?.text,
+        underlyingSelection: _draftSelection,
+        underlyingAttached: _draft?.attached,
+        edited: _edited,
+      ),
+    );
+  }
+
+  void _restoreDraftFor(AgentDraftKey key) {
+    final saved = _drafts.getAgent(key);
+    _restoringDraft = true;
+    final toAwait = <ComposerAttachment>[];
+    try {
+      _forgetHistory();
+      if (saved == null) {
+        attached.clear();
+        _text.value = TextEditingValue.empty;
+        _mention = null;
+      } else {
+        final kept = <ComposerAttachment>[];
+        for (final a in saved.attached) {
+          if (a.uploading) {
+            // An upload from the previous view stopped updating it on dispose.
+            if (a.localPath != null) {
+              a
+                ..uploading = false
+                ..error = 'Upload was interrupted.';
+              kept.add(a);
+            }
+          } else {
+            kept.add(a);
+            if (a.loading) toAwait.add(a);
+          }
+        }
+        // First, so that tokens in the restored text find their attachments.
+        attached
+          ..clear()
+          ..addAll(kept);
+        final len = saved.text.length;
+        final sel = saved.selection.isValid
+            ? TextSelection(
+                baseOffset: saved.selection.baseOffset.clamp(0, len),
+                extentOffset: saved.selection.extentOffset.clamp(0, len),
+              )
+            : TextSelection.collapsed(offset: len);
+        _text.value = TextEditingValue(text: saved.text, selection: sel);
+        _mention = null;
+        if (saved.recall != null) {
+          _recall = saved.recall;
+          if (saved.underlyingText != null ||
+              saved.underlyingAttached != null) {
+            _draft = (
+              text: saved.underlyingText ?? '',
+              attached: [...saved.underlyingAttached ?? const []],
+            );
+            _draftSelection = saved.underlyingSelection;
+          }
+          _edited.addAll(saved.edited);
+        }
+      }
+    } finally {
+      _restoringDraft = false;
+    }
+    attachTick.poke();
+    toAwait.forEach(_awaitPicture);
+  }
 
   /// What is written here and not sent; null with nothing. While an earlier
   /// prompt is recalled, that is what was being written before it, else the
@@ -2255,6 +2328,7 @@ class _AgentTabViewState extends State<AgentTabView>
     final here = (text: _text.text, attached: [...attached]);
     if (_recall == null) {
       _draft = here;
+      _draftSelection = _text.selection;
     } else {
       _edited[_recall!] = here;
     }
@@ -2264,24 +2338,30 @@ class _AgentTabViewState extends State<AgentTabView>
     _recall = to;
     if (to == null) _forgetHistory();
     _put(there, atEnd: atEnd);
+    _saveDraft();
     setState(() {});
   }
 
-  void _put(_Held held, {required bool atEnd}) {
+  void _put(_Held held, {required bool atEnd, TextSelection? selection}) {
     // First, so that the text's tokens find what they name.
     attached
       ..clear()
       ..addAll(held.attached);
-    _text.value = TextEditingValue(
-      text: held.text,
-      selection: TextSelection.collapsed(offset: atEnd ? held.text.length : 0),
-    );
+    final len = held.text.length;
+    final sel = selection != null && selection.isValid
+        ? TextSelection(
+            baseOffset: selection.baseOffset.clamp(0, len),
+            extentOffset: selection.extentOffset.clamp(0, len),
+          )
+        : TextSelection.collapsed(offset: atEnd ? len : 0);
+    _text.value = TextEditingValue(text: held.text, selection: sel);
     attachTick.poke();
   }
 
   void _forgetHistory() {
     _recall = null;
     _draft = null;
+    _draftSelection = null;
     _edited.clear();
   }
 
@@ -2434,19 +2514,20 @@ class _AgentTabViewState extends State<AgentTabView>
   /// stream-json session cannot take.
   bool _loginCard = false;
 
-  /// Runs `claude auth login` on the host for the card. When it goes through,
-  /// the message the card came up for is sent again: the host starts claude
-  /// anew before handing it over.
+  /// Runs `claude auth login` (or `agy login --no-browser` for Antigravity)
+  /// on the host for the card. When it goes through, the message the card came
+  /// up for is sent again.
   void _signIn(AgentChat chat) {
     final t = widget.tabContext;
+    final isAgy = chat.backend == AgentBackend.agy;
     final again = chat.notSignedIn ? chat.lastSent : null;
     final host = t.session.host.displayName;
     unawaited(
       signInOf(t.session).start(
         () {
-          final command = AgentCommands.login();
+          final command = AgentCommands.login(backend: chat.backend);
           if (t.openChannel != null) return t.openChannel!(command);
-          // A terminal of its own, so claude reads the code as it does in
+          // A terminal of its own, so the CLI reads the code as it does in
           // one; Windows has no such thing for jeansh-agent.
           return t.session.agentOnWindows
               ? t.session.openChannel(command)
@@ -2461,6 +2542,8 @@ class _AgentTabViewState extends State<AgentTabView>
             tokenRemoved
                 ? 'Signed in on $host. The token saved there was removed, so '
                       'the new sign-in is used.'
+                : isAgy
+                ? 'Signed in to Antigravity on $host.'
                 : 'Signed in on $host. Its agents are starting again.',
             type: TuiToastType.success,
             duration: const Duration(seconds: 5),
@@ -2504,7 +2587,7 @@ class _AgentTabViewState extends State<AgentTabView>
         .firstMatch(text.trim());
     if (images.isEmpty &&
         typed != null &&
-        SlashCommand.opensDialog(typed.group(1)!)) {
+        SlashCommand.opensDialog(typed.group(1)!, backend: chat.backend)) {
       showToast(
         context,
         '/${typed.group(1)} is not available here: it opens a dialog in the '
@@ -2514,16 +2597,29 @@ class _AgentTabViewState extends State<AgentTabView>
       return;
     }
     if (chat.sendWith(text, images)) {
-      _text.clear();
-      setState(() {
-        attached.clear();
-        _mention = null;
-      });
-      attachTick.poke();
-      // A recalled prompt was sent: what was being written comes back.
+      _restoringDraft = true;
       final draft = _draft;
-      _forgetHistory();
-      if (draft != null) _put(draft, atEnd: true);
+      final draftSelection = _draftSelection;
+      try {
+        _text.clear();
+        setState(() {
+          attached.clear();
+          _mention = null;
+        });
+        // A recalled prompt was sent: what was being written comes back.
+        _forgetHistory();
+        if (draft != null) {
+          _put(draft, atEnd: true, selection: draftSelection);
+        }
+      } finally {
+        _restoringDraft = false;
+      }
+      if (draft != null) {
+        _saveDraft();
+      } else {
+        _drafts.removeAgent(_agentKey);
+      }
+      attachTick.poke();
       // What was just sent is seen, wherever the reader was.
       _letGo();
       _pinned = true;
@@ -3198,7 +3294,12 @@ class _AgentTabViewState extends State<AgentTabView>
             key: const ValueKey('login-card'),
             host: t.session.host.displayName,
             kind: loginHostOf(t.session.host.os),
-            claude: describeClaude(chat.claudePath, chat.claudeVersion),
+            backend: chat.backend,
+            claude: describeBackendCli(
+              chat.claudePath,
+              chat.claudeVersion,
+              backend: chat.backend,
+            ),
             startedVersion: cleanClaudeVersion(chat.claudeVersion),
             onType: t.onTypeInTerminal,
             open: t.openChannel ?? t.session.openChannel,
@@ -3712,11 +3813,15 @@ class _SignInCard extends StatefulWidget {
     required this.open,
     required this.signIn,
     required this.onSignIn,
+    this.backend = AgentBackend.defaultId,
     this.claude = '',
     this.startedVersion,
   });
 
-  /// The claude the relay started, as it reported it: path and version.
+  /// Which backend this sign-in card is for (`claude` or `agy`).
+  final String backend;
+
+  /// The CLI the relay started, as it reported it: path and version.
   final String claude;
 
   /// The version this agent was started with, to say when a fresh start would
@@ -3746,12 +3851,14 @@ class _SignInCardState extends State<_SignInCard> {
   /// still says it is signed out.
   late final bool _signedInBefore;
 
+  bool get _isAgy => widget.backend == AgentBackend.agy;
+
   @override
   void initState() {
     super.initState();
     _signedInBefore = widget.signIn.phase == SignInPhase.done;
     if (widget.startedVersion != null) {
-      currentClaudeVersion(widget.open).then((v) {
+      currentBackendVersion(widget.open, backend: widget.backend).then((v) {
         if (mounted) setState(() => _current = v);
       });
     }
@@ -3809,11 +3916,18 @@ class _SignInCardState extends State<_SignInCard> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          TuiText("Claude isn't signed in on ${widget.host}", bold: true),
+          TuiText(
+            _isAgy
+                ? "Antigravity isn't signed in on ${widget.host}"
+                : "Claude isn't signed in on ${widget.host}",
+            bold: true,
+          ),
           const SizedBox(height: 4),
           TuiText(
             widget.claude.isEmpty
-                ? 'The claude on the host says it is not signed in.'
+                ? (_isAgy
+                      ? 'Antigravity (agy) on the host says it is not signed in.'
+                      : 'The claude on the host says it is not signed in.')
                 : '${widget.claude} says it is not signed in.',
             tone: TuiTextTone.muted,
             size: 12,
@@ -3823,8 +3937,11 @@ class _SignInCardState extends State<_SignInCard> {
               _current != widget.startedVersion) ...[
             const SizedBox(height: 4),
             TuiText(
-              'Started with ${widget.startedVersion}; Retry restarts with the '
-              'current claude ($_current).',
+              _isAgy
+                  ? 'Started with ${widget.startedVersion}; Retry restarts with '
+                        'the current agy ($_current).'
+                  : 'Started with ${widget.startedVersion}; Retry restarts with '
+                        'the current claude ($_current).',
               tone: TuiTextTone.muted,
               size: 12,
               key: const ValueKey('claude-version-differs'),
@@ -3833,19 +3950,23 @@ class _SignInCardState extends State<_SignInCard> {
           const SizedBox(height: 4),
           if (running) ...[
             const SizedBox(height: 6),
-            SignInFlow(signIn: signIn),
+            SignInFlow(signIn: signIn, backend: widget.backend),
           ] else ...[
             TuiText(
-              'Sign in runs claude auth login on ${widget.host} and shows its '
-              'address here. Every agent on this host then starts again, a '
-              'busy one when its turn ends.',
+              _isAgy
+                  ? 'Sign in runs agy login --no-browser on ${widget.host} and '
+                        'shows its address here, or run agy login in the '
+                        'terminal.'
+                  : 'Sign in runs claude auth login on ${widget.host} and shows '
+                        'its address here. Every agent on this host then starts '
+                        'again, a busy one when its turn ends.',
               tone: TuiTextTone.muted,
               size: 12,
             ),
             if (failed) ...[
               const SizedBox(height: 6),
               TuiText(
-                signIn.stillSignedOut && mac
+                !_isAgy && signIn.stillSignedOut && mac
                     ? '${signIn.reason} Over SSH a Mac may not be able to '
                           'reach its Keychain: use a long-lived token, below.'
                     : signIn.reason!,
@@ -3873,6 +3994,13 @@ class _SignInCardState extends State<_SignInCard> {
                   logName: 'Agent sign in',
                   onPressed: widget.onSignIn,
                 ),
+                if (_isAgy && widget.onType != null)
+                  TuiButton(
+                    label: 'Run agy login in terminal',
+                    variant: TuiButtonVariant.secondary,
+                    logName: 'Agent agy login terminal',
+                    onPressed: () => widget.onType!(agyLoginCommand),
+                  ),
                 TuiButton(
                   label: 'Retry',
                   variant: TuiButtonVariant.secondary,
@@ -3882,7 +4010,7 @@ class _SignInCardState extends State<_SignInCard> {
               ],
             ),
           ],
-          if (mac && !running) ...[
+          if (mac && !running && !_isAgy) ...[
             const SizedBox(height: 12),
             Row(
               children: [
@@ -3992,16 +4120,20 @@ class _InstallCard extends StatelessWidget {
     required this.windows,
     required this.onType,
     required this.onRetry,
+    this.backend = AgentBackend.defaultId,
     this.onTerminal,
   });
 
   final String host;
   final bool windows;
+  final String backend;
   final void Function(String text)? onType;
   final VoidCallback? onRetry;
 
   /// The host's plain terminal, where one can be opened.
   final VoidCallback? onTerminal;
+
+  bool get _isAgy => backend == AgentBackend.agy;
 
   Future<void> _install(BuildContext context) async {
     final ok = await confirmClaudeInstall(
@@ -4019,11 +4151,19 @@ class _InstallCard extends StatelessWidget {
       mainAxisSize: MainAxisSize.min,
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        TuiText("Claude Code isn't installed on $host", bold: true),
+        TuiText(
+          _isAgy
+              ? "Antigravity (agy) wasn't found on $host"
+              : "Claude Code isn't installed on $host",
+          bold: true,
+        ),
         const SizedBox(height: 6),
         TuiText(
-          'The agent runs the claude your own shell runs, and finds none. '
-          '$appName does not bring one.',
+          _isAgy
+              ? 'The agent runs the agy your own shell runs, and finds none. '
+                    '$appName does not bring one.'
+              : 'The agent runs the claude your own shell runs, and finds none. '
+                    '$appName does not bring one.',
           tone: TuiTextTone.muted,
           size: 12,
         ),
@@ -4032,14 +4172,17 @@ class _InstallCard extends StatelessWidget {
           spacing: 8,
           runSpacing: 8,
           children: [
-            TuiButton(
-              label: 'Install Claude Code',
-              logName: 'Agent install claude',
-              onPressed: onType == null ? null : () => _install(context),
-            ),
+            if (!_isAgy)
+              TuiButton(
+                label: 'Install Claude Code',
+                logName: 'Agent install claude',
+                onPressed: onType == null ? null : () => _install(context),
+              ),
             TuiButton(
               label: 'Retry',
-              variant: TuiButtonVariant.secondary,
+              variant: _isAgy
+                  ? TuiButtonVariant.primary
+                  : TuiButtonVariant.secondary,
               logName: 'Agent retry install',
               onPressed: onRetry,
             ),

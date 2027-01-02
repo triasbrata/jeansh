@@ -119,6 +119,7 @@ func (b *ClaudeBackend) Start(resume bool) error {
 	if from, kept := m.PickedFrom["model"]; kept {
 		model = from
 	}
+	s.childEffort = effort
 	folder := folderOf(m.Cwd)
 	s.folder = folder
 	// Read before the start: a sign-in that lands while claude comes up is not

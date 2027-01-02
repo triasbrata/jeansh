@@ -66,98 +66,70 @@ class _DbAddConnectionState extends State<DbAddConnection> {
       Navigator.of(context)
           .pop<DbAdded>((password: _password.text, through: _through));
 
-  Widget _row(String label, Widget field) {
-    final p = TermulThemeData.of(context).palette;
-    final name = Text(label, style: TextStyle(color: p.muted, fontSize: 11));
-    return Padding(
-      padding: const EdgeInsets.only(bottom: 10),
-      child: widget.phone
-          ? Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [name, const SizedBox(height: 4), field],
-            )
-          : Row(
-              children: [
-                SizedBox(width: 128, child: name),
-                Expanded(child: field),
-              ],
-            ),
-    );
-  }
-
-  Widget _text(
-    String label,
-    TextEditingController controller, {
-    bool password = false,
-  }) {
-    final p = TermulThemeData.of(context).palette;
-    return _row(
-      label,
-      TextField(
-        key: ValueKey('db-add-$label'),
-        controller: controller,
-        readOnly: !password,
-        autofocus: password,
-        obscureText: password,
+  List<Widget> _body() => [
+    for (final e in _fields.entries) ...[
+      TuiField(
+        key: ValueKey('db-add-${e.key}'),
+        label: e.key,
+        controller: e.value,
+        readOnly: true,
         autocorrect: false,
         enableSuggestions: false,
-        onSubmitted: password ? (_) => _save() : null,
-        style: TextStyle(color: p.text, fontSize: 13),
-        decoration: InputDecoration(
-          isDense: true,
-          hintText: password ? 'Type the password' : null,
-        ),
       ),
-    );
-  }
-
-  List<Widget> _body() {
-    final p = TermulThemeData.of(context).palette;
-    final muted = TextStyle(color: p.muted, fontSize: 11, height: 1.5);
-    return [
-      for (final e in _fields.entries) _text(e.key, e.value),
-      if (widget.through.isNotEmpty)
-        _row(
-          'Through',
-          DropdownButton<String>(
-            key: const ValueKey('db-add-through'),
-            value: _through,
-            isExpanded: true,
-            items: [
-              for (final h in widget.through)
-                DropdownMenuItem(value: h.id, child: Text(h.displayName)),
-            ],
-            onChanged: (id) => setState(() => _through = id),
-          ),
-        ),
-      if (_hasPassword) ...[
-        _text('Password', _password, password: true),
-        Text(
-          widget.phone
-              ? 'The password stays on this device.'
-              : 'Only the password is missing. It stays on this device.',
-          style: muted,
-        ),
-      ],
-      Text(
-        'The permission is saved on ${widget.host} (your server), not on a '
-        '$appName server.',
-        style: muted,
+      const SizedBox(height: 12),
+    ],
+    if (widget.through.isNotEmpty) ...[
+      TuiDropdown<String>(
+        key: const ValueKey('db-add-through'),
+        label: 'Through',
+        value: _through,
+        options: [
+          for (final h in widget.through)
+            TuiDropdownOption(
+              value: h.id,
+              label: h.displayName,
+              subtitle: h.host != h.displayName ? h.host : null,
+            ),
+        ],
+        onChanged: (id) {
+          if (id != null) setState(() => _through = id);
+        },
       ),
-    ];
-  }
+      const SizedBox(height: 12),
+    ],
+    if (_hasPassword) ...[
+      TuiField(
+        key: const ValueKey('db-add-Password'),
+        label: 'Password',
+        controller: _password,
+        hint: 'Type the password',
+        obscure: true,
+        autofocus: true,
+        autocorrect: false,
+        enableSuggestions: false,
+        enableIMEPersonalizedLearning: false,
+        onSubmitted: (_) => _save(),
+      ),
+      const SizedBox(height: 8),
+      TuiText(
+        widget.phone
+            ? 'The password stays on this device.'
+            : 'Only the password is missing. It stays on this device.',
+        tone: TuiTextTone.muted,
+        size: 11,
+      ),
+      const SizedBox(height: 6),
+    ],
+    TuiText(
+      'The permission is saved on ${widget.host} (your server), not on a '
+      '$appName server.',
+      tone: TuiTextTone.muted,
+      size: 11,
+    ),
+  ];
 
   @override
   Widget build(BuildContext context) {
-    final p = TermulThemeData.of(context).palette;
-    final title = Semantics(
-      header: true,
-      child: Text(
-        'Add connection',
-        style: Theme.of(context).textTheme.titleMedium!
-            .copyWith(fontWeight: FontWeight.w700, color: p.text),
-      ),
-    );
     final body = Column(
       mainAxisSize: MainAxisSize.min,
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -166,9 +138,11 @@ class _DbAddConnectionState extends State<DbAddConnection> {
     final save = TuiButton(
       label: 'Save & allow',
       logName: 'Database save and allow',
+      centered: widget.phone,
       onPressed: _save,
     );
     if (widget.phone) {
+      final p = TermulThemeData.of(context).palette;
       return Scaffold(
         backgroundColor: p.bg,
         body: SafeArea(
@@ -179,13 +153,25 @@ class _DbAddConnectionState extends State<DbAddConnection> {
                 height: 52,
                 child: Row(
                   children: [
-                    IconButton(
+                    TuiIconButton(
+                      icon: '‹',
+                      data: Icons.chevron_left,
                       tooltip: 'Back',
-                      icon: const Icon(Icons.chevron_left),
                       color: p.text,
                       onPressed: () => Navigator.of(context).maybePop(),
                     ),
-                    Expanded(child: title),
+                    Expanded(
+                      child: Semantics(
+                        container: true,
+                        header: true,
+                        label: 'Add connection',
+                        excludeSemantics: true,
+                        child: Text(
+                          'Add connection',
+                          style: TermulCards.title(p),
+                        ),
+                      ),
+                    ),
                   ],
                 ),
               ),
@@ -195,50 +181,26 @@ class _DbAddConnectionState extends State<DbAddConnection> {
                   child: body,
                 ),
               ),
-              Padding(
-                padding: const EdgeInsets.all(16),
-                child: SizedBox(height: 48, child: save),
-              ),
+              Padding(padding: const EdgeInsets.all(16), child: save),
             ],
           ),
         ),
       );
     }
-    return TuiDialogFrame(
+    return TuiDialog(
+      title: 'Add connection',
       maxWidth: 560,
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          Row(
-            children: [
-              Expanded(child: title),
-              IconButton(
-                tooltip: 'Close',
-                icon: const Icon(Icons.close, size: 18),
-                color: p.muted,
-                onPressed: () => Navigator.of(context).pop(),
-              ),
-            ],
-          ),
-          const SizedBox(height: 12),
-          Flexible(child: TuiDialogScroll(child: body)),
-          const SizedBox(height: 12),
-          Row(
-            mainAxisAlignment: MainAxisAlignment.end,
-            children: [
-              TuiButton(
-                label: 'Cancel',
-                logName: 'Cancel',
-                variant: TuiButtonVariant.secondary,
-                onPressed: () => Navigator.of(context).pop(),
-              ),
-              const SizedBox(width: 8),
-              save,
-            ],
-          ),
-        ],
-      ),
+      onClose: () => Navigator.of(context).pop(),
+      actions: [
+        TuiButton(
+          label: 'Cancel',
+          logName: 'Cancel',
+          variant: TuiButtonVariant.secondary,
+          onPressed: () => Navigator.of(context).pop(),
+        ),
+        save,
+      ],
+      child: TuiDialogScroll(child: body),
     );
   }
 }

@@ -6,6 +6,7 @@ package main
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -20,7 +21,7 @@ const dbServerName = "jeansh-db"
 const dbInstructions = "Databases the user saved in their " + appName + " app, reached through the app: " +
 	"their credentials never come here. Call list_connections first. Reads may wait for the user's approval, " +
 	"and a write always does. At most 200 rows come back, long values are cut and sensitive columns are masked. " +
-	"Results you read are sent to Anthropic like the rest of the conversation. " +
+	"Results you read are sent to the model like the rest of the conversation. " +
 	"If a tool says " + appName + " is not connected, tell the user to open this workspace in the " + appName + " app."
 
 func dbTools() []map[string]any {
@@ -82,8 +83,14 @@ func (s *mcpServer) handle(line []byte) {
 	if json.Unmarshal(line, &m) != nil || m.Method == "" {
 		return
 	}
+	trimmedID := bytes.TrimSpace(m.ID)
+	hasID := len(trimmedID) > 0 && !bytes.Equal(trimmedID, []byte("null"))
+
 	switch m.Method {
 	case "initialize":
+		if !hasID {
+			return
+		}
 		var p struct {
 			ProtocolVersion string `json:"protocolVersion"`
 		}
@@ -94,10 +101,17 @@ func (s *mcpServer) handle(line []byte) {
 		s.reply(m.ID, map[string]any{"protocolVersion": p.ProtocolVersion, "capabilities": map[string]any{"tools": map[string]any{}},
 			"serverInfo": map[string]any{"name": dbServerName, "version": Version}, "instructions": dbInstructions})
 	case "ping":
-		s.reply(m.ID, map[string]any{})
+		if hasID {
+			s.reply(m.ID, map[string]any{})
+		}
 	case "tools/list":
-		s.reply(m.ID, map[string]any{"tools": dbTools()})
+		if hasID {
+			s.reply(m.ID, map[string]any{"tools": dbTools()})
+		}
 	case "tools/call":
+		if !hasID {
+			return
+		}
 		var p mcpCall
 		if json.Unmarshal(m.Params, &p) != nil {
 			s.send(map[string]any{"id": m.ID, "error": map[string]any{"code": -32602, "message": "bad arguments"}})
@@ -128,8 +142,8 @@ func (s *mcpServer) handle(line []byte) {
 		}
 		s.mu.Unlock()
 	default:
-		if len(m.ID) > 0 {
-			s.send(map[string]any{"id": m.ID, "error": map[string]any{"code": -32601, "message": "unknown method"}})
+		if hasID {
+			s.send(map[string]any{"id": m.ID, "error": map[string]any{"code": -32601, "message": "Method not found"}})
 		}
 	}
 }

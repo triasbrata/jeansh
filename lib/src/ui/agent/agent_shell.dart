@@ -17,6 +17,7 @@ import '../../agent/agent_schedules.dart' show ScheduleRun;
 import '../../chat/claude_chat.dart' show ChatPermission, ChatSaid;
 import '../../chat/claude_models.dart' show hostModelCatalog;
 import '../../agent/agent_cli.dart';
+import '../../agent/agent_draft_store.dart';
 import '../../db/ai/ade_databases.dart';
 import 'ade_db_access.dart';
 import 'ade_db_card.dart' show OpenInDatabase;
@@ -269,6 +270,9 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
         ),
       );
   final Map<String, AgentChat> _chats = {};
+  AgentDraftStore? _ownDrafts;
+  AgentDraftStore get _drafts =>
+      AgentDraftScope.maybeOf(context) ?? (_ownDrafts ??= AgentDraftStore());
 
   /// The workspaces open in the rail (an accordion: several may be), kept for
   /// next time per host.
@@ -785,10 +789,15 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
     }
   }
 
-  /// The card shows a sub-agent and an agent is wanted: its conversation
-  /// takes the sub-agent's place.
+  /// The card shows a sub-agent of [wsId]/[tabId] and its conversation is
+  /// wanted: its conversation takes the sub-agent's place.
   void _leaveSubTab(String wsId, String tabId) {
-    if (widget.subTabs?.shown == null) return;
+    final shown = widget.subTabs?.shown;
+    if (shown == null ||
+        shown.workspaceId != wsId ||
+        shown.agentTabId != tabId) {
+      return;
+    }
     widget.onOpenSubTab?.call(wsId, tabId, const [], _agentName(wsId, tabId));
   }
 
@@ -818,6 +827,7 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
     void open(List<String> chain) =>
         _openSubTab(t.workspaceId, t.agentTabId, chain);
     return SubAgentTabView(
+      hostId: widget.session.host.id,
       chat: chat,
       agent: agent,
       chain: t.chain,
@@ -1326,6 +1336,7 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
       chat.dispose();
     }
     _panes?.remove(this);
+    _ownDrafts?.clear();
     if (widget.workspaces == null) _ws.dispose();
     super.dispose();
   }
@@ -2346,6 +2357,7 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
       cancelLabel: 'Keep it',
     );
     if (!ok || !mounted) return;
+    _drafts.dropWorkspace(widget.session.host.id, w.id);
     _dropChats(w.id);
     await _guard(() => _ws.delete(w.id));
   }
@@ -2364,6 +2376,7 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
     );
     if (!ok || !mounted) return;
     for (final t in p.tabs) {
+      _drafts.dropAgent(widget.session.host.id, w.id, t.id);
       _dropChat(w.id, t.id);
     }
     await _guard(() => _ws.removeProject(w.id, p.id));
@@ -3022,6 +3035,7 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
       workspace: w.id,
       tab: t,
       running: _runningOf(w.id, t.id),
+      drafts: _drafts,
       undone: () {
         if (mounted) unawaited(_ws.load());
       },
@@ -3037,6 +3051,7 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
   void _closedElsewhere() {
     final gone = closedAgent.value;
     if (gone == null || gone.hostId != widget.session.host.id) return;
+    _drafts.dropAgent(gone.hostId, gone.workspace, gone.tab);
     _dropChat(gone.workspace, gone.tab);
     _ws.forget(gone.workspace, gone.tab);
   }
@@ -3126,8 +3141,7 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
     _revealKey = uuid == null ? null : key;
     _revealUuid = uuid;
     _setOpen(wsId, true);
-    _ws.selectProject(wsId, project.id);
-    _ws.selectTab(tabId);
+    _ws.selectProject(wsId, project.id, tabId: tabId);
     _leaveSubTab(wsId, tabId);
   }
 
@@ -3428,11 +3442,15 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
   void _openSubScreen(AgentChat chat, String agent, String id) => unawaited(
     Navigator.of(context).push<void>(
       MaterialPageRoute(
-        builder: (_) => SubAgentScreen(
-          agent: agent,
-          chat: chat,
-          id: id,
-          onTapLink: _subLink,
+        builder: (_) => AgentDraftScope(
+          store: _drafts,
+          child: SubAgentScreen(
+            hostId: widget.session.host.id,
+            agent: agent,
+            chat: chat,
+            id: id,
+            onTapLink: _subLink,
+          ),
         ),
       ),
     ),
@@ -3445,21 +3463,28 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
     // What is on show may have just changed.
     agentNotices.look();
     final p = TermulThemeData.of(context).palette;
-    if (_phone(context)) return _phoneScreen(p);
-    return Focus(
-      autofocus: true,
-      child: Scaffold(
-        backgroundColor: p.bg,
-        // On a desktop the header is the title bar's own row, so nothing is
-        // kept clear above it.
-        body: SafeArea(
-          top: !drawsInTitleBar,
-          child: Column(
-            children: [
-              if (widget.onReconnect != null && !widget.session.isConnected)
-                _reconnectBar(),
-              Expanded(child: _main()),
-            ],
+    final outerDrafts = AgentDraftScope.maybeOf(context);
+    final drafts = outerDrafts ?? (_ownDrafts ??= AgentDraftStore());
+    Widget wrap(Widget child) => outerDrafts != null
+        ? child
+        : AgentDraftScope(store: drafts, child: child);
+    if (_phone(context)) return wrap(_phoneScreen(p));
+    return wrap(
+      Focus(
+        autofocus: true,
+        child: Scaffold(
+          backgroundColor: p.bg,
+          // On a desktop the header is the title bar's own row, so nothing is
+          // kept clear above it.
+          body: SafeArea(
+            top: !drawsInTitleBar,
+            child: Column(
+              children: [
+                if (widget.onReconnect != null && !widget.session.isConnected)
+                  _reconnectBar(),
+                Expanded(child: _main()),
+              ],
+            ),
           ),
         ),
       ),

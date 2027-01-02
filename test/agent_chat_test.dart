@@ -922,6 +922,21 @@ void main() {
     a.logged('started', {'pid': 2, 'resumed': true});
     await a.flush();
     expect(chat.sleep, isNull);
+    a.logged('waking');
+    a.logged('user', {
+      'message': {
+        'type': 'user',
+        'message': {'role': 'user', 'content': 'hi'},
+      },
+    });
+    a.logged('started', {'pid': 3, 'resumed': true, 'waking': true});
+    await a.flush();
+    expect(chat.sleep, 'waking');
+    expect(chat.working, isTrue);
+    a.logged('running');
+    await a.flush();
+    expect(chat.sleep, isNull);
+    expect(chat.working, isTrue);
     a.logged('exited', {'code': 0});
     await a.flush();
     expect((chat.entries.last as ChatNotice).text, contains('exited'));
@@ -2232,6 +2247,59 @@ void main() {
       expect(hRun.dbResult!.truncated, isTrue);
       expect(hRun.result, endsWith('…'));
       replayed.dispose();
+    });
+
+    test('result populates ChatContext from usage and modelUsage when assistant carried none, without hijacking state banners', () async {
+      final (chat, a, _) = await _open();
+      expect(chat.context, isNull);
+      a.ev({
+        'type': 'result',
+        'subtype': 'success',
+        'usage': {
+          'input_tokens': 12000,
+          'cache_read_input_tokens': 3000,
+          'output_tokens': 500,
+        },
+        'modelUsage': {
+          'gemini-4-neon': {'contextWindow': 1000000},
+        },
+      });
+      await a.flush();
+      expect(chat.context, isNotNull);
+      expect(chat.context!.tokens, 15500);
+      expect(chat.context!.window, 1000000);
+      expect(chat.context!.model, 'gemini-4-neon');
+      expect(chat.context!.fraction, closeTo(0.0155, 1e-6));
+      chat.dispose();
+
+      // A tail `relay: state` banner carrying cumulative usage without `context`
+      // must NOT turn cumulative session tokens into the context ring.
+      final (tailNoCtx, a2, _) = await _open();
+      a2.relay('state', {
+        'working': false,
+        'usage': {'input': 900000, 'output': 50000, 'window': 1000000},
+      });
+      await a2.flush();
+      expect(tailNoCtx.context, isNull);
+      expect(tailNoCtx.tokensIn, 900000);
+      expect(tailNoCtx.tokensOut, 50000);
+      tailNoCtx.dispose();
+
+      // A tail `relay: state` banner carrying `context` restores tokens and window.
+      final (tailWithCtx, a3, _) = await _open();
+      a3.relay('state', {
+        'working': false,
+        'context': {
+          'model': 'gemini-4-neon',
+          'usage': {'input_tokens': 12000, 'output_tokens': 500},
+        },
+        'usage': {'input': 12000, 'output': 500, 'window': 1000000},
+      });
+      await a3.flush();
+      expect(tailWithCtx.context, isNotNull);
+      expect(tailWithCtx.context!.tokens, 12500);
+      expect(tailWithCtx.context!.window, 1000000);
+      tailWithCtx.dispose();
     });
   });
 }

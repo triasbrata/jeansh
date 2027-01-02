@@ -168,5 +168,45 @@ void main() {
       expect(matched.keys, [told[0], told[1]]);
       expect(matched.values, relays);
     });
+
+    test('agy subMessageText instructs send_message with Recipient and '
+        'parseSubMessage reads it back', () {
+      const words = 'check the ACP handler';
+      final text = subMessageText(
+        'sub-conv-1',
+        'Codebase Researcher',
+        words,
+        backend: 'agy',
+      );
+      expect(text, contains('send_message'));
+      expect(text, contains('`Recipient` set to "sub-conv-1"'));
+      expect(text, contains('`Message`'));
+      expect(text, isNot(contains('SendMessage')));
+      expect(parseSubMessage(text), (
+        taskId: 'sub-conv-1',
+        name: 'Codebase Researcher',
+        words: words,
+      ));
+    });
+
+    test('subRelays matches agy send_message calls by Recipient', () {
+      final relay = ChatSaid(
+        subMessageText(
+          'sub-conv-1',
+          'Codebase Researcher',
+          'dig deeper',
+          backend: 'agy',
+        ),
+        mine: true,
+      );
+      final call = ChatToolRun(
+        id: 'sm-1',
+        name: 'send_message',
+        input: {'Recipient': 'sub-conv-1', 'Message': 'dig deeper'},
+      );
+      final relays = subRelays([relay, call], taskId: 'sub-conv-1');
+      expect(relays.single.state, SubRelayState.passed);
+      expect(relays.single.sent, 'dig deeper');
+    });
   });
 }

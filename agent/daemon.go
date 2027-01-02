@@ -14,7 +14,6 @@ import (
 	"os/signal"
 	"path/filepath"
 	"runtime/debug"
-	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -138,6 +137,9 @@ type Daemon struct {
 	lockFile   *os.File
 	grpcServer *UnixGRPCServer
 
+	busLn       net.Listener
+	busSockPath string
+
 	ctx    context.Context
 	cancel context.CancelFunc
 
@@ -219,6 +221,13 @@ func StartDaemon(cfg DaemonConfig) (*Daemon, error) {
 	}
 	d.grpcServer = srv
 	d.sockPath = srv.SocketPath()
+	if err := d.startBusSocket(); err != nil {
+		srv.Stop()
+		cancel()
+		_ = os.Remove(pidPath)
+		_ = lk.Close()
+		return nil, err
+	}
 	return d, nil
 }
 
@@ -328,6 +337,8 @@ func (d *Daemon) Shutdown(ctx context.Context) error {
 		// Persist handoff state before releasing daemon.lock so a restarted
 		// daemon sees every active tab immediately upon startup.
 		saveDaemonHandoff(d.handoffPath(), handoff)
+
+		d.stopBusSocket()
 
 		if d.grpcServer != nil {
 			stopped := make(chan struct{})
@@ -821,7 +832,7 @@ func (d *Daemon) launchTab(
 			if len(old.Past) > 0 {
 				s.meta.Past = append([]string(nil), old.Past...)
 			}
-			if !s.asOld && (old.SessionID == sid || slices.Contains(old.Past, sid)) {
+			if !s.asOld && old.SessionID == sid {
 				if old.Model != "" {
 					s.meta.Model = old.Model
 				}
@@ -833,6 +844,7 @@ func (d *Daemon) launchTab(
 		}
 	}
 	s.meta.syncActiveBackendState()
+	_, _ = ensureBusState(key.ws, key.tab)
 	s.spoken = isResume
 	s.loadJobs()
 	if !s.asOld {
@@ -1473,6 +1485,7 @@ func (t *supervisedTab) panicHistory() []tabPanic {
 // or crashes the daemon process.
 func (t *supervisedTab) onBackendEvent(ev BackendEvent) {
 	defer t.recoverPanic("backend-event")
+	observeBackendEventForTaint(t.key.ws, t.key.tab, ev)
 	t.hookMu.RLock()
 	hook := t.eventHook
 	t.hookMu.RUnlock()

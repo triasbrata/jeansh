@@ -68,6 +68,10 @@ var (
 
 func main() {
 	stateDir = os.Getenv("FAKE_ACP_STATE")
+	if len(os.Args) >= 2 && os.Args[1] == "login" {
+		runLogin()
+		return
+	}
 	if len(os.Args) >= 3 && os.Args[1] == "conversations" && os.Args[2] == "list" {
 		runConversationsList()
 		return
@@ -1184,6 +1188,156 @@ func handlePrompt(id json.RawMessage, params json.RawMessage) {
 		sendResult(id, map[string]any{"stopReason": "end_turn"})
 		return
 
+	case strings.Contains(text, "INVOKE_SUBAGENT"):
+		sendSessionUpdate(sid, map[string]any{
+			"sessionUpdate": "tool_call",
+			"toolCallId":    "sub-call-1",
+			"name":          "invoke_subagent",
+			"title":         "Invoke subagent",
+			"kind":          "other",
+			"status":        "in_progress",
+			"rawInput": map[string]any{
+				"TypeName":  "research",
+				"Role":      "Codebase Researcher",
+				"Prompt":    "Find all ACP handlers",
+				"Model":     "flash",
+				"Workspace": "inherit",
+			},
+		})
+		sendSessionUpdate(sid, map[string]any{
+			"sessionUpdate": "tool_call_update",
+			"toolCallId":    "sub-call-1",
+			"status":        "completed",
+			"rawOutput": map[string]any{
+				"conversationId": "sub-conv-1",
+			},
+		})
+		reply := "Launched sub-conv-1"
+		recordTurn(st, text, reply)
+		sendSessionUpdate(sid, map[string]any{
+			"sessionUpdate": "agent_message_chunk",
+			"content":       map[string]any{"type": "text", "text": reply},
+		})
+		sendResult(id, map[string]any{"stopReason": "end_turn"})
+		return
+
+	case strings.Contains(text, "SEND_SUBAGENT_MSG"):
+		sendSessionUpdate(sid, map[string]any{
+			"sessionUpdate": "tool_call",
+			"toolCallId":    "send-call-1",
+			"name":          "send_message",
+			"title":         "Send message",
+			"kind":          "other",
+			"status":        "completed",
+			"rawInput": map[string]any{
+				"Recipient": "sub-conv-1",
+				"Message":   "Focus on acp_subagents.go",
+			},
+			"rawOutput": map[string]any{
+				"success": true,
+			},
+		})
+		reply := "Sent follow-up"
+		recordTurn(st, text, reply)
+		sendSessionUpdate(sid, map[string]any{
+			"sessionUpdate": "agent_message_chunk",
+			"content":       map[string]any{"type": "text", "text": reply},
+		})
+		sendResult(id, map[string]any{"stopReason": "end_turn"})
+		return
+
+	case strings.Contains(text, "LIST_SUBAGENTS_DONE"):
+		sendSessionUpdate(sid, map[string]any{
+			"sessionUpdate": "tool_call",
+			"toolCallId":    "list-call-1",
+			"name":          "manage_subagents",
+			"title":         "Manage subagents",
+			"kind":          "other",
+			"status":        "completed",
+			"rawInput": map[string]any{
+				"Action": "list",
+			},
+			"rawOutput": []map[string]any{
+				{
+					"conversationId": "sub-conv-1",
+					"status":         "completed",
+					"summary":        "Found 3 ACP files",
+				},
+			},
+		})
+		sendResult(id, map[string]any{"stopReason": "end_turn"})
+		return
+
+	case strings.Contains(text, "manage_subagents") && strings.Contains(text, `"kill"`) && strings.Contains(text, "sub-conv-1"):
+		appendLog("sub_kill.log", map[string]any{"prompt": text})
+		sendSessionUpdate(sid, map[string]any{
+			"sessionUpdate": "tool_call",
+			"toolCallId":    "kill-call-1",
+			"name":          "manage_subagents",
+			"title":         "Manage subagents",
+			"kind":          "other",
+			"status":        "completed",
+			"rawInput": map[string]any{
+				"Action":          "kill",
+				"ConversationIds": []string{"sub-conv-1"},
+			},
+			"rawOutput": map[string]any{"success": true},
+		})
+		sendResult(id, map[string]any{"stopReason": "end_turn"})
+		return
+
+	case strings.Contains(text, "INVOKE_TWO_SUBAGENTS"):
+		for _, cid := range []string{"sub-a", "sub-b"} {
+			sendSessionUpdate(sid, map[string]any{
+				"sessionUpdate": "tool_call",
+				"toolCallId":    "call-" + cid,
+				"name":          "invoke_subagent",
+				"kind":          "other",
+				"status":        "completed",
+				"rawInput": map[string]any{
+					"TypeName": "research",
+					"Role":     "Worker " + cid,
+					"Prompt":   "Work on " + cid,
+				},
+				"rawOutput": map[string]any{"conversationId": cid},
+			})
+		}
+		sendResult(id, map[string]any{"stopReason": "end_turn"})
+		return
+
+	case strings.Contains(text, "KILL_ALL_SUBAGENTS"):
+		sendSessionUpdate(sid, map[string]any{
+			"sessionUpdate": "tool_call",
+			"toolCallId":    "kill-all-1",
+			"name":          "manage_subagents",
+			"kind":          "other",
+			"status":        "completed",
+			"rawInput": map[string]any{
+				"Action": "kill_all",
+			},
+			"rawOutput": map[string]any{"success": true},
+		})
+		sendResult(id, map[string]any{"stopReason": "end_turn"})
+		return
+
+	case strings.Contains(text, "RUN_WORKFLOW_BG"):
+		sendSessionUpdate(sid, map[string]any{
+			"sessionUpdate": "tool_call",
+			"toolCallId":    "wf-call-1",
+			"name":          "run_workflow",
+			"kind":          "other",
+			"status":        "completed",
+			"rawInput": map[string]any{
+				"Description": "Parallel review",
+			},
+			"rawOutput": map[string]any{
+				"workflow_id": "wf-1",
+				"status":      "running",
+			},
+		})
+		sendResult(id, map[string]any{"stopReason": "end_turn"})
+		return
+
 	case strings.Contains(text, "IMAGE_CHECK"):
 		reply := fmt.Sprintf("saw image mime=%s len=%d", imgMime, imgLen)
 		sendSessionUpdate(sid, map[string]any{
@@ -1495,5 +1649,47 @@ func runConversationsList() {
 			}
 		}
 		fmt.Printf("%-36s  544.0 KB  %s  %-6s  %s\n", st.ID, mod, status, title)
+	}
+}
+
+func runLogin() {
+	if stateDir != "" {
+		_ = os.MkdirAll(stateDir, 0o700)
+	}
+	signedInPath := filepath.Join(stateDir, "signed-in")
+	for _, a := range os.Args[2:] {
+		if a == "--status" {
+			if stateDir != "" {
+				if _, err := os.Stat(signedInPath); err == nil {
+					os.Exit(0)
+				}
+			}
+			os.Exit(1)
+		}
+	}
+	if stateDir != "" {
+		_ = os.WriteFile(filepath.Join(stateDir, "login.pid"), []byte(strconv.Itoa(os.Getpid())), 0o600)
+	}
+	fmt.Println("Open this URL in your browser to sign in:")
+	fmt.Println("https://agy.example/oauth/login?mode=no-browser")
+	fmt.Println("Paste authorization code here:")
+	br := bufio.NewReader(os.Stdin)
+	line, err := br.ReadString('\n')
+	if err != nil {
+		os.Exit(1)
+	}
+	code := strings.TrimSpace(line)
+	switch code {
+	case "good-code":
+		if stateDir != "" {
+			_ = os.WriteFile(signedInPath, nil, 0o600)
+		}
+		fmt.Println("Signed in.")
+		os.Exit(0)
+	case "no-status":
+		os.Exit(0)
+	default:
+		fmt.Println("Login failed: invalid authorization code")
+		os.Exit(1)
 	}
 }

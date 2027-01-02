@@ -1484,7 +1484,6 @@ void main() {
       await tester.tap(_k('sub-a1'));
       await _frames(tester);
       expect(field(tester), 'not sent');
-      subDrafts.clear();
       await _end(tester);
     });
 
@@ -1944,7 +1943,6 @@ void main() {
       await tester.tap(_k('sub-a2'));
       await _frames(tester);
       expect(field(tester), 'two');
-      subDrafts.clear();
       await _end(tester);
     });
 
@@ -4252,6 +4250,98 @@ void main() {
         await _pick(tester, _k('schedule-cancel-s1'));
         expect(find.text('Cancelling…'), findsOneWidget);
         expect(h.wire.written.join(), contains('CronDelete'));
+        await _end(tester);
+      },
+    );
+  });
+
+  group('Antigravity (agy) sub-agents', () {
+    testWidgets(
+      'invoke_subagent appears in Sub-agents inspector, opens metadata card '
+      'in SubAgentView without transcript error, and sends follow-up via '
+      'send_message',
+      (tester) async {
+        final h = _Harness();
+        await _pumpCard(tester, h);
+        h.wire.ev({
+          'relay': 'backend_info',
+          'backend': 'agy',
+          'modes': ['default', 'accept-edits', 'auto', 'plan'],
+          'supports_bypass': true,
+          'supports_ultracode': false,
+          'supports_effort': true,
+        });
+        h.wire.call('sub-call-1', 'invoke_subagent', {
+          'TypeName': 'research',
+          'Role': 'Codebase Researcher',
+          'Prompt': 'Find all ACP handlers',
+          'Model': 'flash',
+          'Workspace': 'inherit',
+        }, result: '{"conversationId":"sub-conv-1"}');
+        h.wire.ev({
+          'type': 'system',
+          'subtype': 'task_started',
+          'task_id': 'sub-conv-1',
+          'tool_use_id': 'sub-call-1',
+          'task_type': 'local_agent',
+          'subagent_type': 'research',
+          'description': 'Codebase Researcher',
+          'accepts_messages': true,
+        });
+        await _frames(tester);
+
+        // Listed in the right-panel Sub-agents inspector.
+        expect(_k('sub-sub-call-1'), findsOneWidget);
+        expect(
+          find.descendant(
+            of: _k('sub-sub-call-1'),
+            matching: find.text('Codebase Researcher'),
+          ),
+          findsOneWidget,
+        );
+
+        // Opens cleanly in SubAgentView with official metadata card.
+        await tester.tap(_k('sub-sub-call-1'));
+        await _frames(tester);
+        expect(_k('agy-sub-meta'), findsOneWidget);
+        expect(_k('agy-sub-id'), findsOneWidget);
+        expect(find.text('sub-conv-1'), findsOneWidget);
+        expect(
+          find.descendant(
+            of: _k('agy-sub-meta'),
+            matching: find.text('research'),
+          ),
+          findsOneWidget,
+        );
+        expect(find.text('flash'), findsOneWidget);
+        expect(find.text('inherit'), findsOneWidget);
+        expect(find.text('Find all ACP handlers'), findsOneWidget);
+        expect(find.textContaining('No transcript'), findsNothing);
+
+        // Follow-up message uses agy send_message with Recipient.
+        await tester.enterText(_k('sub-field'), 'Focus on acp_subagents.go');
+        await tester.tap(_k('sub-send'));
+        await _frames(tester);
+        final sentLine = h.wire.written.lastWhere(
+          (l) => l.contains('Focus on acp_subagents.go'),
+        );
+        expect(sentLine, contains('send_message'));
+        expect(sentLine, contains('Recipient'));
+        expect(sentLine, contains('sub-conv-1'));
+        expect(sentLine, isNot(contains('SendMessage')));
+
+        // Completion updates metadata and renders result summary card.
+        h.wire.ev({
+          'type': 'system',
+          'subtype': 'task_notification',
+          'task_id': 'sub-conv-1',
+          'tool_use_id': 'sub-call-1',
+          'status': 'completed',
+          'summary': 'Found 3 ACP files',
+        });
+        await _frames(tester);
+        expect(_k('agy-sub-result'), findsOneWidget);
+        expect(find.text('Found 3 ACP files'), findsOneWidget);
         await _end(tester);
       },
     );

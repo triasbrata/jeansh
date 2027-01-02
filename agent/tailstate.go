@@ -170,6 +170,7 @@ var (
 	wordsMark = []byte(`"ev":{"type":"assistant",`)
 	moreMarks = [][]byte{ // what makes such a line say more
 		[]byte(`"parent_tool_use_id":"`), []byte(`"name":"Agent"`), []byte(`"name":"Task"`),
+		[]byte(`"name":"invoke_subagent"`),
 		[]byte(`authentication_failed`), []byte(`<synthetic>`),
 	}
 )
@@ -238,6 +239,7 @@ func (t *tailState) relay(kind, at string, ev json.RawMessage) {
 		Phase        string          `json:"phase"`
 		To           string          `json:"to"`
 		Capabilities json.RawMessage `json:"capabilities"`
+		Waking       bool            `json:"waking"`
 	}
 	json.Unmarshal(ev, &e)
 	switch kind {
@@ -253,7 +255,10 @@ func (t *tailState) relay(kind, at string, ev json.RawMessage) {
 		}
 		t.working = true
 	case "started":
-		t.started, t.working, t.sleep, t.notSignedIn = ev, false, "", false
+		t.started, t.notSignedIn = ev, false
+		if !e.Waking {
+			t.working, t.sleep = false, ""
+		}
 		t.reloadNote = false
 		t.withdrawn()
 		t.rows = slices.DeleteFunc(t.rows, func(r tailRow) bool {
@@ -331,6 +336,8 @@ func (t *tailState) relay(kind, at string, ev json.RawMessage) {
 		t.sleep, t.working = "sleeping", false
 	case "waking":
 		t.sleep = "waking"
+	case "running":
+		t.sleep = ""
 	case "wake_failed":
 		t.sleep = ""
 		t.row(at, false, ev)
@@ -489,20 +496,24 @@ func (t *tailState) result(at string, ev json.RawMessage) {
 			Kind string `json:"kind"`
 			Name string `json:"name"`
 		} `json:"origin"`
-		Text    any      `json:"result"`
-		IsError bool     `json:"is_error"`
-		Cost    *float64 `json:"total_cost_usd"`
-		Usage   struct {
-			Input   int64 `json:"input_tokens"`
-			Created int64 `json:"cache_creation_input_tokens"`
-			Read    int64 `json:"cache_read_input_tokens"`
-			Output  int64 `json:"output_tokens"`
-		} `json:"usage"`
-		Models map[string]struct {
+		Text     any             `json:"result"`
+		IsError  bool            `json:"is_error"`
+		Cost     *float64        `json:"total_cost_usd"`
+		RawUsage json.RawMessage `json:"usage"`
+		Models   map[string]struct {
 			Window int64 `json:"contextWindow"`
 		} `json:"modelUsage"`
 	}
 	json.Unmarshal(ev, &e)
+	var u struct {
+		Input   int64 `json:"input_tokens"`
+		Created int64 `json:"cache_creation_input_tokens"`
+		Read    int64 `json:"cache_read_input_tokens"`
+		Output  int64 `json:"output_tokens"`
+	}
+	if len(e.RawUsage) > 0 {
+		json.Unmarshal(e.RawUsage, &u)
+	}
 	t.working = false
 	// The notes a turn's end leaves: who it answered, or how it failed.
 	if peer, failed := e.Origin.Kind == "peer", e.IsError && e.Subtype != "success"; peer || failed {
@@ -522,13 +533,27 @@ func (t *tailState) result(at string, ev json.RawMessage) {
 	if e.Cost != nil && *e.Cost >= 0 {
 		t.cost = e.Cost
 	}
-	u := e.Usage
-	t.input += max(0, u.Input) + max(0, u.Created) + max(0, u.Read)
-	t.output += max(0, u.Output)
-	for _, m := range e.Models {
+	inTotal := max(0, u.Input) + max(0, u.Created) + max(0, u.Read)
+	outTotal := max(0, u.Output)
+	t.input += inTotal
+	t.output += outTotal
+	var usageModel string
+	for name, m := range e.Models {
 		if m.Window > 0 {
 			t.window = m.Window
+			usageModel = name
 			break
+		}
+	}
+	// Backends such as ACP/agy may report usage (and contextWindow) only on the
+	// turn's result event when no earlier assistant message carried usage.
+	if len(t.context) == 0 && len(e.RawUsage) > 0 && inTotal+outTotal > 0 {
+		model := usageModel
+		if model == "" {
+			model = t.model
+		}
+		if !strings.HasPrefix(model, "<") {
+			t.context, _ = json.Marshal(map[string]any{"model": model, "usage": e.RawUsage})
 		}
 	}
 }
@@ -564,7 +589,7 @@ func (t *tailState) assistant(ev json.RawMessage) {
 	}
 	json.Unmarshal(e.Message.Content, &blocks)
 	for _, b := range blocks {
-		if b.Type == "tool_use" && (b.Name == "Agent" || b.Name == "Task") {
+		if b.Type == "tool_use" && (b.Name == "Agent" || b.Name == "Task" || b.Name == "invoke_subagent") {
 			t.calls[b.ID] = ev
 		}
 	}

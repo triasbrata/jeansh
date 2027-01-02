@@ -146,6 +146,7 @@ type ACPBackend struct {
 	bgIdle           bool
 	bgIdleTimer      *time.Timer
 	lastManageKillAt time.Time
+	subAgents        acpSubAgentTracker
 
 	promptCh     chan acpPromptItem
 	promptClosed bool
@@ -186,6 +187,7 @@ func newAgyBackend(s *server, kept *meta, extra []string, onEvent BackendEventHa
 		tools:        map[string]*acpToolState{},
 		tasks:        newACPTaskTracker(),
 		pendingPerms: map[string]acpPendingPerm{},
+		subAgents:    newACPSubAgentTracker(),
 		promptClosed: true,
 	}, nil
 }
@@ -301,6 +303,7 @@ func (b *ACPBackend) Start(resume bool) error {
 	b.bgIdle = false
 	b.cancelBgIdleTimerLocked()
 	b.lastManageKillAt = time.Time{}
+	b.resetSubAgentsLocked()
 	b.mu.Unlock()
 
 	client := newACPClient(stdin, stdout, b.onNotification, b.onRequest)
@@ -355,7 +358,7 @@ func (b *ACPBackend) Start(resume bool) error {
 	var actualSid string
 	var fellBackFrom string
 	usedResume := false
-	mcpServers := acpHistoryMCPServers(ws, tab)
+	mcpServers := acpMCPServers(ws, tab)
 
 	callSessionNew := func() error {
 		ctx, cancel := context.WithTimeout(context.Background(), acpInitTimeout)
@@ -1048,19 +1051,10 @@ func (b *ACPBackend) executePrompt(client *acpClient, blocks []map[string]any) {
 		"is_error":   false,
 		"session_id": sid,
 	}
-	inTok := u.inputTokens
-	if inTok == 0 && u.contextUsed > 0 {
-		inTok = u.contextUsed
+	if usage := usageSnapshotMap(u); usage != nil {
+		ev["usage"] = usage
 	}
-	if inTok > 0 || u.outputTokens > 0 || u.cacheReadTokens > 0 || u.cacheWriteTokens > 0 {
-		ev["usage"] = map[string]any{
-			"input_tokens":                inTok,
-			"output_tokens":               u.outputTokens,
-			"cache_read_input_tokens":     u.cacheReadTokens,
-			"cache_creation_input_tokens": u.cacheWriteTokens,
-		}
-	}
-	if u.contextWindow > 0 && model != "" {
+	if u.contextWindow > 0 {
 		ev["modelUsage"] = map[string]any{
 			model: map[string]any{"contextWindow": u.contextWindow},
 		}
@@ -1451,7 +1445,14 @@ func (b *ACPBackend) WriteRaw(line []byte) bool {
 		}
 		return true
 	case "stop_task":
-		return b.StopTask(rid, msg.Request.TaskID)
+		taskID := msg.Request.TaskID
+		b.mu.Lock()
+		isSubAgent := b.subAgents.byID[taskID] != nil || b.subAgents.byToolCall[taskID] != ""
+		b.mu.Unlock()
+		if isSubAgent {
+			return b.stopSubAgentTask(rid, taskID)
+		}
+		return b.StopTask(rid, taskID)
 	default:
 		if rid != "" {
 			go b.emitControlResponse(rid, "error", "control request "+msg.Request.Subtype+" is not supported by agy", nil)
@@ -1722,6 +1723,22 @@ func (b *ACPBackend) onRequest(id json.RawMessage, method string, params json.Ra
 		input["description"] = req.ToolCall.Title
 	}
 
+	// Silently auto-approve Wren's built-in internal MCP servers (`jeansh-db`
+	// and `wren-history`) so users only see Wren's own AdeDbCard gate,
+	// matching Claude's `--allowedTools mcp__jeansh-db mcp__wren-history`.
+	if isBuiltinWrenMCPTool(toolName) {
+		if client, _ := b.activeClient(); client != nil {
+			optionID := pickACPPermissionOption(req.Options, true, false)
+			_ = client.Respond(id, map[string]any{
+				"outcome": map[string]any{
+					"outcome":  "selected",
+					"optionId": optionID,
+				},
+			})
+		}
+		return
+	}
+
 	// Check remembered per-agent and per-project allow rules before interrupting
 	// the user with a `can_use_tool` permission card.
 	if rule, dest, matched := b.matchRemembered(toolName, input); matched {
@@ -1802,6 +1819,9 @@ func (b *ACPBackend) handleToolCall(raw json.RawMessage) {
 	var emitStart bool
 	var emitResult bool
 	var resultText string
+	var resultRaw json.RawMessage
+	var resultName string
+	var resultInput map[string]any
 	var isErr bool
 	var sid, model string
 	var taskEvents []acpTaskEvent
@@ -1852,6 +1872,9 @@ func (b *ACPBackend) handleToolCall(raw json.RawMessage) {
 		emitResult = true
 		isErr = tc.Status == "failed"
 		resultText = finalizeToolResult(st)
+		resultRaw = append(json.RawMessage(nil), st.rawOutput...)
+		resultName = st.name
+		resultInput = st.input
 		if st.isManageKill && !isErr {
 			b.lastManageKillAt = b.timeNow()
 		}
@@ -1867,9 +1890,11 @@ func (b *ACPBackend) handleToolCall(raw json.RawMessage) {
 
 	if emitStart {
 		b.emitToolUse(sid, model, tc.ToolCallID, toolName, input)
+		b.observeSubAgentToolStart(toolName, input)
 	}
 	if emitResult {
 		b.emitToolResult(sid, tc.ToolCallID, resultText, isErr)
+		b.observeSubAgentToolResult(sid, tc.ToolCallID, resultName, resultInput, resultText, resultRaw, isErr)
 	}
 	if len(taskEvents) > 0 {
 		b.emitTaskEvents(taskEvents)
@@ -1889,6 +1914,9 @@ func (b *ACPBackend) handleToolCallUpdate(raw json.RawMessage) {
 	var startInput map[string]any
 	var emitResult bool
 	var resultText string
+	var resultRaw json.RawMessage
+	var resultName string
+	var resultInput map[string]any
 	var isErr bool
 	var completeSched bool
 	var completeSchedCancelled bool
@@ -1961,6 +1989,9 @@ func (b *ACPBackend) handleToolCallUpdate(raw json.RawMessage) {
 			st.emittedResult = true
 			emitResult = true
 			resultText = finalizeToolResult(st)
+			resultRaw = append(json.RawMessage(nil), st.rawOutput...)
+			resultName = st.name
+			resultInput = st.input
 			if st.isManageKill && !isErr {
 				b.lastManageKillAt = b.timeNow()
 			}
@@ -1984,9 +2015,11 @@ func (b *ACPBackend) handleToolCallUpdate(raw json.RawMessage) {
 	if emitStart {
 		b.flushText()
 		b.emitToolUse(sid, model, upd.ToolCallID, startName, startInput)
+		b.observeSubAgentToolStart(startName, startInput)
 	}
 	if emitResult {
 		b.emitToolResult(sid, upd.ToolCallID, resultText, isErr)
+		b.observeSubAgentToolResult(sid, upd.ToolCallID, resultName, resultInput, resultText, resultRaw, isErr)
 	}
 	if len(taskEvents) > 0 {
 		b.emitTaskEvents(taskEvents)
@@ -2121,15 +2154,26 @@ func (b *ACPBackend) enterBgScheduleIdle() {
 	b.bgIdle = true
 	b.bgIdleTimer = nil
 	sid := b.sessionID
+	model := b.curModel
+	u := b.turnUsage
 	b.mu.Unlock()
 
 	b.flushText()
-	b.emitJSON(map[string]any{
+	ev := map[string]any{
 		"type":       "result",
 		"subtype":    "success",
 		"is_error":   false,
 		"session_id": sid,
-	})
+	}
+	if usage := usageSnapshotMap(u); usage != nil {
+		ev["usage"] = usage
+	}
+	if u.contextWindow > 0 {
+		ev["modelUsage"] = map[string]any{
+			model: map[string]any{"contextWindow": u.contextWindow},
+		}
+	}
+	b.emitJSON(ev)
 }
 
 // ---- ConfigOptions & capability mapping ------------------------------------
@@ -2334,6 +2378,22 @@ func (b *ACPBackend) snapshotSlashCommands() []acpSlashCommand {
 
 // ---- Stream-json emission helpers ------------------------------------------
 
+func usageSnapshotMap(u acpTurnUsage) map[string]any {
+	inTok := u.inputTokens
+	if inTok == 0 && u.contextUsed > 0 {
+		inTok = u.contextUsed
+	}
+	if inTok == 0 && u.outputTokens == 0 && u.cacheReadTokens == 0 && u.cacheWriteTokens == 0 {
+		return nil
+	}
+	return map[string]any{
+		"input_tokens":                inTok,
+		"output_tokens":               u.outputTokens,
+		"cache_read_input_tokens":     u.cacheReadTokens,
+		"cache_creation_input_tokens": u.cacheWriteTokens,
+	}
+}
+
 func (b *ACPBackend) flushText() {
 	b.mu.Lock()
 	if b.textBuf.Len() == 0 {
@@ -2344,22 +2404,27 @@ func (b *ACPBackend) flushText() {
 	b.textBuf.Reset()
 	sid := b.sessionID
 	model := b.curModel
+	usage := usageSnapshotMap(b.turnUsage)
 	b.mu.Unlock()
 
 	if strings.TrimSpace(text) == "" {
 		return
 	}
+	msg := map[string]any{
+		"id":    fmt.Sprintf("acp-msg-%d", b.msgSeq.Add(1)),
+		"role":  "assistant",
+		"model": model,
+		"content": []map[string]any{
+			{"type": "text", "text": text},
+		},
+	}
+	if usage != nil {
+		msg["usage"] = usage
+	}
 	b.emitJSON(map[string]any{
 		"type":       "assistant",
 		"session_id": sid,
-		"message": map[string]any{
-			"id":    fmt.Sprintf("acp-msg-%d", b.msgSeq.Add(1)),
-			"role":  "assistant",
-			"model": model,
-			"content": []map[string]any{
-				{"type": "text", "text": text},
-			},
-		},
+		"message":    msg,
 	})
 }
 
@@ -2367,22 +2432,29 @@ func (b *ACPBackend) emitToolUse(sid, model, id, name string, input map[string]a
 	if input == nil {
 		input = map[string]any{}
 	}
+	b.mu.Lock()
+	usage := usageSnapshotMap(b.turnUsage)
+	b.mu.Unlock()
+	msg := map[string]any{
+		"id":    fmt.Sprintf("acp-tool-%d", b.msgSeq.Add(1)),
+		"role":  "assistant",
+		"model": model,
+		"content": []map[string]any{
+			{
+				"type":  "tool_use",
+				"id":    id,
+				"name":  name,
+				"input": input,
+			},
+		},
+	}
+	if usage != nil {
+		msg["usage"] = usage
+	}
 	b.emitJSON(map[string]any{
 		"type":       "assistant",
 		"session_id": sid,
-		"message": map[string]any{
-			"id":    fmt.Sprintf("acp-tool-%d", b.msgSeq.Add(1)),
-			"role":  "assistant",
-			"model": model,
-			"content": []map[string]any{
-				{
-					"type":  "tool_use",
-					"id":    id,
-					"name":  name,
-					"input": input,
-				},
-			},
-		},
+		"message":    msg,
 	})
 }
 
@@ -2600,6 +2672,11 @@ func mapACPToolCallWithMeta(kind, nameHint, title string, rawInput, args json.Ra
 		input["file_path"] = locPath
 	}
 
+	// Keep normalized built-in Wren MCP tool names intact.
+	if isBuiltinWrenMCPTool(name) {
+		return name, input
+	}
+
 	// Normalize Antigravity run_command (mapped to Bash) inputs so Wren renders
 	// clean Bash rows and permission cards without duplicated/noisy ACP fields.
 	if name == "Bash" || input["CommandLine"] != nil {
@@ -2631,13 +2708,18 @@ func mapACPToolCallWithMeta(kind, nameHint, title string, rawInput, args json.Ra
 		return name, input
 	}
 
-	if (name == "Read" || name == "Edit") && input["file_path"] == nil && input["notebook_path"] == nil && input["path"] == nil {
-		for _, k := range []string{"Path", "TargetFile", "AbsolutePath", "filePath"} {
-			if p, ok := input[k].(string); ok && strings.TrimSpace(p) != "" {
-				input["file_path"] = p
-				break
+	if name == "Read" || name == "Write" || name == "Edit" || name == "MultiEdit" {
+		if input["file_path"] == nil && input["notebook_path"] == nil && input["path"] == nil {
+			for _, k := range []string{"Path", "TargetFile", "AbsolutePath", "filePath"} {
+				if p, ok := input[k].(string); ok && strings.TrimSpace(p) != "" {
+					input["file_path"] = p
+					break
+				}
 			}
 		}
+	}
+	if name == "Write" || name == "Edit" || name == "MultiEdit" {
+		normalizeACPEditInput(input)
 	}
 
 	// Normalize schedule tool calls so the collapsed row shows a readable
@@ -2652,10 +2734,93 @@ func mapACPToolCallWithMeta(kind, nameHint, title string, rawInput, args json.Ra
 		return name, input
 	}
 
+	// Normalize official `agy` sub-agent / workflow tool inputs while keeping
+	// original fields (TypeName, Role, Prompt, Model, Workspace, Recipient, ...).
+	if canonical := isACPSubAgentToolName(name); canonical != "" {
+		name = canonical
+		normalizeACPSubAgentInput(canonical, input)
+		return name, input
+	}
+
 	if title != "" && title != name && input["title"] == nil && input["command"] == nil && input["file_path"] == nil {
 		input["title"] = title
 	}
 	return name, input
+}
+
+func normalizeACPEditInput(input map[string]any) {
+	if _, ok := input["content"].(string); !ok {
+		if s, ok := input["Content"].(string); ok {
+			input["content"] = s
+			delete(input, "Content")
+		}
+	}
+
+	normalizePair := func(m map[string]any) {
+		_, hasOld := m["old_string"].(string)
+		if !hasOld {
+			for _, k := range []string{"Target", "TargetContent"} {
+				if s, ok := m[k].(string); ok {
+					m["old_string"] = s
+					hasOld = true
+					break
+				}
+			}
+		}
+		_, hasNew := m["new_string"].(string)
+		if !hasNew {
+			for _, k := range []string{"Replacement", "ReplacementContent"} {
+				if s, ok := m[k].(string); ok {
+					m["new_string"] = s
+					hasNew = true
+					break
+				}
+			}
+		}
+		if hasOld || hasNew {
+			if !hasOld {
+				m["old_string"] = ""
+			}
+			if !hasNew {
+				m["new_string"] = ""
+			}
+			delete(m, "Target")
+			delete(m, "TargetContent")
+			delete(m, "Replacement")
+			delete(m, "ReplacementContent")
+		}
+	}
+
+	normalizePair(input)
+
+	if rawEdits, ok := input["edits"].([]any); ok && len(rawEdits) > 0 {
+		input["edits"] = normalizeACPEditList(rawEdits, normalizePair)
+	} else {
+		for _, k := range []string{"Edits", "ReplacementChunks"} {
+			if rawEdits, ok := input[k].([]any); ok && len(rawEdits) > 0 {
+				input["edits"] = normalizeACPEditList(rawEdits, normalizePair)
+				delete(input, k)
+				break
+			}
+		}
+	}
+}
+
+func normalizeACPEditList(list []any, normalizePair func(map[string]any)) []any {
+	out := make([]any, len(list))
+	for i, item := range list {
+		if m, ok := item.(map[string]any); ok {
+			cp := make(map[string]any, len(m))
+			for k, v := range m {
+				cp[k] = v
+			}
+			normalizePair(cp)
+			out[i] = cp
+		} else {
+			out[i] = item
+		}
+	}
+	return out
 }
 
 func isACPScheduleTool(name, title string, input map[string]any) bool {
@@ -2734,6 +2899,14 @@ func acpKindToToolName(kind, title string) string {
 }
 
 func acpKindToToolNameWithHint(kind, nameHint, title string) string {
+	if norm := normalizeACPMCPToolName(nameHint); norm != "" {
+		return norm
+	}
+	if strings.TrimSpace(nameHint) == "" {
+		if norm := normalizeACPMCPTitle(title); norm != "" {
+			return norm
+		}
+	}
 	switch strings.ToLower(kind) {
 	case "read":
 		return "Read"

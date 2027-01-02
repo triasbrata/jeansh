@@ -93,6 +93,8 @@ func run(args []string) int {
 		return cmdIdle(rest)
 	case "limit":
 		return cmdLimit(rest)
+	case "handover":
+		return cmdHandover(rest)
 	case "import":
 		return cmdImport(rest)
 	case "search":
@@ -147,6 +149,8 @@ func run(args []string) int {
 		return cmdMCPDB(rest)
 	case "mcp-history":
 		return cmdMCPHistory(rest)
+	case "mcp-bus":
+		return cmdMCPBus(rest)
 	case "jobs":
 		return cmdJobs(rest)
 	case "_sh":
@@ -170,6 +174,7 @@ func usage() int {
   stop   --ws W --tab T
   idle   --default V | --ws W --tab T [--set V]   (V: 5m, 1h, never; default for an agent follows the host)
   limit  [--default on|off]                        (go on by itself when the usage limit resets)
+  handover --ws W --tab T [--to B] [--cwd DIR] [--session S] [--reason R] [--max-diff N] [--max-tokens N] [--max-job-lines N] [--no-freeze] [--no-persist] [--format json|markdown|envelope]
   import list [--cwd P] [--folder P]... [--ws W --tab T --peer NAME] | status --session S | adopt --session S --ws W --tab T [--name N] [--stop] [--force]
   transcript --session S [--max BYTES]
   history open --session S [--tail N] | page --session S --before ID|--after ID [--limit N]
@@ -189,8 +194,9 @@ func usage() int {
   bridge [--sock PATH] (pipe stdin/stdout to the local daemon Unix socket)
   daemon [install|uninstall|status|restart|stop] [--sock PATH] (run or manage the persistent host daemon)
   mcp-history --ws W --tab T
+  mcp-bus --ws W --tab T [--token TOK] [--bus-sock PATH]
   hook presend | listagents | session-start (Claude Code hooks) | install | uninstall | status [--file F]
-  login (claude auth login on this host, its words on stdout, what is typed on stdin)`)
+  login [--backend claude|agy] (claude auth login or agy login --no-browser on this host, its words on stdout, what is typed on stdin)`)
 	return 2
 }
 
