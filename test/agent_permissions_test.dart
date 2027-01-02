@@ -1059,4 +1059,143 @@ void main() {
       },
     );
   });
+
+  group('reused request_id across restart (#1579)', () {
+    test('replaying seq 118 -> answered 119 -> seq 502 with same acp-perm-1 '
+        'keeps first card answered and renders second card pending', () async {
+      final (chat, a) = await _open();
+      // seq 118: first permission request from initial agy process.
+      a.ev(_ask('acp-perm-1', 'Edit', {'file_path': '/tmp/a.sh'}, call: 'c1'));
+      // seq 119: answered elsewhere.
+      a.logged('answered', {'request_id': 'acp-perm-1', 'by': 'phone'});
+      // seq 502: restarted agy process reuses acp-perm-1 for a new edit.
+      a.ev(_ask('acp-perm-1', 'Edit', {'file_path': '/tmp/tb/env.sh'}, call: 'c2'));
+      await a.flush();
+
+      final cards = chat.entries.whereType<ChatPermissionRequest>().toList();
+      expect(cards, hasLength(2));
+      expect(cards[0].requestId, 'acp-perm-1');
+      expect(cards[0].toolUseId, 'c1');
+      expect(cards[0].state, PermissionState.answeredElsewhere);
+      expect(cards[0].answeredBy, 'phone');
+      expect(cards[0].pending, isFalse);
+
+      expect(cards[1].requestId, 'acp-perm-1');
+      expect(cards[1].toolUseId, 'c2');
+      expect(cards[1].state, PermissionState.pending);
+      expect(cards[1].pending, isTrue);
+      expect(chat.hasPendingAsk, isTrue);
+
+      // Duplicate replay of the still-pending second request is deduplicated.
+      a.ev(_ask('acp-perm-1', 'Edit', {'file_path': '/tmp/tb/env.sh'}, call: 'c2'));
+      await a.flush();
+      expect(chat.entries.whereType<ChatPermissionRequest>(), hasLength(2));
+
+      // Allowing the second card resolves only the second card.
+      expect(chat.allow(cards[1]), isTrue);
+      expect(cards[0].state, PermissionState.answeredElsewhere);
+      expect(cards[1].state, PermissionState.allowed);
+      expect(chat.hasPendingAsk, isFalse);
+      expect(a.answers, hasLength(1));
+      expect(a.answers.single['behavior'], 'allow');
+      expect(a.answers.single['updatedInput'], {'file_path': '/tmp/tb/env.sh'});
+      chat.dispose();
+    });
+
+    test('reused acp-perm-1 can also be denied cleanly after prior '
+        'resolved card and answered event targets the new card', () async {
+      final (chat, a) = await _open();
+      a.ev(_ask('acp-perm-1', 'Bash', {'command': 'ls'}, call: 'c1'));
+      a.logged('answered', {'request_id': 'acp-perm-1', 'by': 'mac'});
+      a.ev(_ask('acp-perm-1', 'Edit', {'file_path': '/tmp/tb/env.sh'}, call: 'c2'));
+      await a.flush();
+
+      final cards = chat.entries.whereType<ChatPermissionRequest>().toList();
+      expect(cards, hasLength(2));
+      expect(chat.deny(cards[1], message: 'no thanks'), isTrue);
+      expect(cards[0].state, PermissionState.answeredElsewhere);
+      expect(cards[1].state, PermissionState.denied);
+      expect(chat.hasPendingAsk, isFalse);
+      expect(a.answers.single['behavior'], 'deny');
+      expect(a.answers.single['message'], 'no thanks');
+
+      // Another reused request after denial is still shown and cancelled by
+      // control_cancel_request without disturbing earlier cards.
+      a.ev(_ask('acp-perm-1', 'Edit', {'file_path': '/tmp/c.sh'}, call: 'c3'));
+      await a.flush();
+      final cards3 = chat.entries.whereType<ChatPermissionRequest>().toList();
+      expect(cards3, hasLength(3));
+      expect(cards3[2].pending, isTrue);
+
+      a.ev({'type': 'control_cancel_request', 'request_id': 'acp-perm-1'});
+      await a.flush();
+      expect(cards3[0].state, PermissionState.answeredElsewhere);
+      expect(cards3[1].state, PermissionState.denied);
+      expect(cards3[2].state, PermissionState.withdrawn);
+      expect(chat.hasPendingAsk, isFalse);
+      chat.dispose();
+    });
+
+    test('state banner rows (seq 118 -> answered 119) followed by open '
+        '(seq 502) with reused acp-perm-1 renders new pending card', () async {
+      final attach = _Attach();
+      final chat = AgentChat(
+        open: (_) async => attach.channel,
+        ws: 'w',
+        tab: 't',
+        device: 'mac',
+        reconnectDelay: const Duration(days: 1),
+      );
+      await chat.connect();
+      attach.out.add(
+        utf8.encode(
+          '${jsonEncode({
+            'seq': 0,
+            'ev': {
+              'relay': 'attached',
+              'protocol': 1,
+              'upto': 502,
+            },
+          })}\n'
+          '${jsonEncode({
+            'seq': 0,
+            'ev': {
+              'relay': 'state',
+              'rows': [
+                {
+                  'ts': '2026-01-01T10:00:00.000Z',
+                  'ev': [
+                    _ask('acp-perm-1', 'Edit', {'file_path': '/tmp/a.sh'}, call: 'c1'),
+                  ],
+                },
+                {
+                  'ts': '2026-01-01T10:00:05.000Z',
+                  'ev': [
+                    {'relay': 'answered', 'request_id': 'acp-perm-1', 'by': 'phone'},
+                  ],
+                },
+              ],
+              'open': [
+                _ask('acp-perm-1', 'Edit', {'file_path': '/tmp/tb/env.sh'}, call: 'c2'),
+              ],
+            },
+          })}\n',
+        ),
+      );
+      attach.relay('live');
+      await attach.flush();
+
+      final cards = chat.entries.whereType<ChatPermissionRequest>().toList();
+      expect(cards, hasLength(1));
+      expect(cards[0].requestId, 'acp-perm-1');
+      expect(cards[0].toolUseId, 'c2');
+      expect(cards[0].state, PermissionState.pending);
+      expect(chat.hasPendingAsk, isTrue);
+
+      expect(chat.allow(cards[0]), isTrue);
+      expect(cards[0].state, PermissionState.allowed);
+      expect(chat.hasPendingAsk, isFalse);
+      chat.dispose();
+    });
+  });
 }
