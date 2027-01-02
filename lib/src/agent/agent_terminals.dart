@@ -260,11 +260,57 @@ String terminalMoveCommand(String name, String project) => _script(
   ],
 );
 
+/// Tracks whether the user typed into a new terminal before a command asked
+/// for by "Run in a new terminal" was sent to its shell.
+class TerminalTypeGuard {
+  final _typed = Completer<void>();
+  bool _done = false;
+  void Function()? _detach;
+
+  /// True once [markTyped] has been called before [finish].
+  bool get typed => _typed.isCompleted;
+
+  /// True once typing has succeeded, failed, or been aborted.
+  bool get done => _done;
+
+  /// Completes when the user first types into the terminal.
+  Future<void> get onTyped => _typed.future;
+
+  /// Marks that user input occurred on the terminal tab. Returns true on the
+  /// first transition while active so the caller can flag the tmux session
+  /// before forwarding the keystrokes.
+  bool markTyped() {
+    if (_done || _typed.isCompleted) return false;
+    _typed.complete();
+    return true;
+  }
+
+  /// Registers cleanup run when [finish] executes (immediately if already
+  /// finished).
+  void attach(void Function() detach) {
+    if (_done) {
+      detach();
+    } else {
+      _detach = detach;
+    }
+  }
+
+  /// Stops watching for input and runs any cleanup registered via [attach].
+  void finish() {
+    if (_done) return;
+    _done = true;
+    final detach = _detach;
+    _detach = null;
+    detach?.call();
+  }
+}
+
 /// Types [command] and Enter into session [name], whose shell runs it and
 /// stays, once that shell waits at its prompt: before, a start file may read
 /// the first key, and the tty drops what is past a line's limit. Says `ok`, or
-/// `busy` where no prompt came in [within]. It goes through a tmux buffer as it
-/// is: as an argument of `send-keys` a trailing `;` would be tmux's own.
+/// `busy` where no prompt came in [within] or the user typed into the session
+/// first (`@jeansh-typed` is set). It goes through a tmux buffer as it is: as
+/// an argument of `send-keys` a trailing `;` would be tmux's own.
 ///
 /// At a prompt: the pane is not scrolled back, a shell is in front, and its
 /// line editor has the tty (no echo, ^V off; a `read` of one key leaves ^V on,
@@ -312,14 +358,20 @@ String terminalTypeCommand(
   r'end=$(($(date +%s) + $3)); seen=0; '
   r'while :; do '
   r'"$t" has-session -t "=$n" 2>/dev/null || exit; '
+  r'[ -z "$(ask "#{@jeansh-typed}")" ] || { echo busy; exit; }; '
   r'if ready; then seen=$((seen + 1)); else seen=0; fi; '
   r'[ $seen -ge 2 ] && break; '
   r'[ $(date +%s) -ge $end ] && { echo busy; exit; }; '
   r'sleep 0.2 2>/dev/null || sleep 1; '
   r'done; '
+  r'"$t" set-option -u -t "=$n:" @jeansh-sent 2>/dev/null || true; '
   r'printf %s "$2" | "$t" load-buffer -b "jeansh-$n" - && '
-  r'"$t" paste-buffer -d -b "jeansh-$n" -t "=$n:" && '
-  r'"$t" send-keys -t "=$n:" Enter && echo ok',
+  r'"$t" if-shell -F -t "=$n:" "#{@jeansh-typed}" '
+  r'"delete-buffer -b \"jeansh-$n\"" '
+  r'"paste-buffer -d -b \"jeansh-$n\" -t \"=$n:\" ; '
+  r'send-keys -t \"=$n:\" Enter ; '
+  r'set-option -t \"=$n:\" @jeansh-sent 1" && '
+  r'[ "$(ask "#{@jeansh-sent}")" = 1 ] && echo ok || echo busy',
   [name, command, '${within.inSeconds}'],
 );
 
@@ -593,14 +645,37 @@ class AgentTerminals extends ChangeNotifier {
   }
 
   /// Runs [command] in [tab]'s shell, which stays open after it; false where
-  /// it was not typed. Only a tmux session takes it.
-  Future<bool> type(TerminalTab tab, String command) async {
-    if (memory || tab.shell.isNotEmpty || hasControl(command)) return false;
+  /// it was not typed (including when [guard] reports user input before the
+  /// command is sent). Only a tmux session takes it.
+  Future<bool> type(
+    TerminalTab tab,
+    String command, {
+    TerminalTypeGuard? guard,
+  }) async {
+    if (memory || tab.shell.isNotEmpty || hasControl(command)) {
+      guard?.finish();
+      return false;
+    }
+    if (guard != null && guard.typed) {
+      guard.finish();
+      return false;
+    }
     try {
-      final out = await _run(terminalTypeCommand(tab.session, command));
-      return out.trim().split('\n').last.trim() == 'ok';
+      final run = _run(terminalTypeCommand(tab.session, command));
+      if (guard == null) {
+        final out = await run;
+        return out.trim().split('\n').last.trim() == 'ok';
+      }
+      run.ignore();
+      final out = await Future.any<String?>([
+        run,
+        guard.onTyped.then((_) => null),
+      ]);
+      return out != null && out.trim().split('\n').last.trim() == 'ok';
     } catch (_) {
       return false;
+    } finally {
+      guard?.finish();
     }
   }
 

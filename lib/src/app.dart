@@ -15,6 +15,7 @@ import 'chat/outbox.dart';
 import 'agent/agent_draft_store.dart';
 import 'agent/agent_focus.dart';
 import 'agent/agent_search.dart' show AgentRecent;
+import 'agent/agent_terminals.dart' show TerminalTypeGuard;
 import 'agent/workspace.dart' show AgentTab;
 import 'perf/perf.dart';
 import 'perf/perf_monitor.dart';
@@ -1731,12 +1732,16 @@ class _SshboxAppState extends State<SshboxApp> with WidgetsBindingObserver {
       );
       return;
     }
+    final guard = choice.command.isEmpty ? null : TerminalTypeGuard();
     final session = await _home.newProjectTerminal(
       context,
       project,
       run: choice.command,
+      guard: guard,
     );
-    if (session != null) await _openLooseTerminal(window, host, session);
+    if (session != null) {
+      await _openLooseTerminal(window, host, session, typeGuard: guard);
+    }
   }
 
   /// The panel's "Open as tab": the tmux session [name] is a tab of its own
@@ -1767,9 +1772,19 @@ class _SshboxAppState extends State<SshboxApp> with WidgetsBindingObserver {
       return;
     }
     if (!context.mounted) return;
-    final terminal = await _home.newLooseTerminal(context, run: run);
+    final guard = run.isEmpty ? null : TerminalTypeGuard();
+    final terminal = await _home.newLooseTerminal(
+      context,
+      run: run,
+      guard: guard,
+    );
     if (terminal != null) {
-      await _openLooseTerminal(window, host, terminal.session);
+      await _openLooseTerminal(
+        window,
+        host,
+        terminal.session,
+        typeGuard: guard,
+      );
     }
   }
 
@@ -1777,14 +1792,15 @@ class _SshboxAppState extends State<SshboxApp> with WidgetsBindingObserver {
   Future<void> _openLooseTerminal(
     AppWindow window,
     HostProfile host,
-    String name,
-  ) async {
+    String name, {
+    TerminalTypeGuard? typeGuard,
+  }) async {
     final open = window.sessions
         .sessionsFor(host.id)
         .where((s) => s.tmuxName == name)
         .firstOrNull;
     if (open != null) return window.sessions.select(open.id);
-    await _newTerminal(window, host, tmuxName: name);
+    await _newTerminal(window, host, tmuxName: name, typeGuard: typeGuard);
   }
 
   /// A host's Agent mode as a whole: its workspace in the sidebar and the
@@ -2090,9 +2106,15 @@ class _SshboxAppState extends State<SshboxApp> with WidgetsBindingObserver {
     AppWindow window,
     HostProfile host, {
     String? tmuxName,
+    TerminalTypeGuard? typeGuard,
   }) async {
     if (_localShell(host.id) case final shell?) {
-      return _openLocal(window, shell, tmuxName: tmuxName);
+      return _openLocal(
+        window,
+        shell,
+        tmuxName: tmuxName,
+        typeGuard: typeGuard,
+      );
     }
     final context = window.navigator.currentContext;
     if (context == null || !context.mounted) return null;
@@ -2103,6 +2125,7 @@ class _SshboxAppState extends State<SshboxApp> with WidgetsBindingObserver {
       secrets: _secrets,
       transport: widget.transport,
       tmuxName: tmuxName,
+      typeGuard: typeGuard,
     );
   }
 
@@ -2297,6 +2320,7 @@ class _SshboxAppState extends State<SshboxApp> with WidgetsBindingObserver {
     AppWindow window,
     LocalShell shell, {
     String? tmuxName,
+    TerminalTypeGuard? typeGuard,
   }) async {
     // A tmux session named is joined whatever the tmux setting says.
     final forced = tmuxName != null && !shell.host.useTmux;
@@ -2304,6 +2328,7 @@ class _SshboxAppState extends State<SshboxApp> with WidgetsBindingObserver {
       forced ? shell.host.copyWith(useTmux: true) : shell.host,
       transport: shell.transport,
       tmuxName: tmuxName,
+      typeGuard: typeGuard,
     )..tmuxForced = forced;
     window.sessions.add(session);
     await session.connect(secrets: _secrets);
