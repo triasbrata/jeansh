@@ -40,6 +40,7 @@ import 'host_actions.dart';
 import 'host_edit_page.dart';
 import 'html_outside.dart';
 import 'hosts_page.dart';
+import 'pane_chrome.dart';
 import 'pane_ops.dart';
 import 'pane_record_page.dart';
 import 'settings_page.dart' show SettingsPage, askBeforeClosing, closeKeepsTmux;
@@ -211,6 +212,11 @@ class TabsShell extends StatefulWidget {
 
 class _TabsShellState extends State<TabsShell> {
   late final _groups = widget.groups ?? TabGroups();
+
+  /// Identifies this shell's panes for dragging a tab from the strip or the
+  /// sidebar onto a pane to split it. Uses [widget.controller] when present so
+  /// the sidebar has the same scope on its first build, before [initState].
+  Object get _splitScope => widget.controller ?? _groups;
 
   /// The profile whose tabs the strip shows, the tab each profile was last
   /// on, and the tab showing when the tabs last changed.
@@ -1469,18 +1475,6 @@ class _TabsShellState extends State<TabsShell> {
       }
     }
 
-    final pages = <String, Widget>{
-      for (final tab in tabs) _idOf(tab): _pageFor(tab),
-      for (final tab in databases) _dbIdOf(tab): _databasePage(tab),
-      for (final page in appPages) page.name: _appPage(page),
-    }.map((id, page) => MapEntry(id, _withTabMenu(id, page)));
-    for (final tab in agents) {
-      pages[cardOf[_agentIdOf(tab)]!] = KeyedSubtree(
-        key: _cardKeys.putIfAbsent(tab.hostId, GlobalKey.new),
-        child: widget.agentCard?.call(tab.host) ?? const SizedBox.expand(),
-      );
-    }
-    _cardKeys.removeWhere((host, _) => !agents.any((t) => t.hostId == host));
     // What a tap on each tab's chip does, for a touch on its pane.
     final selects = <String, VoidCallback>{
       for (final tab in tabs)
@@ -1497,6 +1491,33 @@ class _TabsShellState extends State<TabsShell> {
       for (final page in appPages)
         page.name: () => widget.sessions.showPage(page, select: true),
     };
+    final splitScope = _splitScope;
+    final Map<String, Widget> pages =
+        <String, Widget>{
+          for (final tab in tabs) _idOf(tab): _pageFor(tab),
+          for (final tab in databases) _dbIdOf(tab): _databasePage(tab),
+          for (final page in appPages) page.name: _appPage(page),
+        }.map(
+          (id, page) => MapEntry(
+            id,
+            TabSplitDropTarget(
+              scope: splitScope,
+              id: id,
+              onDrop: (source, direction) {
+                _groups.splitAt(source, id, direction);
+                selects[source]?.call();
+              },
+              child: _withTabMenu(id, page),
+            ),
+          ),
+        );
+    for (final tab in agents) {
+      pages[cardOf[_agentIdOf(tab)]!] = KeyedSubtree(
+        key: _cardKeys.putIfAbsent(tab.hostId, GlobalKey.new),
+        child: widget.agentCard?.call(tab.host) ?? const SizedBox.expand(),
+      );
+    }
+    _cardKeys.removeWhere((host, _) => !agents.any((t) => t.hostId == host));
 
     final colours = _coloursDrawn = _tabColours();
     Widget strip(TabPosition? side) => TabStrip(
@@ -1554,6 +1575,7 @@ class _TabsShellState extends State<TabsShell> {
       onNewTab: _newTabTargets,
       onEditHost: _editHost,
       groups: _groups,
+      splitScope: splitScope,
       moveLabel: _moveLabel,
       onMove: widget.onMove == null ? null : (id) => unawaited(_moveTabs(id)),
       order: [
@@ -1722,6 +1744,7 @@ class TabStrip extends StatefulWidget {
     this.onSelectPage,
     this.onClosePage,
     this.groups,
+    this.splitScope,
     this.moveLabel,
     this.onMove,
     this.order,
@@ -1761,6 +1784,10 @@ class TabStrip extends StatefulWidget {
   /// The tab groups, each drawn as one tab holding its tabs' chips. Null
   /// offers no grouping at all.
   final TabGroups? groups;
+
+  /// Scope matched by [TabSplitDropTarget] when dragging a tab onto a pane.
+  /// Defaults to [groups].
+  final Object? splitScope;
 
   /// The databases open in tabs of their own, after every session's tabs.
   final List<DbTab> databases;
@@ -2237,6 +2264,9 @@ class _TabStripState extends State<TabStrip> {
   Object? _dragging;
   int? _dropAt;
 
+  /// True while a single tab is being dragged off the strip onto a pane.
+  final _outsideStrip = ValueNotifier(false);
+
   /// In a phone's Open tabs: the tab a drop would split with, and the tag one
   /// would join.
   Object? _splitOn;
@@ -2402,6 +2432,7 @@ class _TabStripState extends State<TabStrip> {
       );
     }
     _armTimer?.cancel();
+    _outsideStrip.dispose();
     _scroll.dispose();
     _openScroll.dispose();
     _barTick.dispose();
@@ -2432,6 +2463,7 @@ class _TabStripState extends State<TabStrip> {
     _dropAt = null;
     _splitOn = null;
     _intoTag = null;
+    _outsideStrip.value = false;
     if (event.kind == PointerDeviceKind.mouse &&
         event.buttons != kPrimaryMouseButton) {
       return;
@@ -2453,6 +2485,24 @@ class _TabStripState extends State<TabStrip> {
 
   Object? _pressed;
 
+  bool _insideStrip(Offset global) {
+    final box = context.findRenderObject();
+    if (box is! RenderBox || !box.attached) return true;
+    return (Offset.zero & box.size).contains(box.globalToLocal(global));
+  }
+
+  void _onSplitDragUpdate(DragUpdateDetails details) {
+    final outside = !_insideStrip(details.globalPosition);
+    if (_outsideStrip.value != outside) {
+      _outsideStrip.value = outside;
+      if (outside && _dropAt != null) setState(() => _dropAt = null);
+    }
+  }
+
+  void _onSplitDragEnd([DraggableDetails? _]) {
+    _outsideStrip.value = false;
+  }
+
   void _slotMove(PointerMoveEvent event) {
     if (event.pointer != _pointer) return;
     if (_dragging == null) {
@@ -2465,6 +2515,17 @@ class _TabStripState extends State<TabStrip> {
         return;
       }
       setState(() => _dragging = _pressed);
+    }
+    if (_dragging is String &&
+        widget.groups != null &&
+        !_phone &&
+        !_isAgentId(_dragging!)) {
+      final outside = !_insideStrip(event.position);
+      if (_outsideStrip.value != outside) _outsideStrip.value = outside;
+      if (outside) {
+        if (_dropAt != null) setState(() => _dropAt = null);
+        return;
+      }
     }
     _track(event.position);
   }
@@ -2546,6 +2607,14 @@ class _TabStripState extends State<TabStrip> {
     _pointer = null;
     _pressed = null;
     if (slot == null) return;
+    final outside =
+        _outsideStrip.value ||
+        (slot is String &&
+            widget.groups != null &&
+            !_phone &&
+            !_isAgentId(slot) &&
+            !_insideStrip(event.position));
+    _outsideStrip.value = false;
     // A drag is no click: its tap, should one follow, is told nothing.
     _press = null;
     _clicked = null;
@@ -2556,7 +2625,7 @@ class _TabStripState extends State<TabStrip> {
       _splitOn = null;
       _intoTag = null;
     });
-    if (event is PointerCancelEvent || from < 0) return;
+    if (event is PointerCancelEvent || from < 0 || outside) return;
     if (splitOn != null) {
       appLog.add('action tab drop split');
       widget.groups?.join(slot as String, _idsOf(splitOn).first, stacked: true);
@@ -2969,12 +3038,23 @@ class _TabStripState extends State<TabStrip> {
     Widget child,
     int count, {
     Map<Object, GlobalKey>? keys,
+    TabSplitDrag? splitDrag,
   }) {
     final p = TermulThemeData.of(context).palette;
     final before = _dragging != null && _dropAt == index;
     final after = _dragging != null && _dropAt == count && index == count - 1;
     BorderSide mark(bool on) =>
         on ? BorderSide(color: p.accent, width: 2) : BorderSide.none;
+    final content = splitDrag == null
+        ? child
+        : TabSplitDraggable(
+            data: splitDrag,
+            showChip: _outsideStrip,
+            onDragUpdate: _onSplitDragUpdate,
+            onDragEnd: _onSplitDragEnd,
+            onDraggableCanceled: (_, _) => _onSplitDragEnd(),
+            child: child,
+          );
     return Listener(
       key: (keys ?? _slotKeys).putIfAbsent(slot, GlobalKey.new),
       onPointerDown: (e) => _slotDown(slot, e),
@@ -2990,7 +3070,7 @@ class _TabStripState extends State<TabStrip> {
                 ? Border(top: mark(before), bottom: mark(after))
                 : Border(left: mark(before), right: mark(after)),
           ),
-          child: child,
+          child: content,
         ),
       ),
     );
@@ -3733,6 +3813,10 @@ class _TabStripState extends State<TabStrip> {
     final chips = <String, Widget>{};
     final names = <String, String>{};
     final selects = <String, VoidCallback>{};
+    final drags = <String, TabSplitDrag>{};
+    final dragScope = widget.groups == null
+        ? null
+        : (widget.splitScope ?? widget.groups);
     // An agent's tab goes in no split: its host's agents share one view.
     final splittable = [
       for (final slot in slots)
@@ -3758,6 +3842,15 @@ class _TabStripState extends State<TabStrip> {
         path: tab.path,
         web: tab.web,
       );
+      if (dragScope != null) {
+        drags[id] = TabSplitDrag(
+          scope: dragScope,
+          id: id,
+          label: name,
+          icon: _iconOf(tab),
+          colour: widget.colours?[id],
+        );
+      }
       chips[id] = _TabChip(
         key: _keys.putIfAbsent(id, GlobalKey.new),
         split: widget.groups?.of(id) != null,
@@ -3826,6 +3919,15 @@ class _TabStripState extends State<TabStrip> {
       if (id == active) _activeOps = () => _paneOps(id);
       final dbName = names[id] = tagging?.titles[id] ?? tab.title;
       final select = selects[id] = () => widget.onSelectDatabase?.call(tab);
+      if (dragScope != null) {
+        drags[id] = TabSplitDrag(
+          scope: dragScope,
+          id: id,
+          label: tab.dirty ? '$dbName •' : dbName,
+          icon: _dbIcon(tab),
+          colour: widget.colours?[id],
+        );
+      }
       final mark = _envMarked(
         tab.db.safety.env.color,
         'tab-env-${tab.id}',
@@ -3941,6 +4043,14 @@ class _TabStripState extends State<TabStrip> {
         ..._tagMenu(id, page.label),
       ];
       final select = selects[id] = () => widget.onSelectPage?.call(page);
+      if (dragScope != null) {
+        drags[id] = TabSplitDrag(
+          scope: dragScope,
+          id: id,
+          label: name,
+          icon: _pageIcon(page),
+        );
+      }
       Widget chip(bool connected) => _TabChip(
         split: widget.groups?.of(id) != null,
         icon: _pageIcon(page),
@@ -4010,6 +4120,7 @@ class _TabStripState extends State<TabStrip> {
                             : chips[slot]!,
                       ),
                 visible.length,
+                splitDrag: slot is String ? drags[slot] : null,
               ),
     ];
 

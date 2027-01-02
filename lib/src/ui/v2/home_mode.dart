@@ -13,6 +13,7 @@ import '../../platform.dart';
 import '../../session/local_transport.dart' show localHostId;
 import '../../session/secret_ask.dart';
 import '../../session/session_manager.dart';
+import '../pane_chrome.dart';
 import '../right_click.dart';
 import '../tabs_shell.dart';
 import '../termul/termul_theme.dart';
@@ -305,18 +306,22 @@ class HomeMode extends StatelessWidget {
             _held(
               context,
               tab,
-              _ShellRow(
-                key: ValueKey(tab.id),
-                tab: tab,
-                shell: session,
-                open: list,
-                said: project == null ? null : said(tab),
+              _dragToSplit(
+                tab,
+                _ShellRow(
+                  key: ValueKey(tab.id),
+                  tab: tab,
+                  shell: session,
+                  open: list,
+                  said: project == null ? null : said(tab),
+                  colour: colourFor(id),
+                  onClose: () => tabs.close(tab.id),
+                  // Every pane drawn, not the focused one alone.
+                  onScreen: () =>
+                      tab.active ||
+                      (focused != null && tabs.beside(tab.id, focused)),
+                ),
                 colour: colourFor(id),
-                onClose: () => tabs.close(tab.id),
-                // Every pane drawn, not the focused one alone.
-                onScreen: () =>
-                    tab.active ||
-                    (focused != null && tabs.beside(tab.id, focused)),
               ),
             ),
       ];
@@ -429,6 +434,25 @@ class HomeMode extends StatelessWidget {
   /// [row] with its tab's menu: the strip's own at the pointer, or on a
   /// phone a sheet named for the tab, without what a phone has no panes or
   /// windows for.
+  Widget _dragToSplit(
+    ShellTab tab,
+    Widget child, {
+    String? label,
+    Color? colour,
+  }) {
+    if (phone) return child;
+    return TabSplitDraggable(
+      data: TabSplitDrag(
+        scope: tabs,
+        id: tab.id,
+        label: label ?? tab.label,
+        icon: tab.icon,
+        colour: colour,
+      ),
+      child: child,
+    );
+  }
+
   Widget _held(BuildContext context, ShellTab tab, Widget row) {
     final phone = !isDesktop && ShellScope.phone(context);
     void open(Offset at) {
@@ -913,6 +937,28 @@ class HomeMode extends StatelessWidget {
     }
 
     order.add(('terminal:${terminal.session}', open));
+    final colour = project == null
+        ? null
+        : store.projectColourOf(host.id, ws, project.id)?.picked;
+    final row = SidebarRow(
+      label: terminal.label,
+      icon: Icons.terminal,
+      colour: colour,
+      neutral: true,
+      subtitle: SidebarStatus(
+        !every
+            ? project?.path ?? '~'
+            : project == null
+            ? 'Terminal'
+            : 'Terminal · ${project.name}',
+      ),
+      logName: 'Terminal',
+      touch: phone,
+      selected: attached.any((tab) => tab.active),
+      trailing: held == null ? null : list!.reconnect(held),
+      close: close,
+      onTap: open,
+    );
     return GestureDetector(
       // The same key a row with a tab has anywhere in the list.
       key: ValueKey(
@@ -920,27 +966,9 @@ class HomeMode extends StatelessWidget {
       ),
       onSecondaryTapUp: (d) => menu(d.globalPosition),
       onLongPressStart: (d) => menu(d.globalPosition),
-      child: SidebarRow(
-        label: terminal.label,
-        icon: Icons.terminal,
-        colour: project == null
-            ? null
-            : store.projectColourOf(host.id, ws, project.id)?.picked,
-        neutral: true,
-        subtitle: SidebarStatus(
-          !every
-              ? project?.path ?? '~'
-              : project == null
-              ? 'Terminal'
-              : 'Terminal · ${project.name}',
-        ),
-        logName: 'Terminal',
-        touch: phone,
-        selected: attached.any((tab) => tab.active),
-        trailing: held == null ? null : list!.reconnect(held),
-        close: close,
-        onTap: open,
-      ),
+      child: shown == null
+          ? row
+          : _dragToSplit(shown, row, label: terminal.label, colour: colour),
     );
   }
 

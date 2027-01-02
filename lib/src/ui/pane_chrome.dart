@@ -1,10 +1,12 @@
 import 'dart:async';
 
+import 'package:flutter/foundation.dart' show ValueListenable;
 import 'package:flutter/material.dart';
 
 import '../session/tmux.dart' show PaneDirection;
 import 'termul/termul_palette.dart';
 import 'termul/termul_theme.dart';
+import 'termul/tui_drop_highlight.dart';
 import 'termul/tui_text.dart';
 import 'termul/tui_tooltip.dart';
 
@@ -16,6 +18,177 @@ class PaneDrag {
 
   final Object scope;
   final String id;
+}
+
+/// What a dragged tab carries when dragged from the tab strip or sidebar onto
+/// a pane to split it.
+class TabSplitDrag {
+  const TabSplitDrag({
+    required this.scope,
+    required this.id,
+    required this.label,
+    this.icon = Icons.terminal,
+    this.colour,
+  });
+
+  final Object scope;
+  final String id;
+  final String label;
+  final IconData icon;
+  final Color? colour;
+}
+
+/// Which half of a pane of [size] the pointer at [at] is in when dragging a
+/// tab onto it to split it: left, right, up (top), or down (bottom). Unlike
+/// [paneEdgeAt], there is no middle swap zone.
+PaneDirection? paneHalfAt(Offset at, Size size) {
+  if (size.isEmpty) return null;
+  final fromLeft = at.dx / size.width;
+  final fromRight = 1 - fromLeft;
+  final fromTop = at.dy / size.height;
+  final fromBottom = 1 - fromTop;
+  final nearest = [
+    fromLeft,
+    fromRight,
+    fromTop,
+    fromBottom,
+  ].reduce((a, b) => a < b ? a : b);
+  if (nearest == fromRight) return PaneDirection.right;
+  if (nearest == fromLeft) return PaneDirection.left;
+  if (nearest == fromTop) return PaneDirection.up;
+  return PaneDirection.down;
+}
+
+/// Maps a [PaneDirection] to its [TuiSplitDropSide].
+TuiSplitDropSide splitDropSideOf(PaneDirection direction) =>
+    switch (direction) {
+      PaneDirection.left => TuiSplitDropSide.left,
+      PaneDirection.right => TuiSplitDropSide.right,
+      PaneDirection.up => TuiSplitDropSide.top,
+      PaneDirection.down => TuiSplitDropSide.bottom,
+    };
+
+/// Makes a tab chip or sidebar row draggable onto a [TabSplitDropTarget] to
+/// split that pane in the dropped half.
+class TabSplitDraggable extends StatelessWidget {
+  const TabSplitDraggable({
+    super.key,
+    required this.data,
+    required this.child,
+    this.showChip,
+    this.onDragStarted,
+    this.onDragUpdate,
+    this.onDragEnd,
+    this.onDraggableCanceled,
+  });
+
+  final TabSplitDrag data;
+  final Widget child;
+
+  /// When non-null, hides the floating chip while false (e.g. while dragging
+  /// inside the tab strip to reorder tabs).
+  final ValueListenable<bool>? showChip;
+
+  final VoidCallback? onDragStarted;
+  final DragUpdateCallback? onDragUpdate;
+  final DragEndCallback? onDragEnd;
+  final DraggableCanceledCallback? onDraggableCanceled;
+
+  @override
+  Widget build(BuildContext context) {
+    final chip = TuiTabDragChip(
+      label: data.label,
+      icon: data.icon,
+      colour: data.colour,
+    );
+    final show = showChip;
+    return Draggable<TabSplitDrag>(
+      data: data,
+      dragAnchorStrategy: pointerDragAnchorStrategy,
+      onDragStarted: onDragStarted,
+      onDragUpdate: onDragUpdate,
+      onDragEnd: onDragEnd,
+      onDraggableCanceled: onDraggableCanceled,
+      feedback: show == null
+          ? chip
+          : ValueListenableBuilder<bool>(
+              valueListenable: show,
+              builder: (context, visible, child) =>
+                  visible ? child! : const SizedBox.shrink(),
+              child: chip,
+            ),
+      child: child,
+    );
+  }
+}
+
+/// Wraps a pane so a tab dragged onto it shades the target half with a dashed
+/// edge and label ("Split right", "Split left", "Split top", "Split bottom")
+/// and calls [onDrop] with the tab id and direction on release.
+class TabSplitDropTarget extends StatefulWidget {
+  const TabSplitDropTarget({
+    super.key,
+    required this.scope,
+    required this.id,
+    required this.onDrop,
+    required this.child,
+  });
+
+  final Object scope;
+  final String id;
+  final void Function(String source, PaneDirection direction) onDrop;
+  final Widget child;
+
+  @override
+  State<TabSplitDropTarget> createState() => _TabSplitDropTargetState();
+}
+
+class _TabSplitDropTargetState extends State<TabSplitDropTarget> {
+  PaneDirection? _direction;
+  bool _over = false;
+
+  PaneDirection? _directionOf(DragTargetDetails<TabSplitDrag> details) {
+    final box = context.findRenderObject();
+    if (box is! RenderBox || !box.attached) return null;
+    return paneHalfAt(box.globalToLocal(details.offset), box.size);
+  }
+
+  @override
+  Widget build(BuildContext context) => DragTarget<TabSplitDrag>(
+    onWillAcceptWithDetails: (details) =>
+        details.data.scope == widget.scope && details.data.id != widget.id,
+    onMove: (details) {
+      final direction = _directionOf(details);
+      if (direction == null) {
+        if (_over) setState(() => _over = false);
+        return;
+      }
+      if (!_over || _direction != direction) {
+        setState(() {
+          _over = true;
+          _direction = direction;
+        });
+      }
+    },
+    onLeave: (_) {
+      if (_over) setState(() => _over = false);
+    },
+    onAcceptWithDetails: (details) {
+      final direction = _directionOf(details) ?? _direction;
+      setState(() => _over = false);
+      if (direction != null) widget.onDrop(details.data.id, direction);
+    },
+    builder: (context, candidates, _) => Stack(
+      fit: StackFit.expand,
+      children: [
+        widget.child,
+        if (_over && _direction != null && candidates.isNotEmpty)
+          Positioned.fill(
+            child: TuiSplitDropZone(side: splitDropSideOf(_direction!)),
+          ),
+      ],
+    ),
+  );
 }
 
 /// Which side of a pane of [size] the pointer at [at] is nearest, when it is

@@ -97,6 +97,30 @@ class TabGroups extends ChangeNotifier {
     notifyListeners();
   }
 
+  /// Splits [target]'s pane in [direction] with [id]: left/right places them
+  /// side by side, up/down stacks them, with [id] before [target] for left/up
+  /// and after it for right/down. A tab in another group leaves that first.
+  void splitAt(String id, String target, PaneDirection direction) {
+    if (id == target) return;
+    appLog.add('action tab drop split');
+    _leave(id);
+    final stacked =
+        direction == PaneDirection.up || direction == PaneDirection.down;
+    final before =
+        direction == PaneDirection.left || direction == PaneDirection.up;
+    final group = of(target);
+    if (group == null) {
+      _all.add(
+        TabGroup(before ? [id, target] : [target, id])..stacked = stacked,
+      );
+    } else {
+      group.stacked = stacked;
+      final at = group.ids.indexOf(target);
+      group.ids.insert(before ? at : at + 1, id);
+    }
+    notifyListeners();
+  }
+
   /// Puts a group made elsewhere on the strip, as a group moved from another
   /// window arrives. A group of fewer than two is none.
   void adopt(TabGroup group) {

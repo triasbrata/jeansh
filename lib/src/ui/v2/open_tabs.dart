@@ -6,8 +6,10 @@ import '../../db/db_session.dart';
 import '../../platform.dart';
 import '../../session/session_manager.dart';
 import '../../telemetry/app_log.dart';
+import '../pane_chrome.dart';
 import '../right_click.dart';
 import '../tabs_shell.dart';
+import '../termul/termul_theme.dart';
 import '../termul/tui_menu.dart';
 import 'home_mode.dart' show SidebarSection, SidebarStatus;
 import 'home_store.dart';
@@ -132,6 +134,98 @@ class _OpenTabsState extends State<_OpenTabs> {
   int? _lifted;
   Offset _at = Offset.zero;
 
+  // Desktop drag state: reorder vertically inside the list, or drag out onto
+  // a pane to split it.
+  final _rowKeys = <String, GlobalKey>{};
+  final _outside = ValueNotifier(false);
+  int? _pointer;
+  Offset? _downAt;
+  int? _draggingIndex;
+  int? _dropAt;
+
+  @override
+  void dispose() {
+    _outside.dispose();
+    super.dispose();
+  }
+
+  bool _insideList(Offset global) {
+    final box = context.findRenderObject();
+    if (box is! RenderBox || !box.attached) return true;
+    return (Offset.zero & box.size).contains(box.globalToLocal(global));
+  }
+
+  void _onSplitDragUpdate(DragUpdateDetails details) {
+    final outside = !_insideList(details.globalPosition);
+    if (_outside.value != outside) {
+      _outside.value = outside;
+      if (outside && _dropAt != null) setState(() => _dropAt = null);
+    }
+  }
+
+  void _onSplitDragEnd([DraggableDetails? _]) {
+    _outside.value = false;
+  }
+
+  void _rowDown(int index, PointerDownEvent event) {
+    if (event.buttons != 1) return;
+    _pointer = event.pointer;
+    _downAt = event.position;
+    _draggingIndex = null;
+    _dropAt = null;
+    _lifted = index;
+    _outside.value = false;
+  }
+
+  void _rowMove(PointerMoveEvent event) {
+    if (event.pointer != _pointer) return;
+    if (_draggingIndex == null) {
+      if ((event.position - _downAt!).distance <= 8) return;
+      setState(() => _draggingIndex = _lifted);
+    }
+    final outside = !_insideList(event.position);
+    if (_outside.value != outside) _outside.value = outside;
+    if (outside) {
+      if (_dropAt != null) setState(() => _dropAt = null);
+      return;
+    }
+    int? drop;
+    for (final (i, tab) in widget.rest.indexed) {
+      final box = _rowKeys[tab.id]?.currentContext?.findRenderObject();
+      if (box is! RenderBox || !box.attached) continue;
+      final mid = box.localToGlobal(Offset.zero).dy + box.size.height / 2;
+      if (event.position.dy < mid) {
+        drop = i;
+        break;
+      }
+    }
+    drop ??= widget.rest.length;
+    if (drop != _dropAt) setState(() => _dropAt = drop);
+  }
+
+  void _rowUp(PointerEvent event) {
+    if (event.pointer != _pointer) return;
+    final from = _draggingIndex;
+    final to = _dropAt;
+    final outside = _outside.value || !_insideList(event.position);
+    _pointer = null;
+    _downAt = null;
+    _lifted = null;
+    _outside.value = false;
+    if (from == null) return;
+    setState(() {
+      _draggingIndex = null;
+      _dropAt = null;
+    });
+    if (event is PointerCancelEvent || outside || to == null) return;
+    if (to == from || to == from + 1) return;
+    final ids = [for (final tab in widget.rest) tab.id];
+    final target = to > from ? to - 1 : to;
+    ids.insert(target, ids.removeAt(from));
+    appLog.add('action tab reorder');
+    reorderShellTabs(widget.tabs.sessions, ids);
+  }
+
   void _menu(ShellTab tab, Offset at) {
     // A finger's row keeps its ✕, so its menu is the chip's own.
     final entries = isDesktop
@@ -149,12 +243,70 @@ class _OpenTabsState extends State<_OpenTabs> {
     );
     final key = ValueKey('open:${tab.id}');
     if (isDesktop) {
-      return ReorderableDragStartListener(
+      final p = TermulThemeData.of(context).palette;
+      final before = _draggingIndex != null && _dropAt == index;
+      final after =
+          _draggingIndex != null &&
+          _dropAt == widget.rest.length &&
+          index == widget.rest.length - 1;
+      final label =
+          (tab.hostId == widget.tabs.machine ? tab.file : null) ?? tab.label;
+      return Listener(
         key: key,
-        index: index,
-        child: GestureDetector(
-          onSecondaryTapUp: (d) => _menu(tab, d.globalPosition),
-          child: row,
+        onPointerDown: (e) => _rowDown(index, e),
+        onPointerMove: _rowMove,
+        onPointerUp: _rowUp,
+        onPointerCancel: _rowUp,
+        child: KeyedSubtree(
+          key: _rowKeys.putIfAbsent(tab.id, GlobalKey.new),
+          child: Opacity(
+            opacity: _draggingIndex == index ? 0.4 : 1,
+            child: Stack(
+              children: [
+                TabSplitDraggable(
+                  data: TabSplitDrag(
+                    scope: widget.tabs.controller,
+                    id: tab.id,
+                    label: label,
+                    icon: tab.icon,
+                    colour: widget.colour,
+                  ),
+                  showChip: _outside,
+                  onDragUpdate: _onSplitDragUpdate,
+                  onDragEnd: _onSplitDragEnd,
+                  onDraggableCanceled: (_, _) => _onSplitDragEnd(),
+                  child: GestureDetector(
+                    onSecondaryTapUp: (d) => _menu(tab, d.globalPosition),
+                    child: row,
+                  ),
+                ),
+                if (before)
+                  Positioned(
+                    top: 0,
+                    left: 0,
+                    right: 0,
+                    child: IgnorePointer(
+                      child: ColoredBox(
+                        color: p.accent,
+                        child: const SizedBox(height: 2),
+                      ),
+                    ),
+                  ),
+                if (after)
+                  Positioned(
+                    bottom: 0,
+                    left: 0,
+                    right: 0,
+                    child: IgnorePointer(
+                      child: ColoredBox(
+                        color: p.accent,
+                        child: const SizedBox(height: 2),
+                      ),
+                    ),
+                  ),
+              ],
+            ),
+          ),
         ),
       );
     }
@@ -171,26 +323,37 @@ class _OpenTabsState extends State<_OpenTabs> {
   }
 
   @override
-  Widget build(BuildContext context) => ReorderableListView.builder(
-    shrinkWrap: true,
-    padding: EdgeInsets.zero,
-    physics: const NeverScrollableScrollPhysics(),
-    buildDefaultDragHandles: false,
-    itemCount: widget.rest.length,
-    itemBuilder: (context, index) => _row(index),
-    onReorderStart: (index) => _lifted = index,
-    onReorderEnd: (to) {
-      final from = _lifted;
-      if (isDesktop || from == null) return;
-      if (to == from || to == from + 1) _menu(widget.rest[from], _at);
-    },
-    onReorderItem: (from, to) {
-      final ids = [for (final tab in widget.rest) tab.id];
-      ids.insert(to, ids.removeAt(from));
-      appLog.add('action tab reorder');
-      reorderShellTabs(widget.tabs.sessions, ids);
-    },
-  );
+  Widget build(BuildContext context) {
+    final ids = {for (final tab in widget.rest) tab.id};
+    _rowKeys.removeWhere((id, _) => !ids.contains(id));
+    if (isDesktop) {
+      return Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [for (var i = 0; i < widget.rest.length; i++) _row(i)],
+      );
+    }
+    return ReorderableListView.builder(
+      shrinkWrap: true,
+      padding: EdgeInsets.zero,
+      physics: const NeverScrollableScrollPhysics(),
+      buildDefaultDragHandles: false,
+      itemCount: widget.rest.length,
+      itemBuilder: (context, index) => _row(index),
+      onReorderStart: (index) => _lifted = index,
+      onReorderEnd: (to) {
+        final from = _lifted;
+        if (from == null) return;
+        if (to == from || to == from + 1) _menu(widget.rest[from], _at);
+      },
+      onReorderItem: (from, to) {
+        final ids = [for (final tab in widget.rest) tab.id];
+        ids.insert(to, ids.removeAt(from));
+        appLog.add('action tab reorder');
+        reorderShellTabs(widget.tabs.sessions, ids);
+      },
+    );
+  }
 }
 
 /// The project of [store]'s workspace that [tab] is of; null where of none.
