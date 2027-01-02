@@ -273,11 +273,12 @@ void main() {
         parseAgentVersion('{"version":"2.0.0","pre":"rc.x; rm -rf /"}'),
         '2.0.0',
       );
-      AgentAction rcAction(String installed, String wanted) => decideAgentAction(
-        installed: installed,
-        wanted: wanted,
-        consented: true,
-      );
+      AgentAction rcAction(String installed, String wanted) =>
+          decideAgentAction(
+            installed: installed,
+            wanted: wanted,
+            consented: true,
+          );
       expect(rcAction('2.0.0-rc.1', '1.0.178'), AgentAction.none);
       expect(rcAction('2.0.0-rc.1', '2.0.0-rc.2'), AgentAction.update);
       expect(rcAction('2.0.0-rc.2', '2.0.0-rc.1'), AgentAction.none);
@@ -747,6 +748,208 @@ void main() {
         expect(Directory('$home/.local/share/jeansh').existsSync(), isFalse);
       },
     );
+
+    test('Remove in temp HOME leaves exactly what the UI text names as kept', () async {
+      final remote = ShellRemote(home);
+      await installer(remote).install(target);
+
+      void touch(String rel, [String body = 'x']) {
+        final f = File('$home/$rel');
+        f.parent.createSync(recursive: true);
+        f.writeAsStringSync(body);
+      }
+
+      // Everything jeansh-agent writes on a host during normal use:
+      // 1. State & indexes (~/.local/state/jeansh/)
+      touch('.local/state/jeansh/agents/w1/t1/meta.json', '{}');
+      touch('.local/state/jeansh/agents/w1/t1/ledger.jsonl', '{}\n');
+      touch('.local/state/jeansh/search/words.db');
+      touch('.local/state/jeansh/search/words.db-wal');
+      touch('.local/state/jeansh/search/words.db-shm');
+      touch('.local/state/jeansh/search/lock');
+      touch(
+        '.local/state/jeansh/index/11111111-1111-4111-8111-111111111111.idx',
+        'JIDX conversation words',
+      );
+      touch(
+        '.local/state/jeansh/index/11111111-1111-4111-8111-111111111111.lock',
+      );
+      touch(
+        '.local/state/jeansh/locks/settings-0123456789abcdef0123456789abcdef',
+      );
+      touch('.local/state/jeansh/pictures/${'a' * 64}');
+      touch('.local/state/jeansh/signin', '12345');
+      touch('.local/state/jeansh/daemon.lock', '999');
+      touch('.local/state/jeansh/daemon.pid', '999');
+      touch('.local/state/jeansh/daemon_tabs.json', '[]');
+      touch('.local/state/jeansh/providers.json', '{}');
+      touch('.local/state/jeansh/provider_secrets.json', '{}');
+      touch('.local/state/jeansh/providers.lock');
+
+      // 2. Program & helpers (~/.local/share/jeansh/)
+      touch('.local/share/jeansh/claude-hooks.json', '{}');
+      touch('.local/share/jeansh/claude-shell.sh', '#!/bin/sh\n');
+      Directory('$home/.local/share/jeansh/db/bridges')
+          .createSync(recursive: true);
+
+      // 3. Workspaces, prefs, closed tabs & DB grants (~/.local/share/jeansh/)
+      touch('.local/share/jeansh/workspaces/w1.json', '{}');
+      touch('.local/share/jeansh/workspaces/.lock');
+      touch('.local/share/jeansh/prefs.json', '{}');
+      touch('.local/share/jeansh/closed.json', '[]');
+      touch('.local/share/jeansh/db/w1.json', '{}');
+      touch('.local/share/jeansh/db/.lock');
+
+      // 4. OS service units (launchd / systemd)
+      touch('Library/LaunchAgents/dev.triasbrata.wren-agent.plist', '<plist/>');
+      touch('.config/systemd/user/wren-agent.service', '[Unit]\n');
+
+      // 5. Kept host config (~/.config/jeansh/)
+      touch('.config/jeansh/agent.json', '{"idle":"15m"}');
+      touch('.config/jeansh/claude.env', 'TOKEN=abc');
+
+      // 6. Never-touched Claude Code files & user project folders
+      touch('.claude/settings.json', '{"theme":"dark"}');
+      touch('.claude/projects/p1/11111111-1111-4111-8111-111111111111.jsonl');
+      touch('projects/my-app/README.md', '# My App');
+
+      List<String> remainingFiles() {
+        final out = <String>[];
+        for (final e in Directory(
+          home,
+        ).listSync(recursive: true, followLinks: false)) {
+          if (e is File) {
+            final rel = e.path.substring(home.length + 1);
+            if (rel == 'stops.log') continue;
+            out.add(rel);
+          }
+        }
+        out.sort();
+        return out;
+      }
+
+      // First: default remove (keeps workspaces, prefs, closed tabs, DB grants,
+      // ~/.config/jeansh/, ~/.claude/, and project folders).
+      await installer(remote).remove(deleteWorkspaces: false);
+      expect(Directory('$home/.local/state/jeansh').existsSync(), isFalse);
+      expect(remainingFiles(), [
+        '.claude/projects/p1/11111111-1111-4111-8111-111111111111.jsonl',
+        '.claude/settings.json',
+        '.config/jeansh/agent.json',
+        '.config/jeansh/claude.env',
+        '.local/share/jeansh/closed.json',
+        '.local/share/jeansh/db/.lock',
+        '.local/share/jeansh/db/w1.json',
+        '.local/share/jeansh/prefs.json',
+        '.local/share/jeansh/workspaces/.lock',
+        '.local/share/jeansh/workspaces/w1.json',
+        'projects/my-app/README.md',
+      ]);
+
+      // Second: remove with deleteWorkspaces: true.
+      await installer(remote).install(target);
+      await installer(remote).remove(deleteWorkspaces: true);
+      expect(Directory('$home/.local/share/jeansh').existsSync(), isFalse);
+      expect(Directory('$home/.local/state/jeansh').existsSync(), isFalse);
+      expect(remainingFiles(), [
+        '.claude/projects/p1/11111111-1111-4111-8111-111111111111.jsonl',
+        '.claude/settings.json',
+        '.config/jeansh/agent.json',
+        '.config/jeansh/claude.env',
+        'projects/my-app/README.md',
+      ]);
+    });
+
+    test(
+      'Remove never follows symlinks and leaves foreign folders alone',
+      () async {
+        final remote = ShellRemote(home);
+
+        // 1. Symlinked ~/.local/state/jeansh and ~/.local/share/jeansh
+        final victimState = Directory('${dir.path}/victim-state')..createSync();
+        File('${victimState.path}/index/keep.idx')
+          ..createSync(recursive: true)
+          ..writeAsStringSync('victim');
+        final victimShare = Directory('${dir.path}/victim-share')..createSync();
+        File('${victimShare.path}/jeansh-agent').writeAsStringSync('victim');
+        Directory('$home/.local/state').createSync(recursive: true);
+        Directory('$home/.local/share').createSync(recursive: true);
+        Link('$home/.local/state/jeansh').createSync(victimState.path);
+        Link('$home/.local/share/jeansh').createSync(victimShare.path);
+
+        final victimPlist = File('${dir.path}/victim.plist')
+          ..writeAsStringSync('victim');
+        Directory('$home/Library/LaunchAgents').createSync(recursive: true);
+        Link('$home/Library/LaunchAgents/dev.triasbrata.wren-agent.plist')
+            .createSync(victimPlist.path);
+
+        await installer(remote).remove(deleteWorkspaces: true);
+        expect(
+          File('${victimState.path}/index/keep.idx').readAsStringSync(),
+          'victim',
+        );
+        expect(
+          File('${victimShare.path}/jeansh-agent').readAsStringSync(),
+          'victim',
+        );
+        expect(victimPlist.readAsStringSync(), 'victim');
+
+        // 2. Real dirs, but symlinked child dir/file + foreign folders/files
+        Link('$home/.local/state/jeansh').deleteSync();
+        Link('$home/.local/share/jeansh').deleteSync();
+        Directory('$home/.local/state/jeansh').createSync(recursive: true);
+        Directory('$home/.local/share/jeansh').createSync(recursive: true);
+
+        final victimIndexDir = Directory('${dir.path}/victim-index')
+          ..createSync();
+        File('${victimIndexDir.path}/a.idx').writeAsStringSync('victim');
+        Link('$home/.local/state/jeansh/index').createSync(victimIndexDir.path);
+
+        final victimFile = File('${dir.path}/victim-file.txt')
+          ..writeAsStringSync('victim');
+        Directory('$home/.local/state/jeansh/search').createSync();
+        Link('$home/.local/state/jeansh/search/words.db')
+            .createSync(victimFile.path);
+
+        // Foreign files in folders of the same name
+        void touchForeign(String rel) {
+          final f = File('$home/$rel');
+          f.parent.createSync(recursive: true);
+          f.writeAsStringSync('foreign');
+        }
+
+        touchForeign('.local/state/jeansh/search/not-ours.txt');
+        touchForeign('.local/state/jeansh/agents/other-app/tab/notes.txt');
+        touchForeign('.local/state/jeansh/pictures/vacation.jpg');
+        touchForeign('.local/state/jeansh/locks/other.lock');
+        touchForeign('.local/state/jeansh/records/pane.rec');
+        touchForeign('.local/share/jeansh/other-tool.dat');
+        touchForeign('.local/share/jeansh/workspaces/readme.txt');
+
+        await installer(remote).remove(deleteWorkspaces: true);
+
+        expect(
+          File('${victimIndexDir.path}/a.idx').readAsStringSync(),
+          'victim',
+        );
+        expect(victimFile.readAsStringSync(), 'victim');
+        for (final rel in [
+          '.local/state/jeansh/search/not-ours.txt',
+          '.local/state/jeansh/agents/other-app/tab/notes.txt',
+          '.local/state/jeansh/pictures/vacation.jpg',
+          '.local/state/jeansh/locks/other.lock',
+          '.local/state/jeansh/records/pane.rec',
+          '.local/share/jeansh/other-tool.dat',
+          '.local/share/jeansh/workspaces/readme.txt',
+        ]) {
+          expect(
+            File('$home/$rel').readAsStringSync(),
+            'foreign',
+            reason: '$rel must not be deleted',
+          );
+        }
+      },
+    );
   });
 
   group('ensureAgent', () {
@@ -1032,11 +1235,11 @@ void main() {
         find.textContaining('even when Wren is closed', findRichText: true),
         findsOneWidget,
       );
-      // Both folders: the helper's, and the search index beside its state.
+      // Both folders: the helper's, and its state/search/history indexes.
       expect(
         find.textContaining(
-          'delete ~/.local/share/jeansh/ and the search index in '
-          '~/.local/state/jeansh/search',
+          'delete ~/.local/share/jeansh/ and ~/.local/state/jeansh/ '
+          '(agents, search, index)',
           findRichText: true,
         ),
         findsOneWidget,
@@ -1205,6 +1408,55 @@ void main() {
         findsOneWidget,
       );
       await tester.pump(const Duration(seconds: 6));
+    });
+
+    testWidgets('Remove dialog names index and every removed/kept location', (
+      tester,
+    ) async {
+      SharedPreferences.setMockInitialValues({});
+      final consent = AgentConsent();
+      await consent.load();
+      final session = SessionManager().create(
+        const HostProfile(
+          id: 'h1',
+          label: 'box',
+          host: 'box.example',
+          username: 'me',
+        ),
+      );
+      late BuildContext ctx;
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Builder(
+            builder: (c) {
+              ctx = c;
+              return const Scaffold(body: SizedBox());
+            },
+          ),
+        ),
+      );
+      final done = removeAgentFromServer(ctx, session, consent: consent);
+      await tester.pumpAndSettle();
+
+      expect(
+        find.textContaining('~/.local/state/jeansh/', findRichText: true),
+        findsOneWidget,
+      );
+      expect(
+        find.textContaining('index', findRichText: true),
+        findsAtLeastNWidgets(1),
+      );
+      expect(
+        find.textContaining('~/.config/jeansh/', findRichText: true),
+        findsOneWidget,
+      );
+      expect(
+        find.textContaining('~/.claude/', findRichText: true),
+        findsOneWidget,
+      );
+      await tester.tap(find.text('Cancel', findRichText: true));
+      await tester.pumpAndSettle();
+      expect(await done, isFalse);
     });
   });
 }

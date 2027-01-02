@@ -936,3 +936,94 @@ func cmdHistory(args []string) int {
 	}
 	return 0
 }
+
+// pruneHistoryIndexes removes stale <key>.idx and <key>.lock files from
+// indexDir() whose conversation is no longer referenced or no longer exists.
+// Symlinks and non-index files are never followed or removed.
+func pruneHistoryIndexes(tabs []searchTab, allRead bool) {
+	dir := indexDir()
+	st, err := os.Lstat(dir)
+	if err != nil || st.Mode()&os.ModeSymlink != 0 || !st.IsDir() {
+		return
+	}
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return
+	}
+	live := make(map[string]bool, len(tabs)*2)
+	for _, t := range tabs {
+		if t.session != "" {
+			live[t.session] = true
+		}
+		if validID(t.ws) && validID(t.tab) {
+			live[t.ws+"--"+t.tab] = true
+		}
+	}
+	conversationGone := func(key string) bool {
+		if ws, tab, ok := strings.Cut(key, "--"); ok && validID(ws) && validID(tab) {
+			if _, err := os.Stat(ledgerPath(agentDir(ws, tab))); errors.Is(err, os.ErrNotExist) {
+				return true
+			}
+			return allRead
+		}
+		if allRead {
+			return true
+		}
+		p, _ := resolveConversationFile("", "", key)
+		return p == ""
+	}
+	var lockKeys []string
+	for _, e := range entries {
+		if e.Type()&os.ModeSymlink != 0 || !e.Type().IsRegular() {
+			continue
+		}
+		name := e.Name()
+		if strings.HasSuffix(name, ".idx") {
+			key := strings.TrimSuffix(name, ".idx")
+			if key == "" || live[key] || !conversationGone(key) {
+				continue
+			}
+			lockPath := filepath.Join(dir, key+".lock")
+			if lst, err := os.Lstat(lockPath); err == nil && lst.Mode()&os.ModeSymlink != 0 {
+				continue
+			}
+			lk, ok, err := lockFile(lockPath, true)
+			if err != nil || !ok {
+				continue
+			}
+			_ = os.Remove(filepath.Join(dir, name))
+			lk.Close()
+			_ = os.Remove(lockPath)
+		} else if strings.HasSuffix(name, ".lock") {
+			lockKeys = append(lockKeys, strings.TrimSuffix(name, ".lock"))
+		}
+	}
+	for _, key := range lockKeys {
+		if key == "" || live[key] {
+			continue
+		}
+		if _, err := os.Lstat(filepath.Join(dir, key+".idx")); err == nil {
+			continue
+		}
+		lockPath := filepath.Join(dir, key+".lock")
+		if lst, err := os.Lstat(lockPath); err != nil || lst.Mode()&os.ModeSymlink != 0 {
+			continue
+		}
+		lk, ok, err := lockFile(lockPath, true)
+		if err != nil || !ok {
+			continue
+		}
+		lk.Close()
+		_ = os.Remove(lockPath)
+	}
+}
+
+// pruneHistoryIndexesNow prunes orphaned history index files if indexDir exists.
+func pruneHistoryIndexesNow() {
+	st, err := os.Lstat(indexDir())
+	if err != nil || st.Mode()&os.ModeSymlink != 0 || !st.IsDir() {
+		return
+	}
+	tabs, allRead := searchTabs("")
+	pruneHistoryIndexes(tabs, allRead)
+}
