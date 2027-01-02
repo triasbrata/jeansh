@@ -10,7 +10,6 @@
   "lib/src/ui/agent/agent_working_line.dart": 1,
   "lib/src/ui/agent/attachment_preview.dart": 2,
   "lib/src/ui/agent/db_add_connection.dart": 4,
-  "lib/src/ui/agent/db_result_cards.dart": 21,
   "lib/src/ui/agent/quote_reply.dart": 4,
   "lib/src/ui/agent/restore_card.dart": 6,
   "lib/src/ui/agent/schedules_view.dart": 1,
@@ -55,9 +54,8 @@
   "lib/src/ui/settings_page.dart": 10,
   "lib/src/ui/settings_rows.dart": 9,
   "lib/src/ui/slash_command_menu.dart": 1,
-  "lib/src/ui/sql/sql_editor.dart": 16,
+  "lib/src/ui/sql/sql_editor.dart": 8,
   "lib/src/ui/sql/sql_workspace.dart": 16,
-  "lib/src/ui/sql/structure_dialogs.dart": 5,
   "lib/src/ui/tabs_shell.dart": 11,
   "lib/src/ui/terminal_pane_host.dart": 1,
   "lib/src/ui/terminal_schemes.dart": 10,
@@ -76,5 +74,5 @@
   "lib/src/ui/v2/shell.dart": 4,
   "lib/src/ui/v2/sidebar_row.dart": 5,
   "lib/src/ui/v2/terminal_bars.dart": 7,
-  "lib/src/ui/v2/workspace_setup.dart": 3
+  "lib/src/ui/v2/workspace_setup.dart": 1
 }

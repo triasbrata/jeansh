@@ -94,6 +94,84 @@ class SlashCommand {
     return out;
   }
 
+  /// The commands from the relay's `available_commands` event (Claude's
+  /// `initialize` control response, ACP `available_commands_update`, or
+  /// cached `meta.json` / `tailstate`). Null when [raw] is not a list.
+  static List<SlashCommand>? fromAvailableCommands(Object? raw) {
+    if (raw is! List) return null;
+    final out = <SlashCommand>[];
+    final seen = <String>{};
+    for (final row in raw) {
+      if (row is! Map) continue;
+      final name = row['name'];
+      if (name is! String || !_nameShape.hasMatch(name)) continue;
+      if (!seen.add(name)) continue;
+      final builtin = row['builtin'] == true || isKnownBuiltIn(name);
+      final group = builtin
+          ? SlashGroup.builtIn
+          : name.contains(':')
+          ? SlashGroup.plugins
+          : row['skill'] == true
+          ? SlashGroup.skills
+          : SlashGroup.yours;
+      final desc = _text(row['description']);
+      out.add(
+        SlashCommand(
+          name: name,
+          description: desc.isNotEmpty
+              ? desc
+              : (group == SlashGroup.builtIn ? (_known[name] ?? '') : ''),
+          argumentHint: _text(row['argumentHint']),
+          aliases: [
+            if (row['aliases'] case final List aliases)
+              for (final alias in aliases)
+                if (alias is String && _nameShape.hasMatch(alias)) alias,
+          ],
+          group: group,
+        ),
+      );
+    }
+    return out;
+  }
+
+  /// Enriches [incoming] with any richer descriptions, hints, or aliases from
+  /// [existing], and keeps any non-init commands already listed (such as
+  /// built-in commands from `initialize` not repeated in `system/init`).
+  static List<SlashCommand> merge(
+    List<SlashCommand>? existing,
+    List<SlashCommand> incoming,
+  ) {
+    if (existing == null || existing.isEmpty) return incoming;
+    final byName = {for (final c in existing) c.name: c};
+    final seen = <String>{};
+    final out = <SlashCommand>[];
+    for (final c in incoming) {
+      seen.add(c.name);
+      final prev = byName[c.name];
+      if (prev == null) {
+        out.add(c);
+        continue;
+      }
+      out.add(
+        SlashCommand(
+          name: c.name,
+          description: prev.description.isNotEmpty
+              ? prev.description
+              : c.description,
+          argumentHint: prev.argumentHint.isNotEmpty
+              ? prev.argumentHint
+              : c.argumentHint,
+          aliases: prev.aliases.isNotEmpty ? prev.aliases : c.aliases,
+          group: c.group,
+        ),
+      );
+    }
+    for (final prev in existing) {
+      if (seen.add(prev.name)) out.add(prev);
+    }
+    return out;
+  }
+
   /// Built-ins, and their aliases, that open a dialog or may: measured, or
   /// terminal-only. Never offered or sent, whatever the row says, since a
   /// command file of the same name may still reach the built-in.

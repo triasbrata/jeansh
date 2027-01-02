@@ -470,4 +470,36 @@ void main() {
     await opened;
     expect(find.text('1 structure change'), findsOneWidget);
   });
+
+  testWidgets('structure dialogs use TuiField with label above and TuiBlock '
+      'around displayed SQL', (tester) async {
+    final e = _Engine(SqlDialect.postgres);
+    await _open(tester, e, gate: _gate());
+    await tester.tap(_btn('Column'));
+    await tester.pumpAndSettle();
+    final nameField = find.byKey(const ValueKey('ddl-name'));
+    expect(tester.widget<TuiField>(nameField).label, 'Name');
+    final labelRect = tester.getRect(
+      find.descendant(of: nameField, matching: find.text('Name')),
+    );
+    final inputRect = tester.getRect(
+      find.descendant(of: nameField, matching: find.byType(TextFormField)),
+    );
+    expect(labelRect.bottom, lessThanOrEqualTo(inputRect.top));
+    await _form(tester, {'name': 'z', 'type': 'int'});
+    await tester.tap(_btn('Add'));
+    await tester.pumpAndSettle();
+
+    await tester.tap(_btn('Preview SQL'));
+    await tester.pumpAndSettle();
+    final reviewBlock = find.byKey(const ValueKey('ddl-review-sql'));
+    expect(tester.widget<TuiBlock>(reviewBlock), isA<TuiBlock>());
+    final box = tester.widget<Container>(
+      find.descendant(of: reviewBlock, matching: find.byType(Container)).first,
+    );
+    expect(
+      (box.decoration as BoxDecoration).borderRadius,
+      const BorderRadius.all(Radius.circular(8)),
+    );
+  });
 }

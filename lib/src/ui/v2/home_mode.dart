@@ -726,6 +726,12 @@ class HomeMode extends StatelessWidget {
           label: 'Sleep when idle…',
           logName: 'Agent sleep when idle',
         ),
+        TuiMenuItem(
+          value: () => ask(AgentMenuAction.restartAgent),
+          label: 'Restart agent',
+          logName: 'Restart agent',
+          enabled: store.connected,
+        ),
         if (store.needsReload(tab))
           TuiMenuItem(
             value: () => ask(AgentMenuAction.reloadAgent),

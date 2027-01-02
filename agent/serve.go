@@ -90,13 +90,14 @@ type server struct {
 
 	// Settings a device asked Claude to change live, by request_id: applied to
 	// meta (so a restart or a wake keeps them) once Claude says success.
-	reqs       map[string]settingReq
-	wakeAfter  bool // a peer message wants it back as soon as the child is gone
-	restartReq bool // the child is being closed to come back with new flags
-	reloadWake bool // closed to take a newer helper: awake again after it
-	spoken     bool // the session has a conversation --resume can find
-	asOld      bool // behave as a relay from before reloads (tests)
-	restartBy  string
+	reqs         map[string]settingReq
+	wakeAfter    bool // a peer message wants it back as soon as the child is gone
+	wakeCmdAsked bool // a client requested wake/commands and awaits available_commands
+	restartReq   bool // the child is being closed to come back with new flags
+	reloadWake   bool // closed to take a newer helper: awake again after it
+	spoken       bool // the session has a conversation --resume can find
+	asOld        bool // behave as a relay from before reloads (tests)
+	restartBy    string
 	// The permission mode the current child was started with, and whether wake
 	// has handed it a queued message: until then a mode picked while it comes up
 	// is taken by starting it again, after that its turn has begun.
@@ -160,6 +161,7 @@ type server struct {
 	pickSent  map[string]string
 	ultraPick string
 	// Handover / dual watermark state (#1419), all under mu.
+	ledgerSeq       int64 // highest seq written to ledger.jsonl
 	pendingDeltaSeq int64 // latest ledger seq covered by the delta prepended to the in-flight user message
 	inFlightUserSeq int64 // ledger seq of the in-flight user message
 	turnDelivered   bool  // whether the active backend visibly accepted the current turn
@@ -869,6 +871,7 @@ func (s *server) onBackendEvent(ev BackendEvent) {
 			// Written before it is said: a `start` that follows the news reads
 			// meta.json, and takes an agent not yet marked exited for a
 			// running one.
+			s.wakeCmdAsked = false
 			m.Exited, m.ExitCode, m.ClaudePid = true, &code, 0
 			s.setStateLocked("exited")
 			s.emitRelayLocked(relayEv)
@@ -1053,6 +1056,30 @@ func (s *server) onClaudeLine(line []byte) {
 	s.emitLocked(line)
 	s.recordLedgerBackendLineLocked(s.seq, line, &p, resOutcome, resIsErr, resErr)
 	s.observeUsageAndWatermarksLocked(line, &p, resIsErr, false)
+	if p.Type == "system" && p.Subtype == "init" {
+		s.wakeCmdAsked = false
+		if len(s.meta.SlashCommands) == 0 {
+			var initPayload struct {
+				SlashCommands []string `json:"slash_commands"`
+			}
+			if json.Unmarshal(line, &initPayload) == nil && len(initPayload.SlashCommands) > 0 {
+				var cmds []slashCommandInfo
+				seen := map[string]bool{}
+				for _, name := range initPayload.SlashCommands {
+					if !slashNameRe.MatchString(name) || seen[name] || len(cmds) >= maxSlashCommands {
+						continue
+					}
+					seen[name] = true
+					cmds = append(cmds, slashCommandInfo{Name: name})
+				}
+				if len(cmds) > 0 {
+					s.meta.SlashCommands = cmds
+					s.meta.syncActiveBackendState()
+					writeMeta(s.dir, s.meta)
+				}
+			}
+		}
+	}
 	mismatch := p.Type == "system" && p.Subtype == "init" && p.SessionID != "" && p.SessionID != s.meta.SessionID
 	if mismatch {
 		old := s.meta.SessionID
@@ -1125,10 +1152,12 @@ func (s *server) openLog() error {
 			last = l
 		}
 	}
-	if l := ledgerLastSeq(s.dir); l > 0 && uint64(l) > last {
-		last = uint64(l)
+	ledgerLast := ledgerLastSeq(s.dir)
+	if ledgerLast > 0 && uint64(ledgerLast) > last {
+		last = uint64(ledgerLast)
 	}
 	s.seq = last
+	s.ledgerSeq = ledgerLast
 	f, err := os.OpenFile(s.logPath(0), os.O_WRONLY|os.O_CREATE|os.O_APPEND, 0o600)
 	if err != nil {
 		return err
@@ -1514,7 +1543,9 @@ func (s *server) writer(c *client, files []*os.File, from uint64, tail int64, sn
 		// It supports persistent prompt outbox while rate-limited (#1402).
 		"outbox": !s.asOld,
 		// It supports live atomic backend switching (jeansh_switch_backend).
-		"switch_backend": !s.asOld}
+		"switch_backend": !s.asOld,
+		// It supports on-demand wake (jeansh_wake).
+		"wake": !s.asOld}
 	if cut > 0 {
 		attached["tail"] = true
 	}
@@ -1693,6 +1724,7 @@ func (s *server) handleInput(c *client, line []byte) {
 		Action         string            `json:"action"`
 		Backend        string            `json:"backend"`
 		Force          bool              `json:"force"`
+		Refresh        bool              `json:"refresh"`
 		ID             string            `json:"id"`
 		Text           string            `json:"text"`
 		Attachments    []json.RawMessage `json:"attachments"`
@@ -1806,6 +1838,12 @@ func (s *server) handleInput(c *client, line []byte) {
 	case "jeansh_switch_backend":
 		if !s.asOld {
 			s.switchBackend(c, p.RequestID, p.Backend, p.Force)
+			return
+		}
+		fallthrough
+	case "jeansh_wake":
+		if !s.asOld {
+			s.wakeInput(c, p.RequestID, p.Refresh)
 			return
 		}
 		fallthrough
@@ -2144,8 +2182,7 @@ func (s *server) userInput(c *client, line []byte) {
 		}
 	}
 	s.emitRelayLocked(ev)
-	s.recordLedgerUserLocked(s.seq, line)
-	userSeq := int64(s.seq)
+	userSeq := s.recordLedgerUserLocked(s.seq, line)
 	s.lastActive = time.Now()
 	s.restoreHoldLocked() // here, not at the tick: a short turn can pass between two
 	switch s.state {
@@ -2405,6 +2442,87 @@ func (s *server) reload(ln net.Listener, lk *os.File, up *upgrade) {
 	}
 }
 
+// wakeInput handles `jeansh_wake` from a client (for example when opening the
+// `/` slash-command menu on a sleeping agent tab): wakes a sleeping agent via
+// the #1401 wake + `--idle` auto-sleep path, surfaces cached commands when
+// already running, and rejects cleanly if exited or switching.
+func (s *server) wakeInput(c *client, rid string, refresh bool) {
+	reply := func(ev map[string]any) {
+		if c != nil {
+			s.sendToLocked(c, ev)
+		} else {
+			s.emitRelayLocked(ev)
+		}
+	}
+	s.mu.Lock()
+	if s.switching {
+		reply(map[string]any{"relay": "rejected", "request_id": rid, "reason": "backend switch is in progress"})
+		s.mu.Unlock()
+		return
+	}
+	switch s.state {
+	case "exited":
+		reply(map[string]any{"relay": "rejected", "request_id": rid, "reason": "the agent has exited"})
+		s.mu.Unlock()
+		return
+	case "running":
+		s.keptClock = time.Time{}
+		s.lastActive = s.timeNow()
+		s.idleFrom = time.Time{}
+		var ask []byte
+		if !refresh && len(s.meta.SlashCommands) > 0 {
+			s.wakeCmdAsked = false
+			reply(commandsEvent(s.meta.SlashCommands))
+		} else if s.childAlive && s.backend != nil && isClaudeBackend(s.backendIDLocked()) && !s.asOld {
+			s.wakeCmdAsked = true
+			_, ask = s.askLineLocked("init", map[string]any{"subtype": "initialize"})
+		} else if b, ok := s.backend.(*ACPBackend); ok {
+			if cmds := b.snapshotSlashCommands(); len(cmds) > 0 {
+				s.setSlashCommandsLocked(acpToSlashCommands(cmds))
+			} else if len(s.meta.SlashCommands) > 0 {
+				s.wakeCmdAsked = false
+				reply(commandsEvent(s.meta.SlashCommands))
+			} else {
+				s.wakeCmdAsked = false
+				reply(commandsEvent(nil))
+			}
+		} else if len(s.meta.SlashCommands) > 0 {
+			s.wakeCmdAsked = false
+			reply(commandsEvent(s.meta.SlashCommands))
+		} else {
+			s.wakeCmdAsked = false
+			reply(commandsEvent(nil))
+		}
+		s.mu.Unlock()
+		if ask != nil {
+			s.writeClaude(ask)
+		}
+		return
+	case "waking":
+		s.keptClock = time.Time{}
+		s.wakeCmdAsked = true
+		s.mu.Unlock()
+		return
+	case "sleeping":
+		s.keptClock = time.Time{}
+		s.wakeCmdAsked = true
+		if s.childAlive { // still going down: come back once it exits
+			s.wakeAfter = true
+		} else {
+			s.setStateLocked("waking")
+			by := "client"
+			if c != nil && c.label != "" {
+				by = c.label
+			}
+			s.emitRelayLocked(map[string]any{"relay": "waking", "by": by})
+			go s.wake()
+		}
+		s.mu.Unlock()
+		return
+	}
+	s.mu.Unlock()
+}
+
 // tryWake serves `hook presend`: wake a sleeping agent now (a message for it
 // is on its way from another Claude session), and say so once it is up or
 // coming up. A running agent is simply fine; an exited one cannot be woken.
@@ -2453,6 +2571,7 @@ func (s *server) wake() {
 		s.mu.Lock()
 		n := len(s.queue)
 		s.queue, s.queueSeq = nil, nil
+		s.wakeCmdAsked = false
 		s.setStateLocked("exited")
 		s.emitRelayLocked(map[string]any{"relay": "wake_failed", "error": err.Error(), "lost_messages": n})
 		s.mu.Unlock()
@@ -2487,6 +2606,10 @@ func (s *server) handOver() {
 		if len(s.queue) == 0 {
 			s.handed = false
 			s.reloadWake = false // it reloads once it is idle again
+			if s.wakeCmdAsked && !isClaudeBackend(s.backendIDLocked()) {
+				s.wakeCmdAsked = false
+				s.emitRelayLocked(commandsEvent(s.meta.SlashCommands))
+			}
 			if s.keptClock.IsZero() {
 				s.lastActive = s.timeNow()
 				s.idleFrom = time.Time{}
@@ -2630,7 +2753,7 @@ func (s *server) observeUsageAndWatermarksLocked(line []byte, p *evProbe, resIsE
 		}
 		firstDelivery := !s.turnDelivered
 		s.turnDelivered = true
-		target := max(s.pendingDeltaSeq, max(s.inFlightUserSeq, int64(s.seq)))
+		target := max(s.pendingDeltaSeq, max(s.inFlightUserSeq, max(int64(s.seq), s.ledgerSeq)))
 		if target > st.DeliveredSeq {
 			st.DeliveredSeq = target
 			// Persist meta.json once on first delivery of a turn; subsequent
@@ -2642,7 +2765,7 @@ func (s *server) observeUsageAndWatermarksLocked(line []byte, p *evProbe, resIsE
 	case "tool_use", "tool_call":
 		firstDelivery := !s.turnDelivered
 		s.turnDelivered = true
-		target := max(s.pendingDeltaSeq, max(s.inFlightUserSeq, int64(s.seq)))
+		target := max(s.pendingDeltaSeq, max(s.inFlightUserSeq, max(int64(s.seq), s.ledgerSeq)))
 		if target > st.DeliveredSeq {
 			st.DeliveredSeq = target
 			if firstDelivery {
@@ -2654,7 +2777,7 @@ func (s *server) observeUsageAndWatermarksLocked(line []byte, p *evProbe, resIsE
 		// backend; advance DeliveredSeq so a mid-turn follow-up never treats
 		// this backend's own tool_result as an unseen cross-backend delta.
 		if s.turnDelivered {
-			if curSeq := int64(s.seq); curSeq > st.DeliveredSeq {
+			if curSeq := max(int64(s.seq), s.ledgerSeq); curSeq > st.DeliveredSeq {
 				st.DeliveredSeq = curSeq
 			}
 		}
@@ -2683,7 +2806,7 @@ func (s *server) observeUsageAndWatermarksLocked(line []byte, p *evProbe, resIsE
 			}
 		}
 		clean := !resIsErr && p.Subtype == "success" && !interrupted
-		curSeq := int64(s.seq)
+		curSeq := max(int64(s.seq), s.ledgerSeq)
 		if clean {
 			s.turnDelivered = true
 			if curSeq > st.DeliveredSeq {

@@ -167,8 +167,8 @@ void main() {
       expect(picked, [AllowScope.once, AllowScope.project, AllowScope.session]);
     });
 
-    testWidgets('allows nothing as it appears, and a long command only once '
-        'opened; Enter and Space on its button wait the same', (tester) async {
+    testWidgets('allows nothing as it appears, and a long command approves '
+        'immediately once settled without expanding', (tester) async {
       final picked = <AllowScope>[];
       final run =
           ChatToolRun(
@@ -193,15 +193,11 @@ void main() {
       expect(picked, isEmpty);
       expect(find.text('Always for this project'), findsNothing);
       await _rest(tester);
-      // Cut: the first click opens it.
+      // Cut, yet Allow once approves immediately without expanding.
       expect(find.text('Show all'), findsOneWidget);
       await tester.tap(find.text('Allow once'));
       await tester.pump();
-      expect(find.text('Show all'), findsNothing);
-      expect(picked, isEmpty);
-      await tester.ensureVisible(find.text('Allow once'));
-      await _rest(tester);
-      await tester.tap(find.text('Allow once'));
+      expect(find.text('Show all'), findsOneWidget);
       expect(picked, [AllowScope.once]);
     });
 
@@ -236,8 +232,8 @@ void main() {
 
     for (final (screen, size) in const [('phone', _phone), ('wide', _wide)]) {
       for (final label in const ['Allow once', 'Allow always…']) {
-        testWidgets('$screen: $label on a call not read yet says so on the '
-            'card and opens it, and then counts', (tester) async {
+        testWidgets('$screen: $label on a truncated call approves immediately '
+            'without expanding', (tester) async {
           final picked = <AllowScope>[];
           await _show(
             tester,
@@ -248,24 +244,19 @@ void main() {
             ),
             size: size,
           );
-          const words = 'Read the whole call, then press again.';
-          expect(find.text(words), findsNothing);
           expect(find.text('Show all'), findsOneWidget);
-          await tester.tap(find.text(label));
-          await tester.pumpAndSettle();
-          expect(find.text(words), findsOneWidget);
-          expect(find.text('Show all'), findsNothing);
-          expect(find.text('For this agent'), findsNothing);
-          expect(picked, isEmpty);
-          await tester.ensureVisible(find.text(label));
-          await _menu(tester, find.text(label));
-          expect(find.text(words), findsNothing);
           if (label == 'Allow once') {
+            await tester.tap(find.text(label));
+            await tester.pumpAndSettle();
             expect(picked, [AllowScope.once]);
+            expect(find.text('Show all'), findsOneWidget);
           } else {
+            await _menu(tester, find.text(label));
+            expect(find.text('Show all'), findsOneWidget);
             await tester.tap(find.text('For this agent'));
             await tester.pumpAndSettle();
             expect(picked, [AllowScope.session]);
+            expect(find.text('Show all'), findsOneWidget);
           }
         });
       }
@@ -647,8 +638,8 @@ void main() {
       );
     });
 
-    testWidgets('a long command says how much is hidden, and a click on Allow '
-        'opens it before anything is allowed', (tester) async {
+    testWidgets('a long command says how much is hidden, and clicking Allow '
+        'approves immediately without expanding', (tester) async {
       final command = [
         for (var i = 0; i < 60; i++) 'echo step $i',
         'rm -rf /srv',
@@ -665,7 +656,8 @@ void main() {
         size: _phone,
       );
       expect(tester.takeException(), isNull);
-      expect(tester.getSize(find.byType(TuiAskCard)).height, lessThan(400));
+      final collapsedHeight = tester.getSize(find.byType(TuiAskCard)).height;
+      expect(collapsedHeight, lessThan(400));
       expect(
         find.textContaining(RegExp(r'^… \d+ more lines$')),
         findsOneWidget,
@@ -678,25 +670,102 @@ void main() {
         command,
       );
 
-      tester.takeAnnouncements();
       await tester.tap(find.text('Allow'));
       await tester.pump();
-      expect(allowed, 0);
-      // A screen reader hears why nothing was allowed.
-      expect(
-        tester.takeAnnouncements().single.message,
-        'The whole command is open. Allow again to allow it.',
-      );
+      expect((allowed, scopes.length), (1, 0));
+      expect(find.text('Show all'), findsOneWidget);
+      expect(tester.getSize(find.byType(TuiAskCard)).height, collapsedHeight);
+
+      // Show all expands the card without calling onAllow.
+      await tester.tap(find.text('Show all'));
+      await tester.pump();
+      expect(allowed, 1);
       expect(find.text('Show all'), findsNothing);
       expect(tester.getSize(find.byType(TuiAskCard)).height, greaterThan(900));
-      // A double click does not get through the opening.
-      await tester.ensureVisible(find.text('Allow'));
-      await tester.pump(const Duration(milliseconds: 140));
+    });
+
+    testWidgets('a truncated Edit card: Allow approves immediately without '
+        'expanding, Show all expands without approving, and Allow dropdown '
+        'approves immediately without expanding', (tester) async {
+      final oldLines = [for (var i = 0; i < 40; i++) 'old line $i'].join('\n');
+      final newLines = [for (var i = 0; i < 40; i++) 'new line $i'].join('\n');
+      ChatPermissionRequest editRequest() => ChatPermissionRequest(
+        requestId: 'r1',
+        tool: 'Edit',
+        input: {
+          'file_path': '/repo/lib/foo.dart',
+          'old_string': oldLines,
+          'new_string': newLines,
+        },
+      );
+      const editRules = [PermissionRule('Edit', '//repo/lib/foo.dart')];
+
+      // 1) Clicking Allow approves immediately without expanding.
+      var allowed = 0;
+      await _show(
+        tester,
+        PermissionCard(
+          request: editRequest(),
+          project: 'svc',
+          rules: editRules,
+          onAllow: () => allowed++,
+          onDeny: () {},
+          onAllowScope: (_) {},
+        ),
+        size: _wide,
+      );
+      expect(find.text('Show all'), findsOneWidget);
+      expect(
+        find.text('Read to the end to allow with ⏎ · esc deny'),
+        findsNothing,
+      );
+      final collapsedHeight = tester.getSize(find.byType(TuiAskCard)).height;
       await tester.tap(find.text('Allow'));
-      expect(allowed, 0);
-      await _rest(tester);
-      await tester.tap(find.text('Allow'));
-      expect((allowed, scopes.length), (1, 0));
+      await tester.pump();
+      expect(allowed, 1);
+      expect(find.text('Show all'), findsOneWidget);
+      expect(tester.getSize(find.byType(TuiAskCard)).height, collapsedHeight);
+
+      // 2) Clicking Show all expands the card without calling onAllow.
+      await tester.tap(find.text('Show all'));
+      await tester.pump();
+      expect(allowed, 1);
+      expect(find.text('Show all'), findsNothing);
+      expect(
+        tester.getSize(find.byType(TuiAskCard)).height,
+        greaterThan(collapsedHeight),
+      );
+      await tester.pumpWidget(const SizedBox());
+
+      // 3) Picking from the Allow dropdown on a truncated Edit card approves
+      // immediately without expanding.
+      final scopes = <AllowScope>[];
+      await _show(
+        tester,
+        PermissionCard(
+          request: editRequest(),
+          project: 'svc',
+          rules: editRules,
+          onAllow: () => allowed++,
+          onDeny: () {},
+          onAllowScope: scopes.add,
+        ),
+        size: _wide,
+      );
+      expect(find.text('Show all'), findsOneWidget);
+      await _menu(tester, _arrow);
+      expect(find.text('Show all'), findsOneWidget);
+      await tester.tap(find.text('Allow once'));
+      await tester.pumpAndSettle();
+      expect(scopes, [AllowScope.once]);
+      expect(find.text('Show all'), findsOneWidget);
+
+      await _menu(tester, _arrow);
+      await tester.tap(find.text('Always for this project'));
+      await tester.pumpAndSettle();
+      expect(scopes, [AllowScope.once, AllowScope.project]);
+      expect(find.text('Show all'), findsOneWidget);
+      expect(allowed, 1);
     });
 
     testWidgets('a long command scrolled to its end has been read', (

@@ -9,6 +9,7 @@ import 'package:xterm2/xterm.dart' show Terminal;
 
 import '../agent/agent_permission_rules.dart' show AllowScope;
 import '../app_name.dart';
+import '../db/ai/db_result.dart';
 import '../session/terminal_session.dart';
 import '../session/tmux.dart';
 import 'chat_ask.dart';
@@ -175,6 +176,10 @@ class ChatToolRun extends ChatEntry {
   /// The folder the call ran in, as far as Agent mode was told; null when it
   /// was not.
   String? folder;
+
+  /// Parsed database query result, kept bounded to the card's rows even when
+  /// [result] is truncated for the expanded row.
+  DbAiResult? dbResult;
 
   /// Whether this call started a sub-agent: Agent, and Task as it was called
   /// before.
@@ -2060,7 +2065,8 @@ class ClaudeChat extends ChangeNotifier {
   /// Tool results read before the part of the transcript holding their
   /// call, by `tool_use_id`: filled in when [loadEarlier] reaches the call,
   /// rather than the call opening to nothing.
-  final Map<String, ({String result, bool failed})> _orphans = {};
+  final Map<String, ({String result, bool failed, DbAiResult? dbResult})>
+  _orphans = {};
 
   /// The questions Claude asked, by the tool call that asked.
   final Map<String, ChatAsk> _asks = {};
@@ -6342,7 +6348,8 @@ class ClaudeChat extends ChangeNotifier {
           if (_orphans.remove(run.id) case final orphan?) {
             run
               ..result = orphan.result
-              ..failed = orphan.failed;
+              ..failed = orphan.failed
+              ..dbResult = run.name == dbQueryTool ? orphan.dbResult : null;
             // Its result was read before it was: a task call takes effect now.
             _noteTaskResult(run.id, orphan.result, orphan.failed);
           } else {
@@ -6368,7 +6375,8 @@ class ClaudeChat extends ChangeNotifier {
       if (block is! Map<String, dynamic>) continue;
       if (block['type'] != 'tool_result') continue;
       final id = block['tool_use_id'];
-      final result = _resultText(block['content']);
+      final raw = _rawResultText(block['content']);
+      final result = _truncateResultText(raw);
       final failed = block['is_error'] == true;
       _noteTaskResult(id, result, failed);
       if (_asks[id] case final ask?) {
@@ -6381,7 +6389,11 @@ class ClaudeChat extends ChangeNotifier {
         // Its call is further back than anything read yet: kept for when
         // [loadEarlier] reaches it.
         if (id is String) {
-          _orphans[id] = (result: result, failed: failed);
+          _orphans[id] = (
+            result: result,
+            failed: failed,
+            dbResult: !failed ? DbAiResult.parse(raw) : null,
+          );
           _orphanAnswers[id] = structured;
         }
         continue;
@@ -6391,7 +6403,13 @@ class ClaudeChat extends ChangeNotifier {
         ..rawResult = result
         ..result = outcome.text
         ..failed = outcome.failed
-        ..skipped = outcome.skipped;
+        ..skipped = outcome.skipped
+        ..dbResult = parseDbToolResult(
+          run.name,
+          raw,
+          failed: outcome.failed,
+          skipped: outcome.skipped,
+        );
       if (run.isSubAgentCall) _wantSubAgents();
       changed = true;
     }
@@ -6958,11 +6976,12 @@ class ClaudeChat extends ChangeNotifier {
   }
 
   /// A result is a string, or the blocks a tool answered with. Either way
-  /// what the row shows is text, cut to [_resultLimit].
-  static String _resultText(Object? content) {
-    final text = switch (content) {
-      final String value => value,
-      final List blocks => blocks
+  /// what the row shows is text, cut to [_resultLimit] after any structured
+  /// database payload is parsed.
+  static String _rawResultText(Object? content) => switch (content) {
+    final String value => value,
+    final List blocks =>
+      blocks
           .whereType<Map<String, dynamic>>()
           .map(
             (block) => switch (block['type']) {
@@ -6972,8 +6991,10 @@ class ClaudeChat extends ChangeNotifier {
             },
           )
           .join('\n'),
-      _ => '',
-    };
+    _ => '',
+  };
+
+  static String _truncateResultText(String text) {
     if (text.length <= _resultLimit) return text;
     final rest = text.length - _resultLimit;
     return '${text.substring(0, _resultLimit)}\n… $rest more characters';
