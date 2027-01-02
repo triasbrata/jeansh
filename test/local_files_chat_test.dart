@@ -122,6 +122,13 @@ void main() {
         RemoteEntryKind.directory,
       );
       expect(await browser().stat('${home.path}/none'), isNull);
+      final stamps = browser() as StampCapable;
+      expect((await stamps.fileStamp('${home.path}/b.txt'))!.size, 1);
+      expect(
+        (await stamps.fileStamp('${home.path}/to-src'))!.modified,
+        isNotNull,
+      );
+      expect(await stamps.fileStamp('${home.path}/none'), isNull);
     });
 
     test('open and save, refusing to write over a change made since', () async {

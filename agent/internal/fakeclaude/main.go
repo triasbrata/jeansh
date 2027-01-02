@@ -743,6 +743,16 @@ func handle(text string, memory []string, askFor func(string, map[string]any) (s
 			"result": "Not logged in · Please run /login", "api_error_status": nil})
 	case strings.Contains(text, "NOLOGIN"):
 		result("signed in")
+	case strings.Contains(text, "SCREENSHOT"):
+		// A tool that answers with a picture, as a Read of one does.
+		id := uniqueID("toolu_")
+		emit(map[string]any{"type": "assistant", "session_id": sid, "message": map[string]any{
+			"role": "assistant", "content": []any{map[string]any{"type": "tool_use", "id": id, "name": "Read", "input": map[string]any{"file_path": absIn("shot.png")}}}}})
+		emit(map[string]any{"type": "user", "session_id": sid, "message": map[string]any{
+			"role": "user", "content": []any{map[string]any{"type": "tool_result", "tool_use_id": id, "content": []any{
+				map[string]any{"type": "image", "source": map[string]any{"type": "base64", "media_type": "image/png", "data": "c2NyZWVuc2hvdA=="}}}}}},
+			"tool_use_result": map[string]any{"type": "image", "file": map[string]any{"base64": "c2NyZWVuc2hvdA=="}}})
+		result("looked")
 	case strings.Contains(text, "MERMAID"):
 		result("The flow:\n\n```mermaid\nflowchart TD\n  A[Start] --> B{Ok?}\n  B -->|yes| C[Done]\n  B -->|no| A\n```\n\nthat is all")
 	case strings.Contains(text, "WHICH"):

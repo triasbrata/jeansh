@@ -162,6 +162,10 @@ class ChatToolRun extends ChatEntry {
   String? result;
   bool failed = false;
 
+  /// The pictures its result holds, by the names the host keeps them under;
+  /// '' for one it could not keep. Only Agent mode reads them.
+  List<String> pictures = const [];
+
   /// Claude Code did not run the call because a message came first (or the
   /// user interrupted): normal, so neither red nor an error. [rawResult] is
   /// what it said, tags and all.

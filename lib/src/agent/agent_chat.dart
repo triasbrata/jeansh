@@ -112,6 +112,18 @@ typedef AgentHistory = Future<List<String>> Function(String sessionId);
 /// A picture's bytes by the name the host keeps it under.
 typedef AgentPictures = Future<Uint8List> Function(String ref);
 
+/// Why a picture cannot be shown. With [again] a later read may find it,
+/// else it would say the same.
+class PictureRefused implements Exception {
+  const PictureRefused(this.why, {this.again = false});
+
+  final String why;
+  final bool again;
+
+  @override
+  String toString() => why;
+}
+
 /// The last lines of a background task's output, by session and task id.
 typedef AgentTaskTail = Future<String> Function(String session, String task);
 
@@ -420,25 +432,48 @@ class AgentChat extends ChangeNotifier {
   final PictureCache pictureCache;
   final Map<String, Future<Uint8List?>> _pictureFetches = {};
   final Map<String, bool> _picturesGone = {};
-  final Set<String> _picturesUnread = {};
+
+  /// Not got, each with what it was read through when that failed.
+  final Map<String, Set<Object?>> _picturesUnread = {};
+  final Map<String, String> _pictureWhy = {};
+
+  /// Those [retryPicture] waits for.
+  final _picturesWanted = <String>{};
+
+  /// How many pictures are read at once, and those waiting for a turn.
+  static const _picturesAtOnce = 3;
+  int _picturesReading = 0;
+  final _picturesQueued = <Completer<void>>[];
+
+  /// Why [ref] is gone, where its reader said.
+  String? pictureProblem(String ref) => _pictureWhy[ref];
+
+  /// How often the relay has become live: a read begun before the last time
+  /// is not held against its picture.
+  int _lives = 0;
 
   /// What this host's picture [ref] is kept under.
   PictureKey pictureKey(String ref) => (host: hostKey, ref: ref);
 
   /// What there is of the picture [ref], and with [ask] the host asked for
-  /// it where it is not kept: its bytes, or gone (the host does not keep
+  /// it (or [from], for one that is read some other way) where it is not
+  /// kept: its bytes, or gone (the host does not keep
   /// it), or unread (it was not got from there), or neither while it is not
-  /// here yet.
+  /// here yet. One not got through another [source] than this is asked again.
   ({Uint8List? bytes, bool gone, bool tooOld, bool unread}) pictureOf(
     String ref, {
     bool ask = true,
+    AgentPictures? from,
+    Object? source,
   }) {
     final bytes = pictureCache.of(pictureKey(ref), _disposed ? null : this);
     final tooOld = _picturesGone[ref];
-    final unread = _picturesUnread.contains(ref);
-    final read = pictures;
+    final failed = _picturesUnread[ref];
+    final unread =
+        failed != null && (source == null || failed.contains(source));
+    final read = from ?? pictures;
     if (ask && bytes == null && tooOld == null && !unread && read != null) {
-      _pictureFetches[ref] ??= _fetchPicture(ref, read);
+      _pictureFetches[ref] ??= _fetchPicture(ref, read, source);
     }
     return (
       bytes: bytes,
@@ -450,25 +485,81 @@ class AgentChat extends ChangeNotifier {
 
   /// Asks again for one that could not be had, and waits: its bytes, else
   /// null.
-  Future<Uint8List?> retryPicture(String ref) async {
+  Future<Uint8List?> retryPicture(
+    String ref, {
+    AgentPictures? from,
+    Object? source,
+  }) async {
     final again =
-        _picturesUnread.remove(ref) | (_picturesGone.remove(ref) != null);
-    final kept = pictureOf(ref).bytes;
+        (_picturesUnread.remove(ref) != null) |
+        (_picturesGone.remove(ref) != null);
+    _pictureWhy.remove(ref);
+    _picturesWanted.add(ref);
+    final kept = pictureOf(ref, from: from, source: source).bytes;
     final fetch = _pictureFetches[ref];
     if (again && !_disposed) notifyListeners();
-    // The read's own bytes: the cache may have let go of them already.
-    return kept ?? await fetch;
+    try {
+      // The read's own bytes: the cache may have let go of them already.
+      return kept ?? await fetch;
+    } finally {
+      _picturesWanted.remove(ref);
+    }
   }
 
-  Future<Uint8List?> _fetchPicture(String ref, AgentPictures read) async {
+  /// [ref]'s bytes were got and are no picture after all.
+  void pictureBroken(String ref, String why) {
+    _pictureWhy[ref] = why;
+    _picturesGone[ref] = false;
+    if (!_disposed) notifyListeners();
+  }
+
+  void _pictureTurnOver() {
+    if (_picturesQueued.isEmpty) {
+      _picturesReading--;
+    } else {
+      _picturesQueued.removeAt(0).complete();
+    }
+  }
+
+  Future<Uint8List?> _fetchPicture(
+    String ref,
+    AgentPictures read,
+    Object? source,
+  ) async {
+    if (_picturesReading < _picturesAtOnce) {
+      _picturesReading++;
+    } else {
+      final turn = Completer<void>();
+      _picturesQueued.add(turn);
+      await turn.future;
+      // Gone from the screen while it waited: asked again when it is back.
+      if (_disposed ||
+          !(_picturesWanted.contains(ref) ||
+              pictureCache.held(pictureKey(ref)))) {
+        _pictureFetches.remove(ref);
+        _pictureTurnOver();
+        return null;
+      }
+    }
     Uint8List? got;
+    final since = _lives;
     // A connection with many channels open refuses one more for a moment.
     for (var i = 0; i < 3; i++) {
       if (i > 0) await Future<void>.delayed(reconnectDelay);
       if (_disposed) break;
       try {
         got = await read(ref);
+        _picturesUnread.remove(ref);
+        _pictureWhy.remove(ref);
         if (!_disposed) pictureCache.put(pictureKey(ref), got, this);
+        break;
+      } on PictureRefused catch (e) {
+        _pictureWhy[ref] = e.why;
+        if (!e.again) {
+          _picturesGone[ref] = false;
+        } else if (since == _lives) {
+          (_picturesUnread[ref] ??= {}).add(source);
+        }
         break;
       } catch (e) {
         final tooOld =
@@ -481,9 +572,13 @@ class AgentChat extends ChangeNotifier {
         appLog.error(
           'agent chat $tab: picture not read: ${'$e'.split('\n').first}',
         );
-        if (i == 2) _picturesUnread.add(ref);
+        // Read while the connection was away: a chip on screen asks again.
+        if (i == 2 && since == _lives) {
+          (_picturesUnread[ref] ??= {}).add(source);
+        }
       }
     }
+    _pictureTurnOver();
     _pictureFetches.remove(ref);
     if (!_disposed) notifyListeners();
     return got;
@@ -779,6 +874,7 @@ class AgentChat extends ChangeNotifier {
   AgentLimit? _limit;
 
   /// The agent has exited, or could not wake up, and has not started since.
+  bool get exited => _dead;
   bool _dead = false;
 
   /// Whether this relay knows the limit and takes `jeansh_limit`: one outlives
@@ -1082,6 +1178,7 @@ class AgentChat extends ChangeNotifier {
   }
 
   final Set<String> _loadingSubs = {};
+  final Map<String, ({String session, String line})> _subHistoryCache = {};
 
   /// Reads a sub-agent's own transcript from the host and makes it the run's
   /// conversation, for what the relay's log no longer holds (after a gap, or
@@ -1106,10 +1203,26 @@ class AgentChat extends ChangeNotifier {
       return false;
     }
     try {
-      final found = SubAgent.allIn((await list(session)).join('\n'))
-          .where((a) => a.toolUseId == toolUseId)
-          .firstOrNull;
-      if (found == null) return false;
+      SubAgent? found;
+      String? foundLine;
+      for (final rawLine in await list(session)) {
+        final parsed = SubAgent.allIn(
+          rawLine,
+        ).where((a) => a.toolUseId == toolUseId).firstOrNull;
+        if (parsed != null) {
+          found = parsed;
+          foundLine = rawLine;
+          break;
+        }
+      }
+      if (found == null || foundLine == null) return false;
+      final cached = _subHistoryCache[toolUseId];
+      if (cached != null &&
+          cached.session == session &&
+          cached.line == foundLine &&
+          (_subRuns[toolUseId]?.entries.isNotEmpty ?? false)) {
+        return true;
+      }
       final read = await lines(session, found.file);
       if (_disposed) return false;
       final fresh = SubAgentRun(
@@ -1139,12 +1252,28 @@ class AgentChat extends ChangeNotifier {
         ..addEntries([
           for (final e in merged.whereType<ChatToolRun>()) MapEntry(e.id, e),
         ]);
+      _subHistoryCache[toolUseId] = (session: session, line: foundLine);
       notifyListeners();
       return true;
     } catch (_) {
       return false;
     } finally {
       _loadingSubs.remove(toolUseId);
+    }
+  }
+
+  void _settleSubRun(BackgroundTask task) {
+    if (!task.isSubAgent || task.running) return;
+    final call = task.toolUseId;
+    if (call != null) _subRuns[call]?.settleUnread();
+    for (final r in subRelays([..._entries, ...queued], taskId: task.taskId)) {
+      if (r.state == SubRelayState.passed) subSettled[r.entry] = true;
+    }
+  }
+
+  void _settleEndedSubRuns() {
+    for (final task in _bg.all) {
+      if (task.isSubAgent && !task.running) _settleSubRun(task);
     }
   }
 
@@ -1237,6 +1366,17 @@ class AgentChat extends ChangeNotifier {
   /// Messages Claude holds until it can read them: not in [entries] until it
   /// does, and then at their end, where they were taken up.
   List<ChatEntry> get queued => [for (final held in _queued.values) ...held];
+
+  /// Whether a message is queued in the agent or outbox, or not yet delivered.
+  bool get hasQueuedOrUndelivered =>
+      _queued.isNotEmpty ||
+      _outbox.isNotEmpty ||
+      _outboxSendingId != null ||
+      _entries.any(
+        (e) =>
+            e is ChatSaid &&
+            (e.delivery == Delivery.queued || e.delivery == Delivery.sending),
+      );
 
   /// Claude says what became of the message [ev] names
   /// (`command_lifecycle`): `queued`, then `started`.
@@ -2780,6 +2920,7 @@ class AgentChat extends ChangeNotifier {
         _limit = null;
         _link = AgentLink.live;
         // What could not be read while it was away may be now.
+        _lives++;
         _picturesUnread.clear();
         _replaying = false;
         _liveMark = _entries.length;
@@ -2832,6 +2973,7 @@ class AgentChat extends ChangeNotifier {
         // What runs now, said to a device whose replay began after the task
         // did: it wins over whatever the replay made of it.
         _bg.replaceRunning(ev['tasks']);
+        _settleEndedSubRuns();
       case 'jobs':
         _jobsSaid(ev['jobs']);
       case 'started':
@@ -2844,6 +2986,7 @@ class AgentChat extends ChangeNotifier {
         }
         // A new process: none of the old one's tasks run.
         _bg.endAll();
+        _settleEndedSubRuns();
         // What the old one applied is read again for this one.
         _appliedEffort = _recommendedEffort = null;
         _ultracode = _ultracodeAsk = null;
@@ -3022,6 +3165,7 @@ class AgentChat extends ChangeNotifier {
         _sleep = null;
         _restartWaiting = null;
         _bg.endAll();
+        _settleEndedSubRuns();
         for (final p in _permissions.values) {
           if (p.pending) p.state = PermissionState.withdrawn;
         }
@@ -3638,6 +3782,7 @@ class AgentChat extends ChangeNotifier {
       // the ones on show, which keep the calls on show.
       final told = Map.of(_subRuns);
       _subRuns.clear();
+      _subHistoryCache.clear();
       for (final (id, run, call) in shown) {
         told.remove(id);
         run.call = call ?? run.call;
@@ -3893,6 +4038,7 @@ class AgentChat extends ChangeNotifier {
     _pastReloadNotes.clear();
     _pastRestoreWaiting.clear();
     _subRuns.clear();
+    _subHistoryCache.clear();
     _dbAsks.clear();
     _stateEntries.clear();
     _historyUuids.clear();
@@ -3990,6 +4136,7 @@ class AgentChat extends ChangeNotifier {
         _bg.apply(e);
       }
     }
+    _settleEndedSubRuns();
     // The sub-agents that run: known, without a row of their own here.
     for (final call in list(ev['calls'])) {
       final content = map(call['message'])?['content'];
@@ -4225,7 +4372,15 @@ class AgentChat extends ChangeNotifier {
         _subRun(parent).apply(ev);
         return;
       }
-      if (type == 'system') _bg.apply(ev);
+      if (type == 'system') {
+        _bg.apply(ev);
+        final sub = ev['subtype'];
+        if (sub == 'task_notification' ||
+            sub == 'task_updated' ||
+            sub == 'background_tasks_changed') {
+          _settleEndedSubRuns();
+        }
+      }
     }
     final uuid = ev['uuid'];
     // Said by the log after a page already brought it: it is on show.
@@ -4654,6 +4809,7 @@ class AgentChat extends ChangeNotifier {
     final task = known != null && !known.running
         ? known
         : _bg.apply(n.asEvent());
+    if (task != null) _settleSubRun(task);
     _note(task);
     return true;
   }
@@ -4847,6 +5003,7 @@ class AgentChat extends ChangeNotifier {
             run
               ..rawResult = result
               ..result = outcome.text
+              ..pictures = toolResultPictures(block['content'])
               ..skipped = outcome.skipped
               ..dbResult = parseDbToolResult(
                 run.name,
@@ -4915,7 +5072,28 @@ class AgentChat extends ChangeNotifier {
     final task = _bg.byId(to);
     final call = task?.toolUseId;
     if (task == null || !task.isSubAgent || call == null) return;
-    _subRun(call).tell(message);
+    final norm = normalTold(message);
+    var sent = 0;
+    for (final e in _entries) {
+      if (e is! ChatToolRun) continue;
+      final eAgy = e.name == 'send_message';
+      if (!eAgy && e.name != 'SendMessage') continue;
+      final eTo = eAgy ? e.input['Recipient'] : e.input['to'];
+      final eMsg = eAgy ? e.input['Message'] : e.input['message'];
+      if (eTo == to &&
+          eMsg is String &&
+          e.done &&
+          !e.failed &&
+          !undelivered(e) &&
+          normalTold(eMsg) == norm) {
+        sent++;
+      }
+      if (identical(e, run)) break;
+    }
+    if (sent == 0) sent = 1;
+    final sub = _subRun(call);
+    if ((!_gapped || _replaying) && sub.toldCount(norm) >= sent) return;
+    sub.tell(message);
   }
 
   /// The rows of a message that is jeansh-agent's own and not the user's:

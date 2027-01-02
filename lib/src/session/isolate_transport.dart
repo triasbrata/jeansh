@@ -48,6 +48,7 @@ class IsolateTransport implements SessionTransport {
     KnownHostStore? knownHosts,
     this.confirmHostKey,
     this.onAuthBanner,
+    this.onSecret,
     this.entryPoint = runSessionIsolate,
   }) : _knownHosts = knownHosts ?? KnownHostStore();
 
@@ -63,6 +64,10 @@ class IsolateTransport implements SessionTransport {
   final Future<bool> Function(HostKeyCheck check)? confirmHostKey;
 
   final void Function(String banner)? onAuthBanner;
+
+  /// Asked when a hop behind an already-open jump host lacks a saved secret
+  /// (or refuses a typed one), so the jump host connection stays open.
+  final SecretHandler? onSecret;
 
   /// Where a remark about the connection goes — that a host answered at its
   /// alternative address rather than its saved one.
@@ -97,8 +102,13 @@ class IsolateTransport implements SessionTransport {
     Map<String, String> environment = const {},
     Future<Map<String, String>> Function(ForwardCapable host)? beforeShell,
   }) async {
-    final session =
-        _ProxySession(_knownHosts, confirmHostKey, onAuthBanner, entryPoint);
+    final session = _ProxySession(
+      _knownHosts,
+      confirmHostKey,
+      onAuthBanner,
+      onSecret,
+      entryPoint,
+    );
     await session.start(
       host: host,
       secrets: secrets,
@@ -121,6 +131,7 @@ typedef IsolateTransportMaker = SessionTransport Function({
   required void Function(String message)? onNotice,
   required Future<List<HostProfile>> Function()? loadHosts,
   required AuthPromptHandler? onPrompt,
+  required SecretHandler? onSecret,
 });
 
 /// A session isolate's entry point: everything below here runs off the UI
@@ -142,6 +153,7 @@ SessionTransport _ssh({
   required void Function(String message)? onNotice,
   required Future<List<HostProfile>> Function()? loadHosts,
   required AuthPromptHandler? onPrompt,
+  required SecretHandler? onSecret,
 }) =>
     Dartssh2Transport(
       knownHosts: knownHosts,
@@ -150,6 +162,7 @@ SessionTransport _ssh({
       onNotice: onNotice,
       loadHosts: loadHosts,
       onPrompt: onPrompt,
+      onSecret: onSecret,
     );
 
 // ---------------------------------------------------------------------------
@@ -275,6 +288,7 @@ class _Server {
   Future<SessionStatus> _connect(List<Object?> args) async {
     final host = args[0]! as HostProfile;
     final wantsBeforeShell = args[5]! as bool;
+    final wantsSecret = args.length > 6 && args[6] == true;
     final secrets = _WireSecrets(_wire);
     final transport = _make(
       knownHosts: _WireKnownHosts(_wire),
@@ -290,6 +304,18 @@ class _Server {
         final answers = await _wire.call('prompt', [request.toWire()]);
         return (answers as List?)?.cast<String>();
       },
+      onSecret: !wantsSecret
+          ? null
+          : (stopped) async {
+              final reply = await _wire.call('askSecret', [
+                stopped.message,
+                stopped.host,
+                stopped.kind?.index,
+                stopped.via,
+                stopped.chain,
+              ]) as int;
+              return SecretReply.values[reply];
+            },
     );
 
     final session = await transport.connect(
@@ -439,6 +465,10 @@ class _Server {
         return browser.list(a[0]! as String);
       case 'stat':
         return browser.stat(a[0]! as String);
+      case 'fileStamp':
+        return browser is StampCapable
+            ? (browser as StampCapable).fileStamp(a[0]! as String)
+            : null;
       case 'readText':
         return browser.readText(a[0]! as String, maxBytes: a[1]! as int);
       case 'writeText':
@@ -679,12 +709,14 @@ class _ProxySession
     this._knownHosts,
     this._confirmHostKey,
     this._onAuthBanner,
+    this._onSecret,
     this._entryPoint,
   );
 
   final KnownHostStore _knownHosts;
   final Future<bool> Function(HostKeyCheck check)? _confirmHostKey;
   final void Function(String banner)? _onAuthBanner;
+  final SecretHandler? _onSecret;
   final void Function(SendPort toProxy) _entryPoint;
 
   static final up = <_ProxySession>{};
@@ -772,12 +804,13 @@ class _ProxySession
         shell,
         environment,
         beforeShell != null,
+        _onSecret != null,
       ]) as SessionStatus;
     } catch (error) {
       _failure ??= '$error';
       _status.value = SessionStatus.failed;
       await _stop();
-      throw error is SshSessionException
+      throw error is SshSessionException || error is SecretMovedException
           ? error
           : SshSessionException('$error');
     }
@@ -826,6 +859,18 @@ class _ProxySession
           store.passwordDoubted = true;
         }
         return IsolateTransport.onPrompt?.call(request);
+      case 'askSecret':
+        final onSecret = _onSecret;
+        if (onSecret == null) return SecretReply.stop.index;
+        final kindIndex = args[2] as int?;
+        final stopped = SecretException(
+          args[0]! as String,
+          host: args[1]! as HostProfile,
+          kind: kindIndex == null ? null : SecretKind.values[kindIndex],
+          via: args[3]! as String,
+          chain: (args[4]! as List).cast<HostProfile>(),
+        );
+        return onSecret(stopped).then((reply) => reply.index);
       case 'beforeShell':
         return _beforeShell!(this);
     }
@@ -1068,6 +1113,7 @@ class _ChannelSink implements StreamSink<List<int>> {
 class _ProxyBrowser
     implements
         FileBrowser,
+        StampCapable,
         FileSearchCapable,
         SudoCapable,
         FolderArchiveCapable {
@@ -1133,6 +1179,10 @@ class _ProxyBrowser
   @override
   Future<RemoteEntryKind?> stat(String path) async =>
       await _call('stat', [path]) as RemoteEntryKind?;
+
+  @override
+  Future<FileStamp?> fileStamp(String path) async =>
+      await _call('fileStamp', [path]) as FileStamp?;
 
   @override
   Future<RemoteText> readText(

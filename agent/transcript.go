@@ -82,6 +82,9 @@ func cmdTranscript(args []string) int {
 		line = bytes.TrimRight(line, "\r\n")
 		// A message with big pictures is printed without their bytes, which
 		// `picture` then hands out, rather than left out whole.
+		if lean, ok := withoutResultPictures(line); ok {
+			line = lean
+		}
 		if len(line) > transcriptMaxLine {
 			if lean, ok := withoutImageData(line); ok {
 				line = lean

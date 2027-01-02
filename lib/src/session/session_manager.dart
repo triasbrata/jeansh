@@ -1247,9 +1247,30 @@ class LiveSession extends ChangeNotifier {
               appLog.add('connect: session $id host key prompt shown');
               return confirmHostKey(check);
             };
+      // What is typed for this connect, kept for a second shell of it, and
+      // saved only once the connect has worked.
+      final entered = typed ?? TypedSecrets(secrets);
+      Future<String> placeNow(String hostId) async => placeOfChain(hostId, [
+        for (final saved in await HostRepository(secrets).load())
+          if (saved.id != host.id) saved,
+        host,
+      ]);
+      // A question left unanswered keeps the tab saying what it needs.
+      final AskSecret? ask = askSecret == null
+          ? null
+          : (question) async {
+              _needsSecret = question.kind;
+              final answer = await askSecret(question);
+              if (answer != null) _needsSecret = null;
+              return answer;
+            };
       final transport =
           _transport?.call(askedKey, banner) ??
-          IsolateTransport(confirmHostKey: askedKey, onAuthBanner: banner);
+          IsolateTransport(
+            confirmHostKey: askedKey,
+            onAuthBanner: banner,
+            onSecret: secretHandler(entered, ask, placeNow: placeNow),
+          );
       // The key this host's servers sign a push to the relay with, and the
       // host a tap opens, for a script on the host to read rather than anyone
       // copying them over by hand; never the FCM token. A host's first
@@ -1323,23 +1344,6 @@ class LiveSession extends ChangeNotifier {
 
       // What the shell is opened at, to be put right once it is up.
       var opened = _size;
-      // What is typed for this connect, kept for a second shell of it, and
-      // saved only once the connect has worked.
-      final entered = typed ?? TypedSecrets(secrets);
-      Future<String> placeNow(String hostId) async => placeOfChain(hostId, [
-        for (final saved in await HostRepository(secrets).load())
-          if (saved.id != host.id) saved,
-        host,
-      ]);
-      // A question left unanswered keeps the tab saying what it needs.
-      final AskSecret? ask = askSecret == null
-          ? null
-          : (question) async {
-              _needsSecret = question.kind;
-              final answer = await askSecret(question);
-              if (answer != null) _needsSecret = null;
-              return answer;
-            };
       Future<TerminalSession> open({required bool shell}) =>
           connectAsking(entered, ask, placeNow: placeNow, () {
             opened = _size;

@@ -18,7 +18,6 @@ import '../../agent/agent_background.dart' show BgStatus;
 import '../../agent/agent_chat.dart';
 import '../../agent/agent_draft_store.dart';
 import '../../agent/agent_history.dart';
-import '../../agent/picture_cache.dart';
 import '../../agent/agent_cli.dart' show AgentCommands, HostBackend;
 import '../../agent/message_time.dart';
 import '../../agent/agent_files.dart';
@@ -39,7 +38,7 @@ import '../anchored_scroll_view.dart';
 import '../chat_ask_card.dart';
 import '../composer_chips.dart';
 import '../dictation_ui.dart';
-import '../file_editor_page.dart' show PictureView, showPicture;
+import '../file_editor_page.dart' show PictureView;
 import '../markdown_input.dart';
 import '../own_keys.dart';
 import '../chat_page.dart' show drawAgentEntry, drawnPlain, replyStartsTurn;
@@ -64,6 +63,7 @@ import 'restore_card.dart';
 import 'sign_in_flow.dart';
 import 'attachment_preview.dart';
 import 'held_picture.dart';
+import 'machine_pictures.dart';
 import 'limit_line.dart';
 import 'message_attach.dart';
 import 'outbox_strip.dart';
@@ -2924,7 +2924,7 @@ class _AgentTabViewState extends State<AgentTabView>
       // The gallery shows one still being read, or dropped, as loading.
       _openGallery(all, i);
     } else {
-      unawaited(_loadAndOpen(name, ref!));
+      unawaited(openHeldPicture(context, chat!, ref!, name));
     }
   }
 
@@ -2934,39 +2934,6 @@ class _AgentTabViewState extends State<AgentTabView>
       AttachmentSource(name: name, size: bytes.length, imageBytes: bytes),
     ),
   );
-
-  /// A tap on a picture that could not be read, or a kept single one: asked of
-  /// the host where it is not kept, and opened when it is there.
-  Future<void> _loadAndOpen(String name, String ref) async {
-    final chat = widget.tabContext.chat;
-    if (chat == null) return;
-    final key = chat.pictureKey(ref);
-    // Held from before it comes, so that it is not dropped on arrival.
-    final cache = chat.pictureCache..hold(key);
-    final bytes = await chat.retryPicture(ref);
-    if (!mounted) {
-      cache.release(key);
-      return;
-    }
-    // Not over another tab, or over what was opened while it was read.
-    final here =
-        Visibility.of(context) && (ModalRoute.of(context)?.isCurrent ?? true);
-    if (here && bytes != null) {
-      unawaited(showPicture(context, HostPicture(key, cache), name));
-      // The viewer holds it itself from the frame that builds it.
-      WidgetsBinding.instance.addPostFrameCallback((_) => cache.release(key));
-      return;
-    }
-    cache.release(key);
-    if (here) {
-      showToast(
-        context,
-        'Picture not loaded from the host. Tap it to try again.',
-        type: TuiToastType.warning,
-        duration: const Duration(seconds: 5),
-      );
-    }
-  }
 
   /// One message's pictures, opened at its [first]; the ones still on the
   /// host are asked for as they are come to.
@@ -3451,7 +3418,12 @@ class _AgentTabViewState extends State<AgentTabView>
         ?widget.terminal?.call(context, t),
       ],
     );
-    return attachDropTarget(body, enabled: _attachable);
+    return ConversationPictures(
+      chat: chat,
+      files: t.files,
+      folder: t.project.path,
+      child: attachDropTarget(body, enabled: _attachable),
+    );
   }
 
   /// Under an Agent row, the way into its sub-agent.

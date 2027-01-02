@@ -116,10 +116,21 @@ class _SubAgentViewState extends State<SubAgentView> {
 
   /// Looks for a message passed on in the sub-agent's transcript, once its
   /// events said more since the last look: Claude Code does not say when it
-  /// is read.
+  /// is read. Repeat looks back off while the same messages remain unseen so
+  /// an old host is not polled on every event.
   Timer? _look;
+  Timer? _lookReset;
   String? _lookedAt;
+  String? _unseenCounts;
+  int _missedLooks = 0;
   static const _lookAfter = Duration(seconds: 2);
+  static const _lookBackoff = [
+    _lookAfter,
+    Duration(seconds: 10),
+    Duration(seconds: 30),
+    Duration(seconds: 60),
+  ];
+  static const _lookCooldown = Duration(seconds: 90);
 
   @override
   void initState() {
@@ -204,8 +215,12 @@ class _SubAgentViewState extends State<SubAgentView> {
     if (_placeKeyOf(old) != _placeKey) _keepPlace(old);
     if (_draftKeyOf(old) != _draftKey || old.chat != widget.chat) {
       _lookedAt = null;
+      _unseenCounts = null;
+      _missedLooks = 0;
       _look?.cancel();
       _look = null;
+      _lookReset?.cancel();
+      _lookReset = null;
       _load();
     }
   }
@@ -214,6 +229,7 @@ class _SubAgentViewState extends State<SubAgentView> {
   void dispose() {
     _tick?.cancel();
     _look?.cancel();
+    _lookReset?.cancel();
     widget.chat.removeListener(_changed);
     _scroll.dispose();
     _text.dispose();
@@ -273,23 +289,66 @@ class _SubAgentViewState extends State<SubAgentView> {
       widget.chat.subAgentRun(widget.id)?.call?.name == 'invoke_subagent';
 
   /// Looks again while a message passed on was not seen read: for a new one,
-  /// and for each new thing the sub-agent did.
+  /// and (with backoff) for new things the sub-agent did.
   void _watch() {
     if (_isAgy()) return;
-    final now = _unseen();
-    if (now == null || now == _lookedAt || _look != null) return;
-    _look = Timer(_lookAfter, () async {
-      _lookedAt = _unseen();
+    final state = _unseenState();
+    if (state == null) {
+      _unseenCounts = null;
+      _missedLooks = 0;
+      _look?.cancel();
+      _look = null;
+      _lookReset?.cancel();
+      _lookReset = null;
+      return;
+    }
+    final (key, counts) = state;
+    final countsChanged = counts != _unseenCounts;
+    if (countsChanged) {
+      _unseenCounts = counts;
+      _missedLooks = 0;
+      _lookReset?.cancel();
+      _lookReset = null;
+      if (_look != null) {
+        _look!.cancel();
+        _look = null;
+      }
+    }
+    if (key == _lookedAt || _look != null) return;
+    final delay = _missedLooks < _lookBackoff.length
+        ? _lookBackoff[_missedLooks]
+        : _lookBackoff.last;
+    _lookReset?.cancel();
+    _lookReset = null;
+    _look = Timer(delay, () async {
+      _lookedAt = _unseenState()?.$1;
       await widget.chat.loadSubAgentHistory(widget.id);
       if (!mounted) return;
       _look = null;
+      final after = _unseenState();
+      if (after == null) {
+        _unseenCounts = null;
+        _missedLooks = 0;
+        return;
+      }
+      if (after.$2 == _unseenCounts) {
+        if (_missedLooks < _lookBackoff.length - 1) _missedLooks++;
+        _lookReset?.cancel();
+        _lookReset = Timer(_lookCooldown, () {
+          _lookReset = null;
+          _missedLooks = 0;
+        });
+      } else {
+        _unseenCounts = after.$2;
+        _missedLooks = 0;
+      }
       _watch();
     });
   }
 
   /// How far the sub-agent is, while something passed on to it was not seen in
   /// its transcript; null when nothing is.
-  String? _unseen() {
+  (String key, String counts)? _unseenState() {
     final run = widget.chat.subAgentRun(widget.id);
     final relays = _relays();
     final matched = _matched(relays).values.toSet();
@@ -302,7 +361,8 @@ class _SubAgentViewState extends State<SubAgentView> {
         .length;
     if (unread + passed == 0) return null;
     final state = _stateOf(widget.chat, widget.id);
-    return '$unread $passed ${run?.heard} $state';
+    final counts = '$unread $passed';
+    return ('$counts ${run?.heard} $state', counts);
   }
 
   /// Asks the main agent to pass [words] on; false where it could not be sent.
@@ -615,7 +675,10 @@ class _SubAgentViewState extends State<SubAgentView> {
                                   size: 11,
                                   tone: TuiTextTone.red,
                                 ),
-                                if (readOnly == null) ...[
+                                if (readOnly == null &&
+                                    (r.entry.turnOver ||
+                                        r.entry.delivery == Delivery.failed ||
+                                        !widget.chat.working)) ...[
                                   const SizedBox(width: 8),
                                   TuiButton(
                                     key: ValueKey('sub-try-again-$i'),

@@ -96,6 +96,32 @@ class SecretAnswer {
 /// Puts one question to the person; null is Cancel.
 typedef AskSecret = Future<SecretAnswer?> Function(SecretAsk ask);
 
+/// What to do after asking for a secret that a connect stopped for.
+enum SecretReply {
+  /// A secret was typed; try that hop again.
+  retry,
+
+  /// Asking would not help: nobody to ask, or a saved secret was refused.
+  stop,
+
+  /// The user cancelled the question.
+  cancelled,
+
+  /// The machine or a jump host on the way changed while the question was up;
+  /// drop what was typed and restart the connect against the new place.
+  moved,
+}
+
+/// Asks for a secret while a connect is in progress so already-open jump hosts
+/// stay connected across the prompt.
+typedef SecretHandler = Future<SecretReply> Function(SecretException stopped);
+
+/// Thrown when a machine or jump host was edited while its secret question was
+/// up, so [connectAsking] restarts against the new place.
+class SecretMovedException implements Exception {
+  const SecretMovedException();
+}
+
 /// The saved secrets with what has been typed for this connect over them.
 class TypedSecrets implements SecretStore, SecretPresence {
   TypedSecrets(this._saved);
@@ -285,6 +311,52 @@ Future<SecretAnswer?> askForSecret(
   return ask(question);
 }
 
+/// Asks through [ask] for the secret [stopped] needs and puts the answer in
+/// [secrets].
+Future<SecretReply> askStoppedSecret(
+  TypedSecrets secrets,
+  AskSecret? ask,
+  SecretException stopped,
+) async {
+  final question = ask == null ? null : await secrets.question(stopped);
+  if (question == null) return SecretReply.stop;
+  // As the question names it: where this try went, not where the machine
+  // is by now.
+  final place = _places(
+    stopped.chain.isEmpty ? [stopped.host] : stopped.chain.reversed,
+  );
+  final answer = await askForSecret(secrets, question, ask!);
+  if (answer == null) return SecretReply.cancelled;
+  secrets.put(question, answer, place: place);
+  return SecretReply.retry;
+}
+
+/// Builds a [SecretHandler] for a transport so a hop behind an open jump host
+/// can ask for its secret without closing the jump host.
+///
+/// If the machine or any jump host before it was edited while the question was
+/// up, the answer is dropped and [SecretReply.moved] is returned so the
+/// connect restarts cleanly against the new place.
+SecretHandler? secretHandler(
+  TypedSecrets secrets,
+  AskSecret? ask, {
+  required Future<String> Function(String hostId) placeNow,
+}) {
+  if (ask == null) return null;
+  return (stopped) async {
+    final reply = await askStoppedSecret(secrets, ask, stopped);
+    if (reply != SecretReply.retry) return reply;
+    final place = _places(
+      stopped.chain.isEmpty ? [stopped.host] : stopped.chain.reversed,
+    );
+    if (await placeNow(stopped.host.id) != place) {
+      await secrets.dropMoved(placeNow);
+      return SecretReply.moved;
+    }
+    return SecretReply.retry;
+  };
+}
+
 /// Runs [connect], which reads [secrets], asking through [ask] for what it
 /// lacks until it is through. With no [ask], for a connect nobody opened, it
 /// fails as it is. Nothing is saved here: the caller does that with
@@ -306,19 +378,14 @@ Future<T> connectAsking<T>(
     await secrets.dropMoved(placeNow);
     try {
       return await connect();
+    } on SecretMovedException {
+      continue;
     } on SecretException catch (stopped) {
-      final question = ask == null ? null : await secrets.question(stopped);
-      if (question == null) rethrow;
-      // As the question names it: where this try went, not where the machine
-      // is by now.
-      final place = _places(
-        stopped.chain.isEmpty ? [stopped.host] : stopped.chain.reversed,
-      );
-      final answer = await askForSecret(secrets, question, ask!);
-      if (answer == null) {
+      final reply = await askStoppedSecret(secrets, ask, stopped);
+      if (reply == SecretReply.stop) rethrow;
+      if (reply == SecretReply.cancelled) {
         throw const SshSessionException('Connection cancelled.');
       }
-      secrets.put(question, answer, place: place);
     } on UnreachedException {
       rethrow;
     } catch (_) {

@@ -39,6 +39,7 @@ import '../session/local_transport.dart' show localHostId;
 import '../session/session_manager.dart';
 import '../session/terminal_session.dart' show uploadName;
 import '../telemetry/tap_log.dart';
+import 'agent/machine_pictures.dart';
 import 'agent/sub_message_row.dart';
 import 'agent/restore_card.dart';
 import 'agent/quote_reply.dart';
@@ -3569,10 +3570,15 @@ class _ChatMarkdownState extends State<_ChatMarkdown> {
         blockSyntaxes: widget.typed ? const [TypedQuoteSyntax()] : null,
         onTapLink: onTapLink,
         builders: chatMarkdownBuilders,
-        // A message is text, and any picture in it lives on a server we do
-        // not fetch from: its alt text says what was meant.
-        imageBuilder: (uri, title, alt) =>
-            Text(alt == null || alt.isEmpty ? '$uri' : alt),
+        // A picture on a server is not fetched: its alt text says what was
+        // meant. One a reply names on the agent's machine is drawn.
+        imageBuilder: (uri, title, alt) {
+          final words = Text(alt == null || alt.isEmpty ? '$uri' : alt);
+          final path = widget.typed ? null : machinePicturePath(uri);
+          return path == null
+              ? words
+              : ReplyPicture(path: path, otherwise: words);
+        },
         styleSheet: MarkdownStyleSheet.fromTheme(theme).copyWith(
           p: body,
           h1: heading(20),
@@ -3724,6 +3730,7 @@ class _ToolRow extends StatelessWidget {
                   mono: mono,
                 ),
               ],
+              ToolPictures(run: run),
               if (result != null && result.isNotEmpty) ...[
                 const SizedBox(height: 8),
                 const TuiToolLabel('result'),

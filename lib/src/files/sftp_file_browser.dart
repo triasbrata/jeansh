@@ -20,6 +20,7 @@ import 'grep_fallback.dart';
 class SftpFileBrowser
     implements
         FileBrowser,
+        StampCapable,
         FileSearchCapable,
         SudoCapable,
         FolderArchiveCapable {
@@ -98,6 +99,15 @@ class SftpFileBrowser
           await _resolveLinkTargets(sftp, entries);
           sortEntries(entries);
           return entries;
+        },
+      );
+
+  @override
+  Future<FileStamp?> fileStamp(String path) => _guard(
+        'look at $path',
+        () async {
+          final attrs = await _statOrNull(await _channel(), path);
+          return attrs == null ? null : _stampOf(attrs);
         },
       );
 

@@ -719,6 +719,8 @@ void main() {
             .createSync(recursive: true);
         File('$home/.local/state/jeansh/search/words.db')
             .createSync(recursive: true);
+        File('$home/.local/state/jeansh/pictures/${'a' * 64}')
+            .createSync(recursive: true);
         Directory('$home/.local/share/jeansh/workspaces').createSync();
         File('$home/.local/share/jeansh/workspaces/a.json')
             .writeAsStringSync('{}');
@@ -736,6 +738,11 @@ void main() {
         // The words of the conversations go with it.
         expect(
           Directory('$home/.local/state/jeansh/search').existsSync(),
+          isFalse,
+        );
+        // And the pictures of them.
+        expect(
+          Directory('$home/.local/state/jeansh/pictures').existsSync(),
           isFalse,
         );
         expect(
@@ -1239,7 +1246,7 @@ void main() {
       expect(
         find.textContaining(
           'delete ~/.local/share/jeansh/ and ~/.local/state/jeansh/ '
-          '(agents, search, index)',
+          '(agents, search, index, pictures)',
           findRichText: true,
         ),
         findsOneWidget,
