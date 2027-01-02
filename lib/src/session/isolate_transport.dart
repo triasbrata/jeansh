@@ -244,6 +244,8 @@ class _Server {
             rows: args[2]! as int,
           ),
         );
+      case 'ping':
+        return (await (_live() as PingCapable).ping()).inMicroseconds;
       case 'forward':
         return _hold(
           await _forwards().forward(args[0]! as String, args[1]! as int),
@@ -704,7 +706,8 @@ class _ProxySession
         CommandCapable,
         ChannelCapable,
         TerminalChannelCapable,
-        ForwardCapable {
+        ForwardCapable,
+        PingCapable {
   _ProxySession(
     this._knownHosts,
     this._confirmHostKey,
@@ -947,6 +950,10 @@ class _ProxySession
     );
     return channel;
   }
+
+  @override
+  Future<Duration> ping() async =>
+      Duration(microseconds: await _wire.call('ping', const []) as int);
 
   @override
   Future<Tunnel> forward(String host, int port) async {

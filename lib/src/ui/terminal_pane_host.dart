@@ -244,6 +244,14 @@ class TerminalPaneController {
     target?.showKeyboard();
   }
 
+  /// Scrolls [terminal]'s view to [line] and selects `[start, end)` for find.
+  void jumpToMatch(Terminal terminal, int line, int start, int end) =>
+      _views[terminal]?.currentState?.jumpToLine(line, start, end);
+
+  /// Clears any active find highlight selection in [terminal]'s view.
+  void clearFind(Terminal terminal) =>
+      _views[terminal]?.currentState?.clearFindSelection();
+
   /// Hands the typing to [terminal]'s pane, as a tap on it does; false where
   /// that pane is not on screen.
   bool typeInto(Terminal terminal) {

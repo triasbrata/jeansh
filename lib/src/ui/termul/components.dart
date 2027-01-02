@@ -53,6 +53,7 @@ export 'tui_slider.dart';
 export 'tui_split.dart';
 export 'tui_switch.dart';
 export 'tui_tabs.dart';
+export 'tui_terminal_chrome.dart';
 export 'tui_terminal_keyboard.dart';
 export 'tui_text.dart';
 export 'tui_toast.dart';
