@@ -2362,7 +2362,13 @@ class _PictureViewState extends State<PictureView> {
               transformationController: _view,
               maxScale: 8,
               child: Image(
-                image: wholePicture(widget.image, most),
+                image: ResizeImage(
+                  widget.image,
+                  width: most,
+                  height: most,
+                  policy: ResizeImagePolicy.fit,
+                  allowUpscaling: false,
+                ),
                 fit: BoxFit.contain,
                 // A copy that went away under us, or a file that was never a
                 // picture after all.

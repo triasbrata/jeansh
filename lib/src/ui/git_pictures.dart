@@ -239,7 +239,14 @@ class _SideState extends State<_Side> {
                 2 *
                 MediaQuery.devicePixelRatioOf(context))
             .round();
-    final drawn = image == null ? null : wholePicture(image, most);
+    final drawn = image == null
+        ? null
+        : ResizeImage(
+            image,
+            width: most,
+            height: most,
+            policy: ResizeImagePolicy.fit,
+          );
     if (image is SvgImage) _drawn = drawn;
     return TuiPictureTile(
       key: ValueKey('picture-${widget.label.toLowerCase()}'),
