@@ -17,6 +17,8 @@ import 'package:sshbox/src/ui/termul/tui_terminal_theme.dart';
 import 'package:sshbox/src/ui/terminal_schemes.dart';
 import 'package:sshbox/src/ui/text_size.dart';
 import 'package:sshbox/src/ui/tui.dart';
+import 'package:sshbox/src/ui/update_dialog.dart';
+import 'package:sshbox/src/update/updater.dart';
 import 'package:xterm2/xterm.dart';
 
 import 'fake_relay.dart';
@@ -1488,6 +1490,187 @@ void main() {
         expect(linkModifier.chosen, LinkModifier.command);
       },
     );
+  });
+
+  group('designed rows for Notifications, Privacy, Updates and About', () {
+    Future<void> openSection(
+      WidgetTester tester,
+      String section, {
+      Size size = const Size(1000, 900),
+      NotifyKeys? notifyKeys,
+    }) async {
+      await tester.binding.setSurfaceSize(size);
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+      await tester.pumpWidget(
+        MaterialApp(
+          home: SettingsPage(
+            initialSection: section,
+            notifyKeys: notifyKeys,
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+    }
+
+    testWidgets('every v1 row of Notifications is present', (tester) async {
+      for (final size in [const Size(1000, 900), const Size(400, 800)]) {
+        await openSection(tester, 'notifications', size: size);
+        final rows = find.byType(SettingRow);
+        expect(rows, findsOneWidget);
+        expect(
+          find.descendant(of: rows, matching: find.text('Notification keys')),
+          findsOneWidget,
+        );
+        expect(
+          find.descendant(
+            of: rows,
+            matching: find.bySemanticsLabel('Reset notification keys'),
+          ),
+          findsOneWidget,
+        );
+        expect(
+          find.textContaining("Revoke every host's key"),
+          findsOneWidget,
+        );
+        expect(find.text('Copy notification key'), findsNothing);
+        expect(tester.takeException(), isNull);
+      }
+    });
+
+    testWidgets('every v1 row of Privacy is present', (tester) async {
+      for (final size in [const Size(1000, 900), const Size(400, 800)]) {
+        await openSection(tester, 'privacy', size: size);
+        final rows = find.byType(SettingRow);
+        expect(rows, findsNWidgets(2));
+        expect(
+          find.descendant(of: rows, matching: find.text('Telemetry')),
+          findsOneWidget,
+        );
+        expect(
+          find.descendant(
+            of: rows,
+            matching: find.byWidgetPredicate(
+              (w) => w is TuiSwitch && w.semanticLabel == 'Telemetry',
+            ),
+          ),
+          findsOneWidget,
+        );
+        expect(
+          find.descendant(
+            of: rows,
+            matching: find.bySemanticsLabel('Report a bug'),
+          ),
+          findsOneWidget,
+        );
+        expect(tester.takeException(), isNull);
+      }
+    });
+
+    testWidgets(
+      'every v1 row of Updates is present',
+      (tester) async {
+        final realUpdater = updater;
+        addTearDown(() {
+          updater = realUpdater;
+          updateAvailable.value = null;
+          updateDownload.value = null;
+        });
+
+        updater = Updater(
+          host: 'https://builds.example.test',
+          version: '2.0.0-rc.10+100',
+          fetch: (_) async => const Stream.empty(),
+        );
+        updateAvailable.value = Update(
+          version: '2.0.1',
+          build: 101,
+          path: 'desktop/linux/Jeansh-2.0.1+101-linux-x64.tar.gz',
+          size: 1024,
+          sha256: '0' * 64,
+        );
+
+        for (final size in [const Size(1000, 900), const Size(400, 800)]) {
+          await openSection(tester, 'updates', size: size);
+          final tile = find.byType(UpdateTile);
+          expect(tile, findsOneWidget);
+          final rows = find.descendant(
+            of: tile,
+            matching: find.byType(SettingRow),
+          );
+          expect(rows, findsNWidgets(2));
+          expect(
+            find.descendant(
+              of: rows,
+              matching: find.text('Wren 2.0.1 is available'),
+            ),
+            findsOneWidget,
+          );
+          expect(
+            find.descendant(
+              of: rows,
+              matching: find.text('Current version'),
+            ),
+            findsOneWidget,
+          );
+          expect(
+            find.textContaining('This is Wren 2.0.0-rc.10+100.'),
+            findsOneWidget,
+          );
+          expect(
+            find.descendant(
+              of: rows,
+              matching: find.bySemanticsLabel('Check for updates'),
+            ),
+            findsOneWidget,
+          );
+          expect(tester.takeException(), isNull);
+        }
+      },
+      variant: TargetPlatformVariant.only(TargetPlatform.linux),
+    );
+
+    testWidgets('every v1 row of About is present', (tester) async {
+      final realUpdater = updater;
+      addTearDown(() => updater = realUpdater);
+      updater = Updater(version: '2.0.0-rc.10+100');
+
+      for (final size in [const Size(1000, 900), const Size(400, 800)]) {
+        await openSection(tester, 'about', size: size);
+        final rows = find.byType(SettingRow);
+        expect(rows, findsNWidgets(4));
+        expect(
+          find.descendant(
+            of: rows,
+            matching: find.bySemanticsLabel(
+              'Design based on termul by Iyan Qalbi',
+            ),
+          ),
+          findsOneWidget,
+        );
+        expect(
+          find.descendant(
+            of: rows,
+            matching: find.bySemanticsLabel('Iyan Qalbi on GitHub'),
+          ),
+          findsOneWidget,
+        );
+        expect(
+          find.descendant(
+            of: rows,
+            matching: find.bySemanticsLabel('Open-source licences'),
+          ),
+          findsOneWidget,
+        );
+        expect(
+          find.descendant(
+            of: rows,
+            matching: find.text('Wren 2.0.0-rc.10+100'),
+          ),
+          findsOneWidget,
+        );
+        expect(tester.takeException(), isNull);
+      }
+    });
   });
 
   group('designed rows', () {

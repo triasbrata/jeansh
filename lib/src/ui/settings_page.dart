@@ -1551,44 +1551,6 @@ class _Note extends StatelessWidget {
   );
 }
 
-/// A setting that is something to do rather than a choice, as termul's
-/// `report a bug`: a button with its small print under it.
-class _Action extends StatelessWidget {
-  const _Action({
-    required this.label,
-    required this.note,
-    required this.onTap,
-    this.prefix,
-    this.variant = TuiButtonVariant.secondary,
-  });
-
-  final String label;
-  final String note;
-  final VoidCallback? onTap;
-  final String? prefix;
-  final TuiButtonVariant variant;
-
-  @override
-  Widget build(BuildContext context) => Padding(
-    padding: const EdgeInsets.only(bottom: 16),
-    child: Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        Align(
-          alignment: Alignment.centerLeft,
-          child: TuiButton(
-            label: label,
-            prefix: prefix,
-            variant: variant,
-            onPressed: onTap,
-          ),
-        ),
-        _Note(note),
-      ],
-    ),
-  );
-}
-
 /// Light, dark or the system's, and the theme, over a few lines of a shell
 /// in the chosen theme's colours: termul's `system theme` and `terminal
 /// theme`.
@@ -4052,38 +4014,38 @@ class _PrivacySection extends StatelessWidget {
         id: 'privacy.telemetry',
         child: ValueListenableBuilder<bool>(
           valueListenable: telemetryOn,
-          builder: (context, on, _) => Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              TuiSwitch(
-                label: 'Telemetry',
-                logName: 'Telemetry',
-                value: on,
-                onChanged: (want) => _choose(context, want),
-              ),
-              _Note(
-                on
-                    ? (crashReportingConfigured
-                          ? _what
-                          : '$_what\n\nThis build has no crash reporting '
-                                'built in, so only the count is sent.')
-                    : _off,
-              ),
-            ],
+          builder: (context, on, _) => SettingRow(
+            title: 'Telemetry',
+            subtitle: on
+                ? (crashReportingConfigured
+                      ? _what
+                      : '$_what\n\nThis build has no crash reporting '
+                            'built in, so only the count is sent.')
+                : _off,
+            control: TuiSwitch(
+              semanticLabel: 'Telemetry',
+              logName: 'Telemetry',
+              value: on,
+              onChanged: (want) => _choose(context, want),
+            ),
           ),
         ),
       ),
-      const SizedBox(height: 20),
       SettingAnchor(
         id: 'privacy.report_bug',
-        child: _Action(
-          label: 'Report a bug',
-          prefix: '!',
-          note:
+        child: SettingRow(
+          title: 'Bug report',
+          subtitle:
               'Opens an issue on GitHub under your own name, or sends it '
               'anonymously through $appName. You read what goes before it '
               'goes.',
-          onTap: () => showBugReport(context),
+          control: TuiButton(
+            label: 'Report a bug',
+            logName: 'Report a bug',
+            prefix: '!',
+            variant: TuiButtonVariant.secondary,
+            onPressed: () => showBugReport(context),
+          ),
         ),
       ),
     ],
@@ -4102,36 +4064,52 @@ class _AboutSection extends StatelessWidget {
     children: [
       SettingAnchor(
         id: 'about.termul',
-        child: _Action(
-          label: 'Design based on termul by Iyan Qalbi',
-          prefix: '→',
-          note:
+        child: SettingRow(
+          title: 'termul',
+          subtitle:
               'A Flutter kit for terminal-style apps, MIT licensed. Opens '
               'its GitHub page.',
-          onTap: () => openUrl(context, Uri.parse(termulUrl)),
+          control: TuiButton(
+            label: 'Design based on termul by Iyan Qalbi',
+            logName: 'Design based on termul',
+            prefix: '→',
+            variant: TuiButtonVariant.secondary,
+            onPressed: () => openUrl(context, Uri.parse(termulUrl)),
+          ),
         ),
       ),
       SettingAnchor(
         id: 'about.author',
-        child: _Action(
-          label: 'Iyan Qalbi on GitHub',
-          prefix: '→',
-          note: 'The author of termul.',
-          onTap: () => openUrl(context, Uri.parse(termulAuthorUrl)),
+        child: SettingRow(
+          title: 'Author',
+          subtitle: 'The author of termul.',
+          control: TuiButton(
+            label: 'Iyan Qalbi on GitHub',
+            logName: 'Iyan Qalbi on GitHub',
+            prefix: '→',
+            variant: TuiButtonVariant.secondary,
+            onPressed: () => openUrl(context, Uri.parse(termulAuthorUrl)),
+          ),
         ),
       ),
       SettingAnchor(
         id: 'about.licences',
-        child: _Action(
-          label: 'Open-source licences',
-          prefix: '→',
-          note: 'The licence of every package and font $appName ships.',
-          onTap: () =>
-              showLicensePage(context: context, applicationName: appName),
+        child: SettingRow(
+          title: 'Licences',
+          subtitle: 'The licence of every package and font $appName ships.',
+          control: TuiButton(
+            label: 'Open-source licences',
+            logName: 'Open-source licences',
+            prefix: '→',
+            variant: TuiButtonVariant.secondary,
+            onPressed: () =>
+                showLicensePage(context: context, applicationName: appName),
+          ),
         ),
       ),
       // With its rc, which the builds that bake no version cannot say.
-      if (updater.version.isNotEmpty) _Note('$appName ${updater.version}'),
+      if (updater.version.isNotEmpty)
+        SettingRow(title: 'Version', subtitle: '$appName ${updater.version}'),
     ],
   );
 }
@@ -4191,16 +4169,20 @@ class _NotificationsSection extends StatelessWidget {
       children: [
         SettingAnchor(
           id: 'notifications.reset',
-          child: _Action(
-            label: 'Reset notification keys',
-            prefix: '↺',
-            variant: TuiButtonVariant.danger,
-            note:
+          child: SettingRow(
+            title: 'Notification keys',
+            subtitle:
                 "Revoke every host's key, for when one has got out. A host's "
                 'own is copied from its edit page.',
-            onTap: notifyKeys == null
-                ? null
-                : () => _reset(context, notifyKeys),
+            control: TuiButton(
+              label: 'Reset notification keys',
+              logName: 'Reset notification keys',
+              prefix: '↺',
+              variant: TuiButtonVariant.danger,
+              onPressed: notifyKeys == null
+                  ? null
+                  : () => _reset(context, notifyKeys),
+            ),
           ),
         ),
       ],
