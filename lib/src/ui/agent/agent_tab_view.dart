@@ -427,6 +427,7 @@ class _AgentTabViewState extends State<AgentTabView>
   void initState() {
     super.initState();
     _chat?.addListener(_onChat);
+    widget.tabContext.databases?.addListener(_onDatabases);
     _text.addListener(_onText);
     attachTick.addListener(_saveDraft);
     HardwareKeyboard.instance.addHandler(_onTypeKey);
@@ -972,6 +973,10 @@ class _AgentTabViewState extends State<AgentTabView>
       _drafts.registerAgentBox(_agentKey, _readUnsent);
       _restoreDraftFor(_agentKey);
     }
+    if (old.tabContext.databases != widget.tabContext.databases) {
+      old.tabContext.databases?.removeListener(_onDatabases);
+      widget.tabContext.databases?.addListener(_onDatabases);
+    }
     if (old.tabContext.chat != widget.tabContext.chat) {
       old.tabContext.chat?.removeListener(_onChat);
       _chat?.addListener(_onChat);
@@ -1117,6 +1122,7 @@ class _AgentTabViewState extends State<AgentTabView>
     FocusManager.instance.removeEarlyKeyEventHandler(_onAskKey);
     FocusManager.instance.removeEarlyKeyEventHandler(_onPageKey);
     _chat?.removeListener(_onChat);
+    widget.tabContext.databases?.removeListener(_onDatabases);
     _flashTimer?.cancel();
     _saveTimer?.cancel();
     unawaited(_saveScroll());
@@ -1831,6 +1837,10 @@ class _AgentTabViewState extends State<AgentTabView>
     final d = description.replaceAll(RegExp(r'\s+'), ' ').trim();
     if (d.isEmpty) return 'a sub-agent';
     return d.length > 60 ? '${d.substring(0, 60)}…' : d;
+  }
+
+  void _onDatabases() {
+    if (mounted) setState(() {});
   }
 
   void _onChat() {
@@ -3004,6 +3014,12 @@ class _AgentTabViewState extends State<AgentTabView>
       for (final proc in processesOf(chat))
         if (!proc.running && proc.toolUseId != null) proc.toolUseId!: proc,
     };
+    // Database requests in this conversation, so a write or failed query whose
+    // live card already shows the outcome is not drawn a second time.
+    final dbRequests = [
+      for (final entry in entries)
+        if (entry is ChatDbRequest) entry,
+    ];
     // The first message of each day carries the day's divider.
     final days = List<DateTime?>.filled(entries.length, null);
     DateTime? lastDay;
@@ -3106,6 +3122,8 @@ class _AgentTabViewState extends State<AgentTabView>
                         context,
                         run,
                         databases: t.databases,
+                        tab: t.tab.id,
+                        dbRequests: dbRequests,
                         onOpen: t.onOpenDatabase,
                       ) ??
                       switch (outcomes[run.id]) {
