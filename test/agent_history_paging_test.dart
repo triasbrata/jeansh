@@ -266,6 +266,65 @@ void main() {
       expect(chat.entries.whereType<ChatAsked>(), hasLength(2));
       chat.dispose();
     });
+
+    test('a second device reading from tail + history keeps each Reloaded '
+        'note directly above its restore card', () async {
+      final (chat, wire, index) = await _open(120);
+      index.other[91] = askedLine(91);
+      wire.tail(
+        120,
+        rows: [
+          // Reload 1: nothing to restore -> note alone.
+          {
+            'ts': _ts(85, true),
+            'ev': [
+              {
+                'relay': 'claude_reloaded',
+                'version': '2.1.399',
+                'from': '2.1.398',
+              },
+            ],
+          },
+          // Reload 2: note had a later timestamp than restore start, and
+          // arrived after it in rows.
+          {
+            'ts': _ts(90, true),
+            'ev': [card('done', said: asked)],
+          },
+          {
+            'ts': DateTime.utc(2026, 12, 24, 8, 0, 90, 900).toIso8601String(),
+            'ev': [
+              {
+                'relay': 'claude_reloaded',
+                'version': '2.1.400',
+                'from': '2.1.399',
+              },
+            ],
+          },
+        ],
+      );
+      await _until(() => chat.moreBefore && !chat.loading);
+      final entries = chat.entries;
+      final notes = [
+        for (var i = 0; i < entries.length; i++)
+          if (entries[i] is ChatNotice && (entries[i] as ChatNotice).reload) i,
+      ];
+      expect(notes, hasLength(2));
+      // Reload 1: note alone before msg 86.
+      expect(
+        (entries[notes[0]] as ChatNotice).text,
+        'Reloaded for Claude Code 2.1.399',
+      );
+      expect(entries[notes[0] + 1], isA<ChatSaid>());
+      // Reload 2: note at n, restore card at n+1, asked at n+2.
+      expect(
+        (entries[notes[1]] as ChatNotice).text,
+        'Reloaded for Claude Code 2.1.400',
+      );
+      expect(entries[notes[1] + 1], isA<ChatRestore>());
+      expect(entries[notes[1] + 2], isA<ChatAsked>());
+      chat.dispose();
+    });
   });
 
   group('the conversation', () {
@@ -563,11 +622,7 @@ void main() {
             else
               '${e.runtimeType}',
         ];
-        expect(seen, [
-          ..._range(72, 108),
-          'ChatQuestion',
-          ..._range(109, 122),
-        ]);
+        expect(seen, [..._range(72, 108), 'ChatQuestion', ..._range(109, 122)]);
         expect(
           chat.entries.whereType<ChatQuestion>().single.ask.requestId,
           'r1',
@@ -917,17 +972,13 @@ void main() {
         unawaited(host.asked.first.close());
         await tester.pump();
         expect(attached, isEmpty, reason: 'the other ask may still say yes');
-        host.asked.last.add(
-          utf8.encode('{"features":["history","tail"]}\n'),
-        );
+        host.asked.last.add(utf8.encode('{"features":["history","tail"]}\n'));
         unawaited(host.asked.last.close());
       }
       if (late != null) {
         expect(host.asked, hasLength(2));
         expect(host.closed, isEmpty, reason: 'both still listened to');
-        host.asked.first.add(
-          utf8.encode('{"features":["history","tail"]}\n'),
-        );
+        host.asked.first.add(utf8.encode('{"features":["history","tail"]}\n'));
         unawaited(host.asked.first.close());
       }
       await tester.pump(late ?? const Duration(seconds: 10));
@@ -1289,19 +1340,22 @@ void main() {
           tester.sendKeyEvent(LogicalKeyboardKey.pageUp),
     };
     for (final MapEntry(key: how, value: take) in takes.entries) {
-      testWidgets('a reader who $how while a search match\'s page is read is not '
-          'taken to it', (tester) async {
-        final (chat, _, index) = await looking(tester);
-        final before = list(tester).pixels;
-        await take(tester);
-        await frames(tester, 10);
-        final at = list(tester).pixels;
-        expect(at, lessThan(before - 50));
-        await arrive(tester, index);
-        expect(list(tester).pixels, closeTo(at, 1));
-        expect(msg(100), findsNothing);
-        await end(tester, chat);
-      });
+      testWidgets(
+        'a reader who $how while a search match\'s page is read is not '
+        'taken to it',
+        (tester) async {
+          final (chat, _, index) = await looking(tester);
+          final before = list(tester).pixels;
+          await take(tester);
+          await frames(tester, 10);
+          final at = list(tester).pixels;
+          expect(at, lessThan(before - 50));
+          await arrive(tester, index);
+          expect(list(tester).pixels, closeTo(at, 1));
+          expect(msg(100), findsNothing);
+          await end(tester, chat);
+        },
+      );
     }
 
     final sends = <String, Future<void> Function(WidgetTester)>{
@@ -1314,31 +1368,37 @@ void main() {
           tester.tap(find.byKey(const ValueKey('jump-latest'))),
     };
     for (final MapEntry(key: how, value: take) in sends.entries) {
-      testWidgets('a reader who $how while a search match\'s page is read stays '
-          'at the end', (tester) async {
+      testWidgets(
+        'a reader who $how while a search match\'s page is read stays '
+        'at the end',
+        (tester) async {
+          final (chat, wire, index) = await looking(tester);
+          await take(tester);
+          await frames(tester, 10);
+          await arrive(tester, index);
+          expect(msg(100), findsNothing);
+          await more(tester, wire);
+          expect(msg(519).hitTestable(), findsOneWidget);
+          expect(fromEnd(tester), lessThan(1));
+          await end(tester, chat);
+        },
+      );
+    }
+
+    testWidgets(
+      'a press that moves nothing while a search match\'s page is read '
+      'leaves the end followed',
+      (tester) async {
         final (chat, wire, index) = await looking(tester);
-        await take(tester);
-        await frames(tester, 10);
+        await tester.tapAt(tester.getCenter(find.byType(AnchoredScrollView)));
+        await frames(tester);
         await arrive(tester, index);
         expect(msg(100), findsNothing);
         await more(tester, wire);
         expect(msg(519).hitTestable(), findsOneWidget);
-        expect(fromEnd(tester), lessThan(1));
         await end(tester, chat);
-      });
-    }
-
-    testWidgets('a press that moves nothing while a search match\'s page is read '
-        'leaves the end followed', (tester) async {
-      final (chat, wire, index) = await looking(tester);
-      await tester.tapAt(tester.getCenter(find.byType(AnchoredScrollView)));
-      await frames(tester);
-      await arrive(tester, index);
-      expect(msg(100), findsNothing);
-      await more(tester, wire);
-      expect(msg(519).hitTestable(), findsOneWidget);
-      await end(tester, chat);
-    });
+      },
+    );
 
     testWidgets('a chat replaced while a search match\'s page is read opens at '
         'its end', (tester) async {
