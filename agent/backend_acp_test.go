@@ -638,18 +638,22 @@ func TestAgyControlsModelEffortAndMode(t *testing.T) {
 		return e.Ev["relay"] == "settings_changed" && e.Ev["permission_mode"] == "acceptEdits"
 	})
 
-	// 4. bypassPermissions cannot be enabled live via set_permission_mode (requires jeansh_restart).
+	// 4. bypassPermissions can now be enabled live via set_permission_mode
+	//    without sending session/set_config_option(mode, "bypassPermissions").
 	a.send(map[string]any{
 		"type":       "control_request",
-		"request_id": "req-mode-bad",
+		"request_id": "req-mode-bypass",
 		"request":    map[string]any{"subtype": "set_permission_mode", "mode": "bypassPermissions"},
 	})
-	a.mustWait("bypass error via live set_permission_mode", func(e env) bool {
+	a.mustWait("bypass success via live set_permission_mode", func(e env) bool {
 		if e.Ev["type"] != "control_response" {
 			return false
 		}
 		resp, _ := e.Ev["response"].(map[string]any)
-		return resp["request_id"] == "req-mode-bad" && resp["subtype"] == "error"
+		return resp["request_id"] == "req-mode-bypass" && resp["subtype"] == "success"
+	})
+	a.mustWait("settings_changed bypassPermissions", func(e env) bool {
+		return e.Ev["relay"] == "settings_changed" && e.Ev["permission_mode"] == "bypassPermissions"
 	})
 
 	// Verify wire RPC log shows "accept-edits" sent for both accept-edits and acceptEdits.
@@ -3228,4 +3232,224 @@ func TestAgyInterruptDrainsQueuedPrompts(t *testing.T) {
 	if interruptedCount != 1 || cancelledCount != 1 {
 		t.Fatalf("interrupted=%d cancelled=%d; want 1, 1", interruptedCount, cancelledCount)
 	}
+}
+
+func TestAgyBypassModeSilentlyAutoApproves(t *testing.T) {
+	t.Run("startedInBypass", func(t *testing.T) {
+		r, _ := newAgyRig(t)
+		r.start("w", "t", "--backend", "agy", "--permission-mode", "bypassPermissions")
+		a := r.attach("dev1")
+		a.mustWait("live", func(e env) bool { return e.Ev["relay"] == "live" })
+		a.mustWait("status bypassPermissions", func(e env) bool {
+			return e.Ev["type"] == "system" && e.Ev["subtype"] == "status" && e.Ev["permissionMode"] == "bypassPermissions"
+		})
+
+		a.send(map[string]any{
+			"type":    "user",
+			"message": map[string]any{"role": "user", "content": "RUN_COMMAND_PERM"},
+		})
+		res := a.mustWait("turn result", func(e env) bool {
+			return e.Ev["type"] == "result" && e.Ev["subtype"] == "success"
+		})
+		for _, e := range a.snapshot() {
+			if e.Seq > res.Seq {
+				continue
+			}
+			if e.Ev["type"] == "control_request" {
+				if req, _ := e.Ev["request"].(map[string]any); req["subtype"] == "can_use_tool" {
+					t.Fatalf("unexpected can_use_tool prompt in bypass mode: %#v", e.Ev)
+				}
+			}
+			if e.Ev["relay"] == "auto_allowed" {
+				t.Fatalf("unexpected auto_allowed notice in bypass mode: %#v", e.Ev)
+			}
+		}
+
+		// Also verify direct session/request_permission with a destructive rm -f command
+		// responds allow_once, records permMeta, and emits zero UI events.
+		c2sR, c2sW := io.Pipe()
+		s2cR, s2cW := io.Pipe()
+		defer c2sW.Close()
+		defer s2cW.Close()
+		defer c2sR.Close()
+		defer s2cR.Close()
+
+		var emitted []string
+		b := &ACPBackend{
+			backendID:      BackendAgy,
+			launchedBypass: true,
+			curMode:        "bypassPermissions",
+			pendingPerms:   map[string]acpPendingPerm{},
+			tools:          map[string]*acpToolState{},
+			onEvent: func(ev BackendEvent) {
+				emitted = append(emitted, string(ev.Line))
+			},
+		}
+		b.client = newACPClient(c2sW, s2cR, b.onNotification, b.onRequest)
+		respCh := make(chan map[string]any, 1)
+		go func() {
+			line, err := bufio.NewReader(c2sR).ReadBytes('\n')
+			if err != nil {
+				return
+			}
+			var msg map[string]any
+			if json.Unmarshal(line, &msg) == nil {
+				respCh <- msg
+			}
+		}()
+
+		params, _ := json.Marshal(map[string]any{
+			"sessionId": "sid-bypass",
+			"toolCall": map[string]any{
+				"toolCallId": "call_rm_1",
+				"title":      "Remove temp file",
+				"kind":       "execute",
+				"rawInput":   map[string]any{"command": "rm -f /tmp/x"},
+			},
+			"options": []map[string]any{
+				{"optionId": "allow_once", "name": "Allow once", "kind": "allow_once"},
+				{"optionId": "reject_once", "name": "Reject", "kind": "reject_once"},
+			},
+		})
+		b.onRequest(json.RawMessage(`"99"`), "session/request_permission", params)
+
+		select {
+		case resp := <-respCh:
+			result, _ := resp["result"].(map[string]any)
+			outcome, _ := result["outcome"].(map[string]any)
+			if outcome["outcome"] != "selected" || outcome["optionId"] != "allow_once" {
+				t.Fatalf("unexpected RPC response: %#v", resp)
+			}
+		case <-time.After(3 * time.Second):
+			t.Fatal("timed out waiting for auto-approve RPC response")
+		}
+		if len(emitted) != 0 {
+			t.Fatalf("expected zero emitted events for rm -f in bypass mode, got %v", emitted)
+		}
+		b.mu.Lock()
+		st := b.tools["call_rm_1"]
+		b.mu.Unlock()
+		if st == nil || len(st.permMeta) != 1 {
+			t.Fatalf("expected permMeta recorded for call_rm_1, got %#v", st)
+		}
+		pd, _ := st.permMeta[0]["permission_decision"].(map[string]any)
+		if pd["decision"] != "accept" || pd["source"] != "config" {
+			t.Fatalf("permMeta permission_decision = %#v; want accept/config", pd)
+		}
+	})
+
+	t.Run("liveSwitchIntoAndOutOfBypass", func(t *testing.T) {
+		r, _ := newAgyRig(t)
+		r.start("w", "t", "--backend", "agy", "--permission-mode", "auto")
+		a := r.attach("dev1")
+		a.mustWait("live", func(e env) bool { return e.Ev["relay"] == "live" })
+		a.mustWait("initial status auto", func(e env) bool {
+			return e.Ev["type"] == "system" && e.Ev["subtype"] == "status" && e.Ev["permissionMode"] == "auto"
+		})
+
+		// Switch live into bypassPermissions (must succeed without restart error).
+		a.send(map[string]any{
+			"type":       "control_request",
+			"request_id": "req-live-bypass",
+			"request":    map[string]any{"subtype": "set_permission_mode", "mode": "bypassPermissions"},
+		})
+		a.mustWait("set_permission_mode bypassPermissions success", func(e env) bool {
+			if e.Ev["type"] != "control_response" {
+				return false
+			}
+			resp, _ := e.Ev["response"].(map[string]any)
+			return resp["request_id"] == "req-live-bypass" && resp["subtype"] == "success"
+		})
+		a.mustWait("settings_changed bypassPermissions", func(e env) bool {
+			return e.Ev["relay"] == "settings_changed" && e.Ev["permission_mode"] == "bypassPermissions"
+		})
+		bypassStatus := a.mustWait("status bypassPermissions", func(e env) bool {
+			return e.Ev["type"] == "system" && e.Ev["subtype"] == "status" && e.Ev["permissionMode"] == "bypassPermissions"
+		})
+
+		// Permission request in live bypass silently auto-approves.
+		a.send(map[string]any{
+			"type":    "user",
+			"message": map[string]any{"role": "user", "content": "RUN_COMMAND_PERM"},
+		})
+		turn1 := a.mustWait("bypass turn result", func(e env) bool {
+			return e.Seq > bypassStatus.Seq && e.Ev["type"] == "result" && e.Ev["subtype"] == "success"
+		})
+		for _, e := range a.snapshot() {
+			if e.Seq <= bypassStatus.Seq || e.Seq > turn1.Seq {
+				continue
+			}
+			if e.Ev["type"] == "control_request" {
+				if req, _ := e.Ev["request"].(map[string]any); req["subtype"] == "can_use_tool" {
+					t.Fatalf("unexpected can_use_tool prompt after live switch to bypass: %#v", e.Ev)
+				}
+			}
+			if e.Ev["relay"] == "auto_allowed" {
+				t.Fatalf("unexpected auto_allowed notice after live switch to bypass: %#v", e.Ev)
+			}
+		}
+
+		// Switch live back out of bypassPermissions to auto (no restart required).
+		a.send(map[string]any{
+			"type":       "control_request",
+			"request_id": "req-live-auto",
+			"request":    map[string]any{"subtype": "set_permission_mode", "mode": "auto"},
+		})
+		a.mustWait("set_permission_mode auto success", func(e env) bool {
+			if e.Seq <= turn1.Seq || e.Ev["type"] != "control_response" {
+				return false
+			}
+			resp, _ := e.Ev["response"].(map[string]any)
+			return resp["request_id"] == "req-live-auto" && resp["subtype"] == "success"
+		})
+		a.mustWait("settings_changed auto", func(e env) bool {
+			return e.Seq > turn1.Seq && e.Ev["relay"] == "settings_changed" && e.Ev["permission_mode"] == "auto"
+		})
+		autoStatus := a.mustWait("status auto again", func(e env) bool {
+			return e.Seq > turn1.Seq && e.Ev["type"] == "system" && e.Ev["subtype"] == "status" && e.Ev["permissionMode"] == "auto"
+		})
+
+		// Subsequent permission request prompts normally again.
+		a.send(map[string]any{
+			"type":    "user",
+			"message": map[string]any{"role": "user", "content": "RUN_COMMAND_PERM"},
+		})
+		permEv := a.mustWait("can_use_tool after leaving bypass", func(e env) bool {
+			if e.Seq <= autoStatus.Seq || e.Ev["type"] != "control_request" {
+				return false
+			}
+			req, _ := e.Ev["request"].(map[string]any)
+			return req["subtype"] == "can_use_tool"
+		})
+		reqID, _ := permEv.Ev["request_id"].(string)
+		a.send(map[string]any{
+			"type": "control_response",
+			"response": map[string]any{
+				"subtype":    "success",
+				"request_id": reqID,
+				"response":   map[string]any{"behavior": "allow"},
+			},
+		})
+		a.mustWait("turn2 result after allow", func(e env) bool {
+			return e.Seq > permEv.Seq && e.Ev["type"] == "result" && e.Ev["subtype"] == "success"
+		})
+	})
+
+	t.Run("modeUpdatesDoNotClobberLiveBypass", func(t *testing.T) {
+		b := &ACPBackend{
+			backendID:      BackendAgy,
+			launchedBypass: false,
+			curMode:        "bypassPermissions",
+		}
+		b.onNotification("session/update", json.RawMessage(`{"sessionId":"s","update":{"sessionUpdate":"current_mode_update","currentModeId":"auto"}}`))
+		if !b.isBypassMode() || b.curMode != "bypassPermissions" {
+			t.Fatalf("current_mode_update clobbered live bypass: bypass=%v curMode=%q", b.isBypassMode(), b.curMode)
+		}
+		b.applyConfigOptions([]acpConfigOption{
+			{ID: "mode", Category: "mode", CurrentValue: "auto"},
+		}, false)
+		if !b.isBypassMode() || b.curMode != "bypassPermissions" {
+			t.Fatalf("applyConfigOptions clobbered live bypass: bypass=%v curMode=%q", b.isBypassMode(), b.curMode)
+		}
+	})
 }

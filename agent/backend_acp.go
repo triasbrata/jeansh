@@ -1289,6 +1289,23 @@ func (b *ACPBackend) SetModel(rid, model string) bool {
 	return true
 }
 
+func (b *ACPBackend) isBypassMode() bool {
+	b.mu.Lock()
+	if b.launchedBypass || b.curMode == "bypassPermissions" {
+		b.mu.Unlock()
+		return true
+	}
+	curMode := b.curMode
+	b.mu.Unlock()
+	if curMode != "" || b.s == nil {
+		return false
+	}
+	b.s.mu.Lock()
+	bypass := b.s.meta != nil && b.s.meta.PermMode == "bypassPermissions"
+	b.s.mu.Unlock()
+	return bypass
+}
+
 func (b *ACPBackend) SetPermissionMode(rid, mode string) bool {
 	client, sid := b.activeClient()
 	if client == nil || sid == "" {
@@ -1300,16 +1317,15 @@ func (b *ACPBackend) SetPermissionMode(rid, mode string) bool {
 
 	if mode == "bypassPermissions" {
 		go func() {
-			if !launchedBypass {
-				b.emitControlResponse(rid, "error", "bypassPermissions requires restarting agy with --dangerously-skip-permissions", nil)
-				return
-			}
 			b.mu.Lock()
 			b.curMode = "bypassPermissions"
 			b.mu.Unlock()
 			if b.s != nil {
 				b.s.mu.Lock()
 				b.s.childPerm = mode
+				if b.s.meta != nil {
+					b.s.meta.PermMode = mode
+				}
 				b.s.mu.Unlock()
 			}
 			b.emitControlResponse(rid, "success", "", map[string]any{})
@@ -1337,16 +1353,18 @@ func (b *ACPBackend) SetPermissionMode(rid, mode string) bool {
 			b.emitControlResponse(rid, "error", formatACPError("set mode", err).Error(), nil)
 			return
 		}
+		b.mu.Lock()
+		b.curMode = acpMode
+		b.mu.Unlock()
 		if len(res.ConfigOptions) > 0 {
 			b.applyConfigOptions(res.ConfigOptions, false)
-		} else {
-			b.mu.Lock()
-			b.curMode = acpMode
-			b.mu.Unlock()
 		}
 		if b.s != nil {
 			b.s.mu.Lock()
 			b.s.childPerm = mode
+			if b.s.meta != nil {
+				b.s.meta.PermMode = mode
+			}
 			b.s.mu.Unlock()
 		}
 		b.emitControlResponse(rid, "success", "", map[string]any{})
@@ -1599,7 +1617,7 @@ func (b *ACPBackend) onNotification(method string, params json.RawMessage) {
 		}
 		if json.Unmarshal(env.Update, &u) == nil && u.CurrentModeID != "" {
 			b.mu.Lock()
-			if !b.launchedBypass {
+			if !b.launchedBypass && b.curMode != "bypassPermissions" {
 				b.curMode = u.CurrentModeID
 			}
 			b.mu.Unlock()
@@ -1776,6 +1794,22 @@ func (b *ACPBackend) onRequest(id json.RawMessage, method string, params json.Ra
 	// and `wren-history`) so users only see Wren's own AdeDbCard gate,
 	// matching Claude's `--allowedTools mcp__jeansh-db mcp__wren-history`.
 	if isBuiltinWrenMCPTool(toolName) {
+		b.recordPermMeta(req.ToolCall.ToolCallID, true, "config")
+		if client, _ := b.activeClient(); client != nil {
+			optionID := pickACPPermissionOption(req.Options, true, false)
+			_ = client.Respond(id, map[string]any{
+				"outcome": map[string]any{
+					"outcome":  "selected",
+					"optionId": optionID,
+				},
+			})
+		}
+		return
+	}
+
+	// Silently auto-approve all permission requests in bypassPermissions mode
+	// without emitting `can_use_tool` or `auto_allowed` banners.
+	if b.isBypassMode() {
 		b.recordPermMeta(req.ToolCall.ToolCallID, true, "config")
 		if client, _ := b.activeClient(); client != nil {
 			optionID := pickACPPermissionOption(req.Options, true, false)
@@ -2253,7 +2287,7 @@ func (b *ACPBackend) applyConfigOptions(opts []acpConfigOption, publish bool) {
 		b.curModel = modelOpt.CurrentValue
 	}
 	if modeOpt != nil {
-		if modeOpt.CurrentValue != "" && !b.launchedBypass {
+		if modeOpt.CurrentValue != "" && !b.launchedBypass && b.curMode != "bypassPermissions" {
 			b.curMode = modeOpt.CurrentValue
 		}
 		var parsedModes []string
@@ -2353,7 +2387,7 @@ func (b *ACPBackend) applyLegacySessionMeta(
 ) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	if modes != nil && modes.CurrentModeID != "" {
+	if modes != nil && modes.CurrentModeID != "" && !b.launchedBypass && b.curMode != "bypassPermissions" {
 		b.curMode = modes.CurrentModeID
 	}
 	if models != nil {
