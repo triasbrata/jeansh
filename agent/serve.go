@@ -101,11 +101,13 @@ type server struct {
 	spoken       bool // the session has a conversation --resume can find
 	asOld        bool // behave as a relay from before reloads (tests)
 	restartBy    string
-	// The permission mode the current child was started with, and whether wake
-	// has handed it a queued message: until then a mode picked while it comes up
-	// is taken by starting it again, after that its turn has begun.
-	childPerm string
-	handed    bool
+	// The permission mode and effort the current child was started with, and
+	// whether wake has handed it a queued message: until then a mode picked
+	// while it comes up is taken by starting it again, after that its turn has
+	// begun.
+	childPerm   string
+	childEffort string
+	handed      bool
 	// The folderOf that claude, taken as it started (rules.go).
 	folder string
 	// The version of the claude last started for this agent, so a newer one is
@@ -159,10 +161,15 @@ type server struct {
 	// Picked rules this claude was given, waiting for its answer (allow.go).
 	ruleAsks map[string]ruleAsk
 	// Kept picks this claude was asked for (picks.go): by request id, the value
-	// last sent of each, and the read-back that is to find Ultracode in effect.
-	picks     map[string]pickAsk
-	pickSent  map[string]string
-	ultraPick string
+	// last sent of each, values that timed out without an answer (so later
+	// wakes do not wait for them again), and the read-back that is to find
+	// Ultracode in effect.
+	picks        map[string]pickAsk
+	pickSent     map[string]string
+	pickTimedOut map[string]string
+	pickStop     chan struct{}
+	wakeStopped  bool
+	ultraPick    string
 	// Handover / dual watermark state (#1419), all under mu.
 	ledgerSeq       int64 // highest seq written to ledger.jsonl
 	pendingDeltaSeq int64 // latest ledger seq covered by the delta prepended to the in-flight user message
@@ -431,7 +438,7 @@ func cmdServe(args []string) int {
 			}
 			// What was picked for this session stands, whatever it is started
 			// with: the app passes what the agent was launched on (#1212).
-			if !s.asOld && (old.SessionID == *session || slices.Contains(old.Past, *session)) {
+			if !s.asOld && old.SessionID == *session {
 				if old.Model != "" {
 					s.meta.Model = old.Model
 				}
@@ -754,11 +761,16 @@ func (s *server) onBackendEvent(ev BackendEvent) {
 		m.Exited, m.ExitCode, m.ClaudePid = false, nil, ev.Started.PID
 		writeMeta(s.dir, m)
 		writeFileAtomic(filepath.Join(s.dir, "pid"), []byte(strconv.Itoa(os.Getpid())+" "+strconv.Itoa(ev.Started.PID)+"\n"))
-		s.emitRelayLocked(map[string]any{
+		waking := s.state == "waking" || len(s.meta.PickedFrom) > 0
+		started := map[string]any{
 			"relay": "started", "pid": ev.Started.PID, "session_id": m.SessionID,
 			"resumed": ev.Started.Resumed, "claude_version": ev.Started.Version,
 			"claude_path": ev.Started.Path, "diag": ev.Started.Diag, "cwd": m.Cwd,
-		})
+		}
+		if waking {
+			started["waking"] = true
+		}
+		s.emitRelayLocked(started)
 		s.mu.Unlock()
 		go s.noteStarted(ev.Started.PID)
 	case BackendEventLine:
@@ -1024,6 +1036,7 @@ func (s *server) onClaudeLine(line []byte) {
 				ev := s.takeSettingLocked(req.kind, req.value)
 				ev["by"] = req.by
 				delete(s.meta.PickedFrom, req.kind) // claude has this one
+				delete(s.pickTimedOut, req.kind)
 				if req.kind == "effort" {
 					delete(s.meta.PickedFrom, "ultracode")
 				}
@@ -2666,13 +2679,14 @@ func (s *server) handOver() {
 			return
 		}
 		// What was picked for it while it could not be told, before any message.
-		if line, answered := s.nextPickLocked(); line != nil {
+		if kind, value, line, answered, noWait := s.nextPickLocked(); line != nil {
 			s.mu.Unlock()
-			s.askPick(line, answered)
+			s.askPick(kind, value, line, answered, noWait)
 			continue
 		}
 		if len(s.queue) == 0 {
 			s.handed = false
+			s.wakeStopped = false
 			s.reloadWake = false // it reloads once it is idle again
 			if s.wakeCmdAsked && !isClaudeBackend(s.backendIDLocked()) {
 				s.wakeCmdAsked = false
@@ -2684,7 +2698,11 @@ func (s *server) handOver() {
 			} else {
 				s.restoreClockLocked()
 			}
+			wasWaking := s.state == "waking"
 			s.setStateLocked("running")
+			if wasWaking {
+				s.emitRelayLocked(map[string]any{"relay": "running"})
+			}
 			s.mu.Unlock()
 			return
 		}
