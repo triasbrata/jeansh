@@ -810,12 +810,12 @@ void main() {
       for (final socket in List<Socket>.of(openedSockets)) {
         socket.destroy();
       }
-      await server1.shutdown();
 
       await _waitUntil(
         () => client.connectionState == GrpcConnectionState.reconnecting,
         reason: 'Expected client to transition to reconnecting after drop',
       );
+      unawaited(server1.shutdown());
 
       // Queue a message while reconnecting to verify it flushes on reconnect.
       tab2.sendRawJson(utf8.encode('{"msg":"queued-during-reconnect"}'));
@@ -995,7 +995,10 @@ void main() {
           () =>
               client.connectionState == GrpcConnectionState.connected &&
               tab.attachCount == 2 &&
-              service.receivedHellos.length == 2,
+              service.receivedHellos.length == 2 &&
+              events.where((e) => e.relayEvent.relayType == 'ready').length ==
+                  2,
+          reason: 'Expected unix client to reconnect, re-send AttachHello, and receive ready banner',
         );
 
         expect(service.receivedHellos, hasLength(2));
@@ -1672,4 +1675,271 @@ void main() {
       }
     });
   });
+
+  group(
+    'Issue #1422: 15-tab stability and mid-session daemon restart stress',
+    () {
+      test('15 concurrent tabs survive mid-session daemon restart with zero lost or duplicated turns and bounded memory', () async {
+        const tabCount = 15;
+        const preRestartTurns = 5;
+        const postRestartTurns = 4;
+
+        final tabKeys = List<String>.generate(
+          tabCount,
+          (i) => 'ws-${i % 3}/tab-$i',
+        );
+
+        final service1 = _MockDaemonService(
+          versionString: '2.2.0-gen1',
+          features: const [
+            'history',
+            'tail',
+            'backends',
+            'outbox',
+            'daemon_grpc',
+          ],
+        );
+        final server1 = grpc.Server.create(services: [service1]);
+        await server1.serve(address: InternetAddress.loopbackIPv4, port: 0);
+
+        // Server #2 replays overlapping seq 4..5 and delivers fresh seq 6 for
+        // each of the 15 tabs right on AttachHello.
+        final replayOverlap = <String, List<AttachServerMessage>>{
+          for (final key in tabKeys)
+            key: [
+              AttachServerMessage(
+                seq: Int64(4),
+                rawJson: utf8.encode('{"tab":"$key","turn":4,"dup":true}'),
+              ),
+              AttachServerMessage(
+                seq: Int64(5),
+                rawJson: utf8.encode('{"tab":"$key","turn":5,"dup":true}'),
+              ),
+            ],
+        };
+        final postHello = <String, List<AttachServerMessage>>{
+          for (final key in tabKeys)
+            key: [
+              AttachServerMessage(
+                seq: Int64(6),
+                rawJson: utf8.encode('{"tab":"$key","turn":6}'),
+              ),
+            ],
+        };
+        final service2 = _MockDaemonService(
+          versionString: '2.2.0-gen2',
+          features: const [
+            'history',
+            'tail',
+            'backends',
+            'outbox',
+            'daemon_grpc',
+          ],
+          replayOverlapByTab: replayOverlap,
+          postHelloEventsByTab: postHello,
+        );
+        grpc.Server? server2;
+
+        int? activePort = server1.port!;
+        var factoryCalls = 0;
+        final openedSockets = <Socket>[];
+
+        final client = GrpcAgentClient(
+          transportFactory: () {
+            factoryCalls += 1;
+            final targetPort = activePort;
+            if (targetPort == null) {
+              throw const SocketException('daemon restarting');
+            }
+            return _droppableLoopbackTransport(targetPort, openedSockets);
+          },
+          reconnectPolicy: const GrpcReconnectPolicy(
+            initialDelay: Duration(milliseconds: 10),
+            maxDelay: Duration(milliseconds: 25),
+            jitterRatio: 0.0,
+          ),
+        );
+
+        final tabs = <GrpcTabStream>[];
+        final subs = <StreamSubscription<AttachServerMessage>>[];
+        final seqEventsByTab = <List<AttachServerMessage>>[];
+        final readyCountByTab = List<int>.filled(tabCount, 0);
+
+        try {
+          await client.connect();
+          expect(client.connectionState, GrpcConnectionState.connected);
+          expect(factoryCalls, 1);
+
+          final baselineRss = ProcessInfo.currentRss;
+
+          for (var i = 0; i < tabCount; i++) {
+            final ws = 'ws-${i % 3}';
+            final tabId = 'tab-$i';
+            final tab = client.attachTab(
+              ws: ws,
+              tab: tabId,
+              deviceLabel: 'mac',
+            );
+            final events = <AttachServerMessage>[];
+            final idx = i;
+            tabs.add(tab);
+            seqEventsByTab.add(events);
+            subs.add(
+              tab.events.listen((msg) {
+                if (msg.relayEvent.relayType == 'ready') {
+                  readyCountByTab[idx] += 1;
+                }
+                if (msg.seq > Int64.ZERO) {
+                  events.add(msg);
+                }
+              }),
+            );
+          }
+          expect(client.openTabCount, tabCount);
+
+          // Wait until all 15 tabs finish initial attach before sending turns.
+          await _waitUntil(
+            () =>
+                service1.receivedHellos.length == tabCount &&
+                readyCountByTab.every((c) => c == 1),
+            reason: 'Expected all 15 tabs to complete initial Attach',
+          );
+
+          // Send 5 turns across all 15 tabs concurrently (75 total turns).
+          for (var t = 1; t <= preRestartTurns; t++) {
+            for (var i = 0; i < tabCount; i++) {
+              tabs[i].sendRawJson(
+                utf8.encode('{"tab":"${tabKeys[i]}","turn":$t}'),
+              );
+            }
+          }
+
+          await _waitUntil(
+            () => tabs.every((t) => t.lastSeenSeq == Int64(preRestartTurns)),
+            reason: 'Expected all 15 tabs to receive pre-restart turns 1..5',
+          );
+          expect(factoryCalls, 1);
+
+          // Trigger mid-session daemon restart: force-drop sockets & shut down server1.
+          activePort = null;
+          for (final socket in List<Socket>.of(openedSockets)) {
+            socket.destroy();
+          }
+
+          await _waitUntil(
+            () => client.connectionState == GrpcConnectionState.reconnecting,
+            reason: 'Expected client to enter reconnecting state',
+          );
+          unawaited(server1.shutdown());
+
+          // Queue a turn on every one of the 15 tabs while daemon is down.
+          for (var i = 0; i < tabCount; i++) {
+            tabs[i].sendRawJson(
+              utf8.encode('{"tab":"${tabKeys[i]}","turn":7,"queued":true}'),
+            );
+          }
+
+          // Start restarted daemon server2.
+          server2 = grpc.Server.create(services: [service2]);
+          await server2.serve(address: InternetAddress.loopbackIPv4, port: 0);
+          activePort = server2.port!;
+
+          // Wait deterministically for all 15 tabs to reconnect, send AttachHello,
+          // receive ready + fresh post-hello turn 6 + queued turn 7.
+          await _waitUntil(
+            () =>
+                client.connectionState == GrpcConnectionState.connected &&
+                tabs.every((t) => t.attachCount == 2) &&
+                service2.receivedHellos.length == tabCount &&
+                readyCountByTab.every((c) => c == 2) &&
+                tabs.every((t) => t.lastSeenSeq == Int64(7)),
+            timeout: const Duration(seconds: 10),
+            reason: 'Expected all 15 tabs to recover and flush queued turn',
+          );
+
+          // Send remaining post-restart turns (8..10) on all 15 tabs.
+          for (var t = 8; t < 8 + postRestartTurns - 1; t++) {
+            for (var i = 0; i < tabCount; i++) {
+              tabs[i].sendRawJson(
+                utf8.encode('{"tab":"${tabKeys[i]}","turn":$t}'),
+              );
+            }
+          }
+
+          const totalExpectedTurns = 10;
+          await _waitUntil(
+            () => seqEventsByTab.every((e) => e.length == totalExpectedTurns),
+            timeout: const Duration(seconds: 10),
+            reason: 'Expected all 15 tabs to reach 10 total turns',
+          );
+
+          // Verify zero lost/duplicated turns across all 15 tabs.
+          final helloByKey = {
+            for (final rec in service2.receivedHellos)
+              '${rec.hello.ws}/${rec.hello.tab}': rec.hello,
+          };
+          expect(helloByKey.keys.toSet(), tabKeys.toSet());
+
+          for (var i = 0; i < tabCount; i++) {
+            final key = tabKeys[i];
+            expect(helloByKey[key]?.fromSeq, Int64(preRestartTurns));
+
+            final events = seqEventsByTab[i];
+            expect(
+              events.map((e) => e.seq.toInt()).toList(),
+              [1, 2, 3, 4, 5, 6, 7, 8, 9, 10],
+              reason:
+                  'Strict monotonic seq without gaps or duplicates for $key',
+            );
+            final decoded = [
+              for (final e in events)
+                jsonDecode(utf8.decode(e.rawJson)) as Map<String, dynamic>,
+            ];
+            expect(decoded.map((m) => m['turn']).toList(), [
+              1,
+              2,
+              3,
+              4,
+              5,
+              6,
+              7,
+              8,
+              9,
+              10,
+            ], reason: 'Exact turn sequence for $key');
+            expect(
+              decoded.any((m) => m['dup'] == true),
+              isFalse,
+              reason: 'Overlapping replay must be deduplicated for $key',
+            );
+            expect(decoded[6]['queued'], isTrue);
+            expect(tabs[i].lastSeenSeq, Int64(totalExpectedTurns));
+          }
+
+          // Verify memory remains bounded across 15 concurrent tabs + restart.
+          final rssDeltaBytes = ProcessInfo.currentRss - baselineRss;
+          expect(
+            rssDeltaBytes,
+            lessThan(64 * 1024 * 1024),
+            reason:
+                'RSS growth across 15-tab attach & restart should stay bounded',
+          );
+
+          for (final sub in subs) {
+            await sub.cancel();
+          }
+          for (final tab in tabs) {
+            await tab.close();
+          }
+          expect(client.openTabCount, 0);
+        } finally {
+          for (final sub in subs) {
+            await sub.cancel();
+          }
+          await client.close();
+          await server2?.shutdown();
+        }
+      });
+    },
+  );
 }

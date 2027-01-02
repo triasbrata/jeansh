@@ -60,6 +60,7 @@ import 'text_size.dart';
 import 'tmux_panes.dart';
 import 'toast.dart';
 import 'tui.dart';
+import 'v2/daemon_settings.dart';
 
 /// Where a Nerd Font glyph comes from, whichever font is picked.
 ///
@@ -3745,6 +3746,7 @@ class _NewAgentsSection extends StatelessWidget {
           ),
           const SettingAnchor(id: 'agents.notify', child: _NotifyNeedsYouRow()),
           const SettingAnchor(id: 'agents.hooks', child: HooksPerHost()),
+          const SettingAnchor(id: 'agents.daemon', child: DaemonPerHost()),
         ],
       );
     },
