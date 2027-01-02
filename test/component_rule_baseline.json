@@ -1,8 +1,6 @@
 {
   "lib/src/ui/agent/ade_db_card.dart": 1,
   "lib/src/ui/agent/agent_composer.dart": 2,
-  "lib/src/ui/agent/agent_composer_extras.dart": 4,
-  "lib/src/ui/agent/agent_launcher.dart": 6,
   "lib/src/ui/agent/agent_shell.dart": 5,
   "lib/src/ui/agent/agent_tab_view.dart": 2,
   "lib/src/ui/agent/agent_terminal.dart": 1,
@@ -20,7 +18,7 @@
   "lib/src/ui/db_safety_ui.dart": 5,
   "lib/src/ui/db_states.dart": 1,
   "lib/src/ui/db_tab_pages.dart": 3,
-  "lib/src/ui/dictation_ui.dart": 7,
+  "lib/src/ui/dictation_ui.dart": 5,
   "lib/src/ui/file_editor_page.dart": 9,
   "lib/src/ui/file_search_page.dart": 1,
   "lib/src/ui/git_diff_page.dart": 13,

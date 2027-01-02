@@ -3508,13 +3508,13 @@ class _AgentTabViewState extends State<AgentTabView>
     // A phone has no ↑: its history, right of the mode.
     Widget? history() => !phone || _prompts.isEmpty
         ? null
-        : IconButton(
+        : TuiIconButton(
             key: const ValueKey('history-button'),
             tooltip: 'Prompt history',
-            visualDensity: VisualDensity.compact,
-            iconSize: 20,
+            size: isDesktop ? TermulButtons.square : TermulButtons.phoneSquare,
+            icon: 'history',
+            data: Icons.history,
             onPressed: () => unawaited(_historyList()),
-            icon: const Icon(Icons.history),
           );
     // Out of sight, as under another tab or a panel laid over it: listening
     // ends, the words kept. Asked for on every build, as dictating starts
@@ -3610,13 +3610,15 @@ class _AgentTabViewState extends State<AgentTabView>
                     ),
                   ),
                   lead: [
-                    IconButton(
+                    TuiIconButton(
                       key: const ValueKey('attach-button'),
                       tooltip: 'Attach a file or picture',
-                      visualDensity: VisualDensity.compact,
-                      iconSize: 20,
+                      size: isDesktop
+                          ? TermulButtons.square
+                          : TermulButtons.phoneSquare,
+                      icon: '+',
+                      data: Icons.add,
                       onPressed: pickAttachments,
-                      icon: const Icon(Icons.add),
                     ),
                     const SizedBox(width: 4),
                   ],

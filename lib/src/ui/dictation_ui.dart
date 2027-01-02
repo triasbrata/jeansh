@@ -4,12 +4,15 @@ import 'package:flutter/material.dart';
 
 import '../app_name.dart';
 import '../dictation.dart';
+import '../platform.dart';
 import 'composer_chips.dart';
 import 'settings_index.dart';
 import 'settings_page.dart';
 import 'termul/termul_theme.dart';
 import 'termul/tui_button.dart';
+import 'termul/tui_menu.dart';
 import 'termul/tui_text.dart';
+import 'termul/tui_tooltip.dart';
 import 'toast.dart';
 
 /// The microphone of a composer: a tap listens, asking once where speech
@@ -17,7 +20,11 @@ import 'toast.dart';
 /// While it listens the same spot stops it. Nothing where the device has no
 /// recogniser.
 class DictationButton extends StatefulWidget {
-  const DictationButton(this.dictation, {super.key, this.iconSize = 20});
+  const DictationButton(
+    this.dictation, {
+    super.key,
+    this.iconSize = TermulButtons.icon,
+  });
 
   final Dictation dictation;
   final double iconSize;
@@ -138,53 +145,30 @@ class _DictationButtonState extends State<DictationButton> {
       context,
       anchor: context,
       width: 280,
-      builder: (context, close) {
-        final p = TermulThemeData.of(context).palette;
-        return Column(
-          key: const ValueKey('dictation-menu'),
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            const TuiText('DICTATION', size: 11, tone: TuiTextTone.dim),
-            const SizedBox(height: 4),
-            for (final e in _engines)
-              InkWell(
-                key: ValueKey('dictation-use-${e.id}'),
-                onTap: () => close(e.id),
-                borderRadius: BorderRadius.circular(6),
-                child: Padding(
-                  padding: const EdgeInsets.all(8),
-                  child: Row(
-                    children: [
-                      Expanded(
-                        child: TuiText(
-                          e.leavesDevice
-                              ? '${e.label} · may leave device'
-                              : e.label,
-                          tone: e.leavesDevice
-                              ? TuiTextTone.yellow
-                              : TuiTextTone.normal,
-                        ),
-                      ),
-                      if (e.id == dictationEngine.value)
-                        Icon(Icons.check, size: 16, color: p.accent),
-                    ],
-                  ),
-                ),
-              ),
-            const Divider(height: 8),
-            InkWell(
-              key: const ValueKey('dictation-settings'),
-              onTap: () => close(_settings),
-              borderRadius: BorderRadius.circular(6),
-              child: const Padding(
-                padding: EdgeInsets.all(8),
-                child: TuiText('Dictation settings…', tone: TuiTextTone.accent),
-              ),
+      menu: true,
+      builder: (context, close) => TuiMenuList<String>(
+        key: const ValueKey('dictation-menu'),
+        onPick: close,
+        entries: [
+          const TuiMenuHeader('Dictation'),
+          for (final e in _engines)
+            TuiMenuItem<String>(
+              key: ValueKey('dictation-use-${e.id}'),
+              value: e.id,
+              label: e.label,
+              badge: e.leavesDevice ? 'may leave device' : null,
+              badgeTone: TuiTextTone.yellow,
+              checked: e.id == dictationEngine.value,
             ),
-          ],
-        );
-      },
+          const TuiMenuDivider(),
+          const TuiMenuItem<String>(
+            key: ValueKey('dictation-settings'),
+            value: _settings,
+            label: 'Dictation settings…',
+            leading: Icon(Icons.settings_outlined),
+          ),
+        ],
+      ),
     );
     if (picked == null) return;
     if (picked != _settings) return dictationEngine.choose(picked);
@@ -210,19 +194,20 @@ class _DictationButtonState extends State<DictationButton> {
         final chosen = _chosen;
         return GestureDetector(
           onSecondaryTap: _menu,
-          child: IconButton(
+          child: TuiIconButton(
             key: const ValueKey('mic-button'),
             tooltip: _dictation.denied
                 ? 'Microphone is off'
                 : chosen == null
                 ? 'Dictate'
                 : 'Dictate · ${chosen.label}',
-            visualDensity: VisualDensity.compact,
             iconSize: widget.iconSize,
+            size: isDesktop ? TermulButtons.square : TermulButtons.phoneSquare,
+            icon: _dictation.denied ? 'mic_off' : 'mic',
+            data: _dictation.denied ? Icons.mic_off : Icons.mic_none,
             color: _dictation.denied ? p.dim : null,
             onPressed: () => unawaited(_tap()),
             onLongPress: () => unawaited(_menu()),
-            icon: Icon(_dictation.denied ? Icons.mic_off : Icons.mic_none),
           ),
         );
       },
