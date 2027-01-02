@@ -22,6 +22,12 @@ enum DbAskState {
   failed,
 }
 
+/// Tool name of the database query MCP tool.
+const dbQueryTool = 'mcp__jeansh-db__query';
+
+/// Maximum rows or documents kept on a parsed [DbAiResult] card.
+const dbCardMaxRows = 50;
+
 /// The word a masked value is replaced with.
 const maskedValue = '••••••';
 
@@ -45,6 +51,8 @@ class DbAiResult {
     this.masked = const [],
     this.ms = 0,
     this.ranOn = '',
+    this.receivedCount,
+    this.valueCount,
   });
 
   /// The first 16 characters of the connection's fingerprint.
@@ -78,6 +86,18 @@ class DbAiResult {
   /// The device that ran it.
   final String ranOn;
 
+  /// How many rows or documents were returned before capping, if capped.
+  final int? receivedCount;
+
+  /// How many items or fields a Redis [value] had before capping, if capped.
+  final int? valueCount;
+
+  /// How many rows or documents were returned before any card row cap.
+  int get got => receivedCount ?? docs?.length ?? rows.length;
+
+  /// Whether a Redis list or map [value] was capped for display.
+  bool get hasPartialValue => valueCount != null;
+
   String get label => '$name · $engine';
 
   Map<String, dynamic> toJson() => {
@@ -106,56 +126,103 @@ class DbAiResult {
 
   /// Null for a tool's text that is not a result: a refusal is a plain
   /// sentence.
-  static DbAiResult? parse(String text) {
+  ///
+  /// When [maxRows] is positive, [rows], [docs], and Redis list/map [value]s
+  /// are capped to at most [maxRows] items so long conversations keep bounded
+  /// memory, while [rowCount] and [got] preserve the full counts.
+  static DbAiResult? parse(String text, {int? maxRows = dbCardMaxRows}) {
+    final trimmed = text.trimLeft();
+    if (!trimmed.startsWith('{')) return null;
     final Object? json;
     try {
-      json = jsonDecode(text);
+      json = jsonDecode(trimmed);
     } on FormatException {
       return null;
     }
-    if (json is! Map ||
+    if (json is! Map<Object?, Object?> ||
         json['name'] is! String ||
         json['engine'] is! String ||
         json['statement'] is! String) {
       return null;
     }
-    int count(String key) => json is Map && json[key] is int ? json[key] : 0;
-    String text0(String key) =>
-        json is Map && json[key] is String ? json[key] : '';
-    final columns = json['columns'];
-    final rows = json['rows'];
-    final masked = json['masked'];
-    final docs = json['docs'];
+    final map = json;
+    int count(String key) => map[key] is int ? map[key] as int : 0;
+    String text0(String key) => map[key] is String ? map[key] as String : '';
+    final columns = map['columns'];
+    final rawRows = map['rows'];
+    final masked = map['masked'];
+    final rawDocs = map['docs'];
+    final parsedRows = rawRows is List
+        ? [
+            for (final r in rawRows)
+              if (r is List) r,
+          ]
+        : const <List<Object?>>[];
+    final cap = maxRows != null && maxRows > 0 ? maxRows : null;
+    final rows = cap != null && parsedRows.length > cap
+        ? parsedRows.sublist(0, cap)
+        : parsedRows;
+    final docs = rawDocs is List
+        ? (cap != null && rawDocs.length > cap
+              ? rawDocs.sublist(0, cap)
+              : rawDocs)
+        : null;
+    var value = map['value'];
+    int? receivedCount;
+    int? valueCount;
+    if (rawDocs is List) {
+      if (rawDocs.length > docs!.length) receivedCount = rawDocs.length;
+    } else if (rawRows is List) {
+      if (parsedRows.length > rows.length) receivedCount = parsedRows.length;
+    } else if (cap != null && value is List && value.length > cap) {
+      valueCount = value.length;
+      value = value.sublist(0, cap);
+    } else if (cap != null && value is Map && value.length > cap) {
+      valueCount = value.length;
+      value = {
+        for (final entry in value.entries.take(cap)) entry.key: entry.value,
+      };
+    }
     return DbAiResult(
       connection: text0('connection'),
-      name: json['name'] as String,
-      engine: json['engine'] as String,
-      env: envOfLabel(json['env']),
-      statement: json['statement'] as String,
-      write: json['class'] == 'write',
+      name: map['name'] as String,
+      engine: map['engine'] as String,
+      env: envOfLabel(map['env']),
+      statement: map['statement'] as String,
+      write: map['class'] == 'write',
       columns: columns is List
           ? [
               for (final c in columns)
                 if (c is Map) ('${c['name']}', '${c['type'] ?? ''}'),
             ]
           : null,
-      rows: rows is List
-          ? [
-              for (final r in rows)
-                if (r is List) r,
-            ]
-          : const [],
-      docs: docs is List ? docs : null,
-      value: json['value'],
-      schema: json['schema'],
+      rows: rows,
+      docs: docs,
+      value: value,
+      schema: map['schema'],
       rowCount: count('row_count'),
       affected: count('affected'),
-      truncated: json['truncated'] == true,
+      truncated: map['truncated'] == true,
       masked: masked is List ? [...masked.whereType<String>()] : const [],
       ms: count('ms'),
       ranOn: text0('ran_on'),
+      receivedCount: receivedCount,
+      valueCount: valueCount,
     );
   }
+}
+
+/// Parses [raw] as a [DbAiResult] for [toolName] when it succeeded, before any
+/// display truncation is applied.
+DbAiResult? parseDbToolResult(
+  String toolName,
+  String raw, {
+  bool failed = false,
+  bool skipped = false,
+  int? maxRows = dbCardMaxRows,
+}) {
+  if (failed || skipped || toolName != dbQueryTool) return null;
+  return DbAiResult.parse(raw, maxRows: maxRows);
 }
 
 /// `4,812`.
@@ -171,14 +238,16 @@ String _count(int n, String one) => '${thousands(n)} $one${n == 1 ? '' : 's'}';
 /// What a read gave, in the engine's words: `6 rows`, `2 documents`,
 /// `4 fields`.
 String dbSize(DbAiResult r) {
-  if (r.docs case final docs?) {
-    return _count(r.rowCount > 0 ? r.rowCount : docs.length, 'document');
+  if (r.docs != null) {
+    return _count(r.rowCount > 0 ? r.rowCount : r.got, 'document');
   }
-  if (r.columns != null) return _count(r.rowCount, 'row');
+  if (r.columns != null) {
+    return _count(r.rowCount > 0 ? r.rowCount : r.got, 'row');
+  }
   if (r.schema != null) return 'Schema';
   return switch (r.value) {
-    final Map map => _count(map.length, 'field'),
-    final List list => _count(list.length, 'item'),
+    final Map map => _count(r.valueCount ?? map.length, 'field'),
+    final List list => _count(r.valueCount ?? list.length, 'item'),
     null => 'No value',
     _ => '1 value',
   };

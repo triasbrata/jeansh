@@ -270,7 +270,7 @@ func normalizeRuleTool(toolName string) string {
 }
 
 func ruleFileInput(input map[string]any) string {
-	for _, k := range []string{"file_path", "notebook_path", "path"} {
+	for _, k := range []string{"file_path", "notebook_path", "path", "Path", "TargetFile", "AbsolutePath", "filePath"} {
 		if v, ok := input[k].(string); ok && strings.TrimSpace(v) != "" {
 			return v
 		}
@@ -355,7 +355,7 @@ func acpSuggestedRules(toolName string, input map[string]any, folder string) []k
 	case "Bash":
 		cmd, _ := input["command"].(string)
 		cmd = strings.TrimSpace(cmd)
-		if cmd == "" || !plain(cmd, 300) {
+		if cmd == "" || !plain(cmd, 2000) {
 			return nil
 		}
 		if !hasShellMeta(cmd) {

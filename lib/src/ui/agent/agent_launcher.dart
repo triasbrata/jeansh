@@ -297,6 +297,9 @@ class _Item {
     this.action,
     this.choice, {
     this.code = false,
+    this.badge,
+    this.badgeIcon,
+    this.badgeTone = TuiTextTone.muted,
   });
   final String id;
   final IconData icon;
@@ -309,6 +312,9 @@ class _Item {
 
   /// [detail] is a command: in the terminal's font, and shown whole.
   final bool code;
+  final String? badge;
+  final IconData? badgeIcon;
+  final TuiTextTone badgeTone;
 }
 
 class AgentLauncher extends StatefulWidget {
@@ -907,10 +913,18 @@ class _AgentLauncherState extends State<AgentLauncher>
       }
     }
     final sessions = [...?_sessions]
-      ..sort((a, b) => b.startedAt.compareTo(a.startedAt));
+      ..sort((a, b) => b.effectiveTimestamp.compareTo(a.effectiveTimestamp));
     final pool = q.isEmpty
         ? sessions.take(_sessionsOnly ? 30 : 5)
-        : sessions.where((s) => _matches(q, [s.title, s.cwd, s.name]));
+        : sessions.where(
+            (s) => _matches(q, [
+              s.title,
+              s.cwd,
+              s.name,
+              s.backend,
+              s.backendLabel,
+            ]),
+          );
     for (final s in pool) {
       matches.add(
         _Item(
@@ -924,6 +938,11 @@ class _AgentLauncherState extends State<AgentLauncher>
           ].join(' · '),
           'Import & resume',
           LaunchImport(s),
+          badge: s.backendLabel,
+          badgeIcon: agentBackendIcon(s.backend),
+          badgeTone: s.backend == AgentBackend.agy
+              ? TuiTextTone.accent
+              : TuiTextTone.muted,
         ),
       );
     }
@@ -2519,6 +2538,14 @@ class _LauncherRow extends StatelessWidget {
               ),
             ),
             const SizedBox(width: 10),
+            if (item.badge case final badge?) ...[
+              TuiBadge(
+                label: badge,
+                icon: item.badgeIcon,
+                tone: item.badgeTone,
+              ),
+              const SizedBox(width: 8),
+            ],
             if (shortcut case final shortcut?) ...[
               TuiText(shortcut, size: 11, tone: TuiTextTone.muted),
               const SizedBox(width: 10),

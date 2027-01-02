@@ -44,6 +44,8 @@ type sessionState struct {
 	Effort     string          `json:"effort"`
 	Mode       string          `json:"mode"`
 	Title      string          `json:"title,omitempty"`
+	UpdatedAt  string          `json:"updatedAt,omitempty"`
+	Status     string          `json:"status,omitempty"`
 	MCPServers []mcpServerSpec `json:"mcp_servers,omitempty"`
 	History    []savedTurn     `json:"history,omitempty"`
 }
@@ -65,6 +67,11 @@ var (
 )
 
 func main() {
+	stateDir = os.Getenv("FAKE_ACP_STATE")
+	if len(os.Args) >= 3 && os.Args[1] == "conversations" && os.Args[2] == "list" {
+		runConversationsList()
+		return
+	}
 	for _, a := range os.Args[1:] {
 		if a == "--version" {
 			fmt.Println("agy 1.6.7")
@@ -74,7 +81,6 @@ func main() {
 			launchedBypass = true
 		}
 	}
-	stateDir = os.Getenv("FAKE_ACP_STATE")
 	if stateDir != "" {
 		_ = os.MkdirAll(filepath.Join(stateDir, "sessions"), 0o700)
 		appendLog("args.log", map[string]any{"args": os.Args[1:]})
@@ -282,11 +288,25 @@ func handleLine(line []byte) {
 			"protocolVersion": 1,
 			"agentCapabilities": map[string]any{
 				"loadSession": true,
+				"sessionCapabilities": map[string]any{
+					"list": map[string]any{},
+					"load": map[string]any{},
+				},
 			},
 			"agentInfo": map[string]any{
 				"name":    "antigravity",
 				"version": "1.6.7",
 			},
+		})
+
+	case "session/list":
+		var p struct {
+			Cwd string `json:"cwd"`
+		}
+		_ = json.Unmarshal(env.Params, &p)
+		list := listSavedSessions(p.Cwd)
+		sendResult(env.ID, map[string]any{
+			"sessions": list,
 		})
 
 	case "session/new":
@@ -764,66 +784,77 @@ func handlePrompt(id json.RawMessage, params json.RawMessage) {
 
 	case strings.HasPrefix(text, "ASK_CMD "):
 		cmdStr := strings.TrimSpace(strings.TrimPrefix(text, "ASK_CMD "))
-		reqNum := serverReqN.Add(1)
-		strID := strconv.FormatInt(reqNum, 10)
-		rawID := json.RawMessage(`"` + strID + `"`)
-		waitCh := make(chan json.RawMessage, 1)
-		respMu.Lock()
-		permWaiters[string(rawID)] = waitCh
-		respMu.Unlock()
+		runFakeACPPermTurn(id, sid, st, text, map[string]any{
+			"toolCallId": "call_cmd_" + nextReqNum(),
+			"title":      "Run " + cmdStr,
+			"kind":       "execute",
+			"rawInput":   map[string]any{"command": cmdStr},
+		}, []map[string]any{
+			{"optionId": "allow_once", "name": "Allow once", "kind": "allow_once"},
+			{"optionId": "reject_once", "name": "Reject", "kind": "reject_once"},
+		}, "CMD_ALLOWED", "CMD_DENIED", cmdStr, cch)
+		return
 
-		writeJSON(struct {
-			JSONRPC string          `json:"jsonrpc"`
-			ID      json.RawMessage `json:"id"`
-			Method  string          `json:"method"`
-			Params  any             `json:"params"`
-		}{
-			JSONRPC: "2.0",
-			ID:      rawID,
-			Method:  "session/request_permission",
-			Params: map[string]any{
-				"sessionId": sid,
-				"toolCall": map[string]any{
-					"toolCallId": "call_cmd_" + strID,
-					"title":      "Run " + cmdStr,
-					"kind":       "execute",
-					"rawInput":   map[string]any{"command": cmdStr},
-				},
-				"options": []map[string]any{
-					{"optionId": "allow_once", "name": "Allow once", "kind": "allow_once"},
-					{"optionId": "reject_once", "name": "Reject", "kind": "reject_once"},
-				},
-			},
-		})
-
-		select {
-		case resRaw := <-waitCh:
-			var res struct {
-				Outcome struct {
-					Outcome  string `json:"outcome"`
-					OptionID string `json:"optionId"`
-				} `json:"outcome"`
-			}
-			_ = json.Unmarshal(resRaw, &res)
-			if res.Outcome.Outcome == "cancelled" {
-				sendResult(id, map[string]any{"stopReason": "cancelled"})
-				return
-			}
-			reply := "CMD_DENIED (" + res.Outcome.OptionID + "): " + cmdStr
-			if strings.HasPrefix(res.Outcome.OptionID, "allow") {
-				reply = "CMD_ALLOWED (" + res.Outcome.OptionID + "): " + cmdStr
-			}
-			sendSessionUpdate(sid, map[string]any{
-				"sessionUpdate": "agent_message_chunk",
-				"content":       map[string]any{"type": "text", "text": reply},
-			})
-			recordTurn(st, text, reply)
-			sendResult(id, map[string]any{"stopReason": "end_turn"})
-			return
-		case <-cch:
-			sendResult(id, map[string]any{"stopReason": "cancelled"})
-			return
+	case strings.HasPrefix(text, "ASK_REAL_RUNCMD "):
+		cmdStr := strings.TrimSpace(strings.TrimPrefix(text, "ASK_REAL_RUNCMD "))
+		rawIn := map[string]any{
+			"CommandLine":       cmdStr,
+			"WaitMsBeforeAsync": 5000,
+			"toolSummary":       "Run shell command",
 		}
+		runFakeACPPermTurn(id, sid, st, text, map[string]any{
+			"sessionUpdate": "tool_call",
+			"toolCallId":    "call_real_cmd_" + nextReqNum(),
+			"name":          "run_command",
+			"args":          rawIn,
+			"status":        "pending",
+			"kind":          "execute",
+			"title":         cmdStr,
+			"rawInput":      rawIn,
+		}, []map[string]any{
+			{"optionId": "allow", "name": "Allow", "kind": "allow_once"},
+			{"optionId": "deny", "name": "Deny", "kind": "reject_once"},
+		}, "REAL_CMD_ALLOWED", "REAL_CMD_DENIED", cmdStr, cch)
+		return
+
+	case strings.HasPrefix(text, "ASK_MCP "):
+		mcpName := strings.TrimSpace(strings.TrimPrefix(text, "ASK_MCP "))
+		runFakeACPPermTurn(id, sid, st, text, map[string]any{
+			"sessionUpdate": "tool_call",
+			"toolCallId":    "call_mcp_" + nextReqNum(),
+			"name":          mcpName,
+			"args":          map[string]any{"repo": "wren"},
+			"status":        "pending",
+			"kind":          "other",
+			"title":         "Call " + mcpName,
+			"rawInput":      map[string]any{},
+		}, []map[string]any{
+			{"optionId": "allow", "name": "Allow", "kind": "allow_once"},
+			{"optionId": "deny", "name": "Deny", "kind": "reject_once"},
+		}, "MCP_ALLOWED", "MCP_DENIED", mcpName, cch)
+		return
+
+	case strings.HasPrefix(text, "ASK_EDIT_PATH "):
+		filePath := strings.TrimSpace(strings.TrimPrefix(text, "ASK_EDIT_PATH "))
+		rawIn := map[string]any{
+			"Path":        filePath,
+			"Target":      "old",
+			"Replacement": "new",
+		}
+		runFakeACPPermTurn(id, sid, st, text, map[string]any{
+			"sessionUpdate": "tool_call",
+			"toolCallId":    "call_edit_" + nextReqNum(),
+			"name":          "edit_file",
+			"args":          rawIn,
+			"status":        "pending",
+			"kind":          "edit",
+			"title":         "Edit " + filePath,
+			"rawInput":      rawIn,
+		}, []map[string]any{
+			{"optionId": "allow", "name": "Allow", "kind": "allow_once"},
+			{"optionId": "deny", "name": "Deny", "kind": "reject_once"},
+		}, "EDIT_ALLOWED", "EDIT_DENIED", filePath, cch)
+		return
 
 	case strings.Contains(text, "RUN_SCHEDULE"):
 		sendSessionUpdate(sid, map[string]any{
@@ -1058,6 +1089,71 @@ func cancelAll() {
 	cancelMu.Unlock()
 }
 
+func nextReqNum() string {
+	return strconv.FormatInt(serverReqN.Add(1), 10)
+}
+
+func runFakeACPPermTurn(
+	id json.RawMessage,
+	sid string,
+	st *sessionState,
+	text string,
+	toolCall map[string]any,
+	options []map[string]any,
+	allowPrefix, denyPrefix, subject string,
+	cch <-chan struct{},
+) {
+	strID := nextReqNum()
+	rawID := json.RawMessage(`"` + strID + `"`)
+	waitCh := make(chan json.RawMessage, 1)
+	respMu.Lock()
+	permWaiters[string(rawID)] = waitCh
+	respMu.Unlock()
+
+	writeJSON(struct {
+		JSONRPC string          `json:"jsonrpc"`
+		ID      json.RawMessage `json:"id"`
+		Method  string          `json:"method"`
+		Params  any             `json:"params"`
+	}{
+		JSONRPC: "2.0",
+		ID:      rawID,
+		Method:  "session/request_permission",
+		Params: map[string]any{
+			"sessionId": sid,
+			"toolCall":  toolCall,
+			"options":   options,
+		},
+	})
+
+	select {
+	case resRaw := <-waitCh:
+		var res struct {
+			Outcome struct {
+				Outcome  string `json:"outcome"`
+				OptionID string `json:"optionId"`
+			} `json:"outcome"`
+		}
+		_ = json.Unmarshal(resRaw, &res)
+		if res.Outcome.Outcome == "cancelled" {
+			sendResult(id, map[string]any{"stopReason": "cancelled"})
+			return
+		}
+		reply := denyPrefix + " (" + res.Outcome.OptionID + "): " + subject
+		if strings.HasPrefix(res.Outcome.OptionID, "allow") {
+			reply = allowPrefix + " (" + res.Outcome.OptionID + "): " + subject
+		}
+		sendSessionUpdate(sid, map[string]any{
+			"sessionUpdate": "agent_message_chunk",
+			"content":       map[string]any{"type": "text", "text": reply},
+		})
+		recordTurn(st, text, reply)
+		sendResult(id, map[string]any{"stopReason": "end_turn"})
+	case <-cch:
+		sendResult(id, map[string]any{"stopReason": "cancelled"})
+	}
+}
+
 func nextSessionID() string {
 	// Deterministic monotonic opaque non-UUID session ID (tests non-UUID handling too!).
 	n := 1
@@ -1180,4 +1276,75 @@ func callACPMCP(servers []mcpServerSpec, rest string) string {
 	first, _ := content[0].(map[string]any)
 	txt, _ := first["text"].(string)
 	return txt
+}
+
+func loadAllSavedSessions() []*sessionState {
+	if stateDir == "" {
+		return nil
+	}
+	entries, err := os.ReadDir(filepath.Join(stateDir, "sessions"))
+	if err != nil {
+		return nil
+	}
+	var out []*sessionState
+	for _, e := range entries {
+		if e.IsDir() || !strings.HasSuffix(e.Name(), ".json") {
+			continue
+		}
+		b, err := os.ReadFile(filepath.Join(stateDir, "sessions", e.Name()))
+		if err != nil {
+			continue
+		}
+		var st sessionState
+		if json.Unmarshal(b, &st) == nil && st.ID != "" {
+			out = append(out, &st)
+		}
+	}
+	return out
+}
+
+func listSavedSessions(cwdFilter string) []map[string]any {
+	var out []map[string]any
+	for _, st := range loadAllSavedSessions() {
+		if st.Cwd == "" {
+			continue
+		}
+		if cwdFilter != "" && st.Cwd != cwdFilter {
+			continue
+		}
+		updatedAt := st.UpdatedAt
+		if updatedAt == "" {
+			updatedAt = time.Now().UTC().Format(time.RFC3339)
+		}
+		out = append(out, map[string]any{
+			"sessionId": st.ID,
+			"cwd":       st.Cwd,
+			"title":     st.Title,
+			"updatedAt": updatedAt,
+		})
+	}
+	return out
+}
+
+func runConversationsList() {
+	sessions := loadAllSavedSessions()
+	fmt.Printf("Saved conversations: %d (total 1.0 MB)\n\n", len(sessions))
+	fmt.Println("ID                                    SIZE      MODIFIED          STATUS  TITLE")
+	for _, st := range sessions {
+		status := st.Status
+		if status == "" {
+			status = "idle"
+		}
+		title := st.Title
+		if title == "" {
+			title = "(untitled)"
+		}
+		mod := time.Now().Format("2006-01-02 15:04")
+		if st.UpdatedAt != "" {
+			if t, err := time.Parse(time.RFC3339Nano, st.UpdatedAt); err == nil {
+				mod = t.Local().Format("2006-01-02 15:04")
+			}
+		}
+		fmt.Printf("%-36s  544.0 KB  %s  %-6s  %s\n", st.ID, mod, status, title)
+	}
 }

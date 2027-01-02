@@ -16,6 +16,7 @@ import 'package:sshbox/src/ui/db_safety_dialogs.dart';
 import 'package:sshbox/src/ui/sql/sql_editor.dart';
 import 'package:sshbox/src/ui/toast.dart';
 import 'package:sshbox/src/ui/tui.dart';
+import 'package:sshbox/src/ui/v2/sidebar_row.dart';
 
 import 'db_safety/fakes.dart' show FakeBiometrics;
 
@@ -558,10 +559,10 @@ void main() {
     tester,
   ) async {
     final h = InMemoryQueryHistory();
-    await _open(tester, _Engine(), history: h, text: 'SELECT 1');
+    await _open(tester, _Engine(), history: h, text: 'SELECT 22');
     await tester.tap(_btn('Run'));
     await tester.pumpAndSettle();
-    await tester.enterText(find.byKey(const ValueKey('sql-box')), 'SELECT 22');
+    await tester.enterText(find.byKey(const ValueKey('sql-box')), 'SELECT 1');
     await tester.tap(_btn('Run'));
     await tester.pumpAndSettle();
     await tester.tap(_btn('History'));
@@ -569,12 +570,30 @@ void main() {
     final inDialog = find.byType(TuiDialog);
     Finder item(String t) =>
         find.descendant(of: inDialog, matching: find.text(t));
+    expect(
+      find.descendant(of: inDialog, matching: find.byType(TuiSearchBox)),
+      findsOneWidget,
+    );
+    expect(
+      find.descendant(of: inDialog, matching: find.byType(SidebarRow)),
+      findsNWidgets(2),
+    );
     expect(item('SELECT 1'), findsOneWidget);
     expect(item('SELECT 22'), findsOneWidget);
     await tester.enterText(find.byKey(const ValueKey('history-search')), '22');
     await tester.pumpAndSettle();
     expect(item('SELECT 1'), findsNothing);
-    await tester.tap(item('SELECT 22'));
+    await tester.tap(find.byTooltip('Clear'));
+    await tester.pumpAndSettle();
+    expect(item('SELECT 1'), findsOneWidget);
+    await tester.enterText(find.byKey(const ValueKey('history-search')), '22');
+    await tester.pumpAndSettle();
+    final picked = find.descendant(
+      of: inDialog,
+      matching: find.byType(SidebarRow),
+    );
+    expect(picked, findsOneWidget);
+    await tester.tap(picked.first);
     await tester.pumpAndSettle();
     final c = tester
         .widget<TextField>(find.byKey(const ValueKey('sql-box')))
@@ -641,7 +660,7 @@ void main() {
     await tester.pumpAndSettle();
     return (tester.widget(
       find.byKey(const ValueKey('export-table')),
-    ) as TextField).controller!.text;
+    ) as TuiField).controller.text;
   }
 
   testWidgets('INSERT export asks for the table, the real one when the '
@@ -808,5 +827,99 @@ void main() {
     await tester.pump(const Duration(milliseconds: 100));
     expect(find.text('No result to export'), findsOneWidget);
     await tester.pump(const Duration(seconds: 5));
+  });
+
+  testWidgets('Favorites uses TuiSearchBox and SidebarRow, and filters by '
+      'name or SQL', (tester) async {
+    final store = InMemoryFavoriteQueries();
+    await store.add('db', 'Alpha', 'SELECT 11 FROM orders');
+    await store.add('db', 'Beta', 'SELECT 22 FROM users');
+    await _open(tester, _Engine(), favorites: store);
+    await tester.tap(_btn('Favorites'));
+    await tester.pumpAndSettle();
+    final inDialog = find.byType(TuiDialog);
+    expect(
+      find.descendant(of: inDialog, matching: find.byType(TuiSearchBox)),
+      findsOneWidget,
+    );
+    expect(
+      find.descendant(
+        of: find.byKey(const ValueKey('favorites')),
+        matching: find.byType(SidebarRow),
+      ),
+      findsNWidgets(2),
+    );
+    await tester.enterText(
+      find.byKey(const ValueKey('favorites-search')),
+      'orders',
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('Alpha'), findsOneWidget);
+    expect(find.text('Beta'), findsNothing);
+    await tester.enterText(
+      find.byKey(const ValueKey('favorites-search')),
+      'none',
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('Nothing here yet'), findsOneWidget);
+    await tester.tap(find.byTooltip('Clear'));
+    await tester.pumpAndSettle();
+    expect(find.text('Alpha'), findsOneWidget);
+    expect(find.text('Beta'), findsOneWidget);
+  });
+
+  testWidgets('shared components: TuiBlock around favorite SQL, TuiField on '
+      'export, TuiIconButton for icon buttons', (tester) async {
+    final store = InMemoryFavoriteQueries();
+    final h = InMemoryQueryHistory();
+    await _open(
+      tester,
+      _Engine(),
+      favorites: store,
+      history: h,
+      text: 'SELECT * FROM public.people',
+    );
+    await tester.tap(_btn('Save'));
+    await tester.pumpAndSettle();
+    final sqlBlock = find.byKey(const ValueKey('favorite-sql'));
+    expect(tester.widget<TuiBlock>(sqlBlock), isA<TuiBlock>());
+    final box = tester.widget<Container>(
+      find.descendant(of: sqlBlock, matching: find.byType(Container)).first,
+    );
+    expect(
+      (box.decoration as BoxDecoration).borderRadius,
+      const BorderRadius.all(Radius.circular(8)),
+    );
+    await tester.tap(_btn('Cancel'));
+    await tester.pumpAndSettle();
+
+    await tester.tap(_btn('Run'));
+    await tester.pumpAndSettle();
+    await tester.tap(_btn('History'));
+    await tester.pumpAndSettle();
+    expect(
+      find.descendant(
+        of: find.byType(TuiDialog),
+        matching: find.byType(TuiIconButton),
+      ),
+      findsOneWidget,
+    );
+    expect(find.byType(IconButton), findsNothing);
+    await tester.tap(_btn('Close'));
+    await tester.pumpAndSettle();
+
+    await tester.tap(_btn('Export'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('export-insert')));
+    await tester.pumpAndSettle();
+    final tableField = find.byKey(const ValueKey('export-table'));
+    expect(tester.widget<TuiField>(tableField).label, 'Table');
+    final labelRect = tester.getRect(
+      find.descendant(of: tableField, matching: find.text('Table')),
+    );
+    final inputRect = tester.getRect(
+      find.descendant(of: tableField, matching: find.byType(TextFormField)),
+    );
+    expect(labelRect.bottom, lessThanOrEqualTo(inputRect.top));
   });
 }

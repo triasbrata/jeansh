@@ -1558,7 +1558,7 @@ class HomeStore extends ChangeNotifier {
         showToast(
           context,
           'The wake hooks could not be added on ${host.displayName}. '
-          'Add them with the alarm button in the agent window.',
+          'Add them in Settings › Agents or the workspace menu.',
           type: TuiToastType.warning,
           logAs: 'wake hooks',
         );

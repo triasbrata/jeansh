@@ -88,6 +88,41 @@ void main() {
     ]) {
       expect(DbAiResult.parse(text), isNull, reason: text);
     }
+
+    String bigPayload(int count, int got, {bool truncated = false}) =>
+        jsonEncode({
+          'name': 'orders',
+          'engine': 'postgres',
+          'statement': 'SELECT id, payload FROM payments',
+          'class': 'read',
+          'columns': [
+            {'name': 'id', 'type': 'int4'},
+            {'name': 'payload', 'type': 'text'},
+          ],
+          'rows': [
+            for (var i = 0; i < got; i++) [i, 'row_${i}_${'x' * 40}'],
+          ],
+          'row_count': count,
+          'truncated': truncated,
+          'ms': 1900,
+        });
+
+    final raw120 = bigPayload(120, 120);
+    expect(raw120.length, greaterThan(4000));
+    final parsed120 = DbAiResult.parse(raw120)!;
+    expect(parsed120.rows, hasLength(dbCardMaxRows));
+    expect(parsed120.rowCount, 120);
+    expect(parsed120.got, 120);
+    expect(dbSize(parsed120), '120 rows');
+
+    final raw200 = bigPayload(4812, 200, truncated: true);
+    expect(raw200.length, greaterThan(4000));
+    final parsed200 = DbAiResult.parse(raw200)!;
+    expect(parsed200.rows, hasLength(dbCardMaxRows));
+    expect(parsed200.rowCount, 4812);
+    expect(parsed200.got, 200);
+    expect(parsed200.truncated, isTrue);
+    expect(dbSize(parsed200), '4,812 rows');
   });
 
   test('sizes and times are said in words', () {
@@ -148,9 +183,19 @@ void main() {
   ) async {
     var shown = 0;
     await _pump(tester, DbResultCard(result: _sql, onShow: () => shown++));
+    expect(
+      tester.widget<TuiAskFrame>(find.byType(TuiAskFrame)).waiting,
+      isFalse,
+    );
+    expect(
+      [
+        for (final b in tester.widgetList<TuiBadge>(find.byType(TuiBadge)))
+          (b.label, b.tone),
+      ],
+      [('PostgreSQL', TuiTextTone.muted), ('STAGING', TuiTextTone.yellow)],
+    );
+    expect(find.byType(TuiBlock), findsOneWidget);
     expect(find.text('orders · postgres'), findsOneWidget);
-    expect(find.text('PostgreSQL'), findsOneWidget);
-    expect(find.text('STAGING'), findsOneWidget);
     expect(
       find.textContaining(
         'SELECT id, status, token FROM orders',
@@ -159,7 +204,11 @@ void main() {
       findsOneWidget,
     );
     expect(find.text('2 rows · 34 ms'), findsOneWidget);
-    await tester.tap(find.text('Show result ›'));
+    expect(
+      tester.widget<TuiButton>(_button('Show result ›')).variant,
+      TuiButtonVariant.link,
+    );
+    await tester.tap(_button('Show result ›'));
     expect(shown, 1);
   });
 
@@ -268,6 +317,25 @@ void main() {
         onOpen: () => opened++,
       ),
     );
+    expect(
+      tester.widget<TuiAskFrame>(find.byType(TuiAskFrame)).waiting,
+      isFalse,
+    );
+    expect(find.byType(TuiBlock), findsNWidgets(2));
+    expect(
+      find.descendant(
+        of: find.byType(TuiBlock).first,
+        matching: find.byType(SelectableText),
+      ),
+      findsOneWidget,
+    );
+    expect(
+      find.descendant(
+        of: find.byType(TuiBlock).last,
+        matching: find.byType(SelectableText),
+      ),
+      findsOneWidget,
+    );
     expect(find.text('ERROR: column "state" does not exist'), findsOneWidget);
     await tester.tap(_button('Open in Database tab'));
     expect(opened, 1);
@@ -299,6 +367,11 @@ void main() {
       ),
     );
     await show(DbAskState.asking);
+    expect(
+      tester.widget<TuiAskFrame>(find.byType(TuiAskFrame)).waiting,
+      isTrue,
+    );
+    expect(find.byType(TuiBlock), findsNWidgets(2));
     expect(find.text('About 1,204 rows in orders'), findsOneWidget);
     expect(find.text('Estimated; the real count can differ.'), findsOneWidget);
     await tester.pump(AskGate.settles);
@@ -313,6 +386,10 @@ void main() {
     expect(denied, 2);
 
     await show(DbAskState.running);
+    expect(
+      tester.widget<TuiAskFrame>(find.byType(TuiAskFrame)).waiting,
+      isFalse,
+    );
     expect(_button('Allow'), findsNothing);
     await tester.tap(_button('Cancel'));
     expect(cancelled, 1);
@@ -386,7 +463,11 @@ void main() {
       findsOneWidget,
     );
     expect(find.text('Ran on another connected device'), findsOneWidget);
-    await tester.tap(find.text('Show all 50'));
+    expect(
+      tester.widget<TuiButton>(_button('Show all 50')).variant,
+      TuiButtonVariant.link,
+    );
+    await tester.tap(_button('Show all 50'));
     await tester.pumpAndSettle();
     expect(gridRows(tester), dbShownRows);
     expect(
@@ -411,6 +492,46 @@ void main() {
     expect(find.textContaining('Show all'), findsNothing);
     expect(find.text('Ran on another connected device'), findsNothing);
     expect(tester.takeException(), isNull);
+
+    // A large parsed result (capped to 50 rows) still shows the real count,
+    // the "only part is shown" line, and "Open in Database tab".
+    final parsedLarge = DbAiResult.parse(
+      jsonEncode(_big(4812, 200).toJson()..['truncated'] = true),
+    )!;
+    expect(parsedLarge.rows, hasLength(dbShownRows));
+    await wide(
+      tester,
+      DbResultPanel(result: parsedLarge, device: 'mine', onOpen: () {}),
+    );
+    expect(find.text('4,812 rows · 1.9 s'), findsOneWidget);
+    expect(
+      find.text(
+        'First 50 of 4,812 rows · Claude got the first 200, long values cut',
+      ),
+      findsOneWidget,
+    );
+    expect(_button('Open in Database tab'), findsOneWidget);
+
+    // A truncated result with <= 50 rows still says only part is shown.
+    await wide(
+      tester,
+      DbResultPanel(
+        result: const DbAiResult(
+          name: 'orders',
+          engine: 'postgres',
+          statement: 'SELECT * FROM orders',
+          columns: [('id', 'int4')],
+          rows: [
+            [1],
+          ],
+          rowCount: 1,
+          truncated: true,
+        ),
+        device: 'mine',
+        onOpen: () {},
+      ),
+    );
+    expect(find.text('Only part of the result is shown'), findsOneWidget);
   });
 
   testWidgets('Redis commands together are fields and values, the time to live '
@@ -513,6 +634,10 @@ void main() {
       ),
     );
     await show(DbAskState.asking);
+    expect(
+      tester.widget<TuiAskFrame>(find.byType(TuiAskFrame)).waiting,
+      isTrue,
+    );
     expect(find.text('waiting for you'), findsOneWidget);
     expect(
       find.text('Changes data · about 1,204 rows in orders'),

@@ -187,7 +187,7 @@ func usage() int {
   jobs list|stop|tail --ws W --tab T [--id ID] [--lines N]
   db grants|grant|revoke --ws W [--tab T] [--fp F] | db-bridge --label L | mcp-db --ws W --tab T
   bridge [--sock PATH] (pipe stdin/stdout to the local daemon Unix socket)
-  daemon [install|status|restart|stop] [--sock PATH] (run or manage the persistent host daemon)
+  daemon [install|uninstall|status|restart|stop] [--sock PATH] (run or manage the persistent host daemon)
   mcp-history --ws W --tab T
   hook presend | listagents | session-start (Claude Code hooks) | install | uninstall | status [--file F]
   login (claude auth login on this host, its words on stdout, what is typed on stdin)`)

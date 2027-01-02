@@ -9,6 +9,7 @@ import 'package:fixnum/fixnum.dart';
 import 'package:flutter/foundation.dart';
 
 import '../chat/claude_chat.dart';
+import '../db/ai/db_result.dart';
 import '../telemetry/app_log.dart';
 import '../session/terminal_session.dart' show CommandChannel;
 import 'agent_attach.dart';
@@ -420,10 +421,6 @@ class AgentChat extends ChangeNotifier {
   final Map<String, bool> _picturesGone = {};
   final Set<String> _picturesUnread = {};
 
-  /// How often the relay has become live: a read begun before the last time
-  /// is not held against its picture.
-  int _lives = 0;
-
   /// What this host's picture [ref] is kept under.
   PictureKey pictureKey(String ref) => (host: hostKey, ref: ref);
 
@@ -464,7 +461,6 @@ class AgentChat extends ChangeNotifier {
 
   Future<Uint8List?> _fetchPicture(String ref, AgentPictures read) async {
     Uint8List? got;
-    final since = _lives;
     // A connection with many channels open refuses one more for a moment.
     for (var i = 0; i < 3; i++) {
       if (i > 0) await Future<void>.delayed(reconnectDelay);
@@ -484,8 +480,7 @@ class AgentChat extends ChangeNotifier {
         appLog.error(
           'agent chat $tab: picture not read: ${'$e'.split('\n').first}',
         );
-        // Read while the connection was away: a chip on screen asks again.
-        if (i == 2 && since == _lives) _picturesUnread.add(ref);
+        if (i == 2) _picturesUnread.add(ref);
       }
     }
     _pictureFetches.remove(ref);
@@ -2252,20 +2247,45 @@ class AgentChat extends ChangeNotifier {
     final ev = decoded['ev'];
     if (ev is! Map<String, dynamic>) return;
     final before = _entries.length;
+    final at = parseStamp(decoded['ts']) ?? parseStamp(ev['ts']);
+    _eventAt = at;
+    _insertedReload = false;
     if (ev['relay'] is String) {
       _relay(ev['relay'] as String, ev);
     } else {
       _content(ev);
     }
-    _stamp(before, parseStamp(decoded['ts']) ?? parseStamp(ev['ts']));
-    _trackTurn(decoded['ts']);
-    for (var i = before; i < _entries.length; i++) {
-      _ids[_entries[i]] ??= 's:$_eventSeq:${i - before}';
+    _eventAt = null;
+    if (!_insertedReload) {
+      if (_entries.length > before &&
+          ev['relay'] != 'claude_reloaded' &&
+          ev['relay'] != 'restore') {
+        _reloadNote = null;
+      }
+      _stamp(before, at);
+      for (var i = before; i < _entries.length; i++) {
+        _ids[_entries[i]] ??= 's:$_eventSeq:${i - before}';
+      }
     }
+    _trackTurn(decoded['ts']);
     notifyListeners();
   }
 
   int _eventSeq = 0;
+  DateTime? _eventAt;
+  bool _insertedReload = false;
+
+  /// A reload note just added, awaiting a restore card from the same reload.
+  ChatNotice? _reloadNote;
+
+  /// Restore cards that arrived before their reload note, waiting in order
+  /// for `claude_reloaded` to be inserted right above each.
+  final List<ChatRestore> _restoreWaiting = [];
+
+  /// Standalone reload notes / restore cards placed from `state.rows` that
+  /// are still awaiting their partner in `_placeRows`.
+  final Set<ChatNotice> _pastReloadNotes = {};
+  final Set<ChatRestore> _pastRestoreWaiting = {};
 
   /// What was said by the event just read is said at [at].
   void _stamp(int from, DateTime? at) {
@@ -2340,6 +2360,28 @@ class AgentChat extends ChangeNotifier {
     _rows.add((at: at, entries: made, task: task, exit: exit));
   }
 
+  static bool _isReloadNoteRow(_PastRow row) =>
+      row.entries.length == 1 &&
+      row.entries.single is ChatNotice &&
+      (row.entries.single as ChatNotice).reload;
+
+  static bool _isRestoreRow(_PastRow row) =>
+      row.entries.length == 1 && row.entries.single is ChatRestore;
+
+  /// Stably orders `_rows` by timestamp so a restore card that started before
+  /// its `claude_reloaded` note is placed before it in `_placeRows`.
+  void _sortPastRows() {
+    if (_rows.length < 2) return;
+    final indexed = [for (var i = 0; i < _rows.length; i++) (i, _rows[i])];
+    indexed.sort((a, b) {
+      final cmp = a.$2.at.compareTo(b.$2.at);
+      return cmp != 0 ? cmp : a.$1.compareTo(b.$1);
+    });
+    _rows
+      ..clear()
+      ..addAll([for (final item in indexed) item.$2]);
+  }
+
   /// Puts each past row where it happened, once what is around it is loaded.
   void _placeRows() {
     if (_rows.isEmpty) return;
@@ -2350,6 +2392,54 @@ class AgentChat extends ChangeNotifier {
       var i = _entries.indexWhere((e) => _timeOf[e]?.isAfter(row.at) ?? false);
       if (i < 0) i = _entries.length;
       if (i == 0 ? moreBefore : _entries[i - 1] is ChatHole) return false;
+      if (_isRestoreRow(row)) {
+        final card = row.entries.single as ChatRestore;
+        if (i > 0 &&
+            _entries[i - 1] is ChatNotice &&
+            (_pastReloadNotes.remove(_entries[i - 1]) ||
+                _entries[i - 1] == _reloadNote)) {
+          if (_entries[i - 1] == _reloadNote) _reloadNote = null;
+          _entries.insert(i, card);
+          return true;
+        }
+        if (i < _entries.length &&
+            _entries[i] is ChatNotice &&
+            (_pastReloadNotes.remove(_entries[i]) ||
+                _entries[i] == _reloadNote)) {
+          final note = _entries[i] as ChatNotice;
+          if (_reloadNote == note) _reloadNote = null;
+          _timeOf[note] = row.at;
+          _entries.insert(i + 1, card);
+          return true;
+        }
+        _entries.insert(i, card);
+        _pastRestoreWaiting.add(card);
+        return true;
+      }
+      if (_isReloadNoteRow(row)) {
+        final note = row.entries.single as ChatNotice;
+        var k = i - 1;
+        while (k >= 0 && _entries[k] is ChatAsked) {
+          k--;
+        }
+        if (k >= 0 &&
+            _entries[k] is ChatRestore &&
+            (_pastRestoreWaiting.remove(_entries[k]) ||
+                _restoreWaiting.remove(_entries[k]))) {
+          final card = _entries[k] as ChatRestore;
+          _timeOf[note] = _timeOf[card] ?? row.at;
+          _entries.insert(k, note);
+          return true;
+        }
+        _entries.insert(i, note);
+        if (i + 1 < _entries.length &&
+            _entries[i + 1] is ChatRestore &&
+            _restoreWaiting.remove(_entries[i + 1])) {
+          return true;
+        }
+        _pastReloadNotes.add(note);
+        return true;
+      }
       _entries.insertAll(i, row.entries);
       return true;
     });
@@ -2518,7 +2608,6 @@ class AgentChat extends ChangeNotifier {
         _limit = null;
         _link = AgentLink.live;
         // What could not be read while it was away may be now.
-        _lives++;
         _picturesUnread.clear();
         _replaying = false;
         _liveMark = _entries.length;
@@ -2575,6 +2664,7 @@ class AgentChat extends ChangeNotifier {
         _jobsSaid(ev['jobs']);
       case 'started':
         _dead = false;
+        _reloadNote = null;
         if (_replaying) {
           _entries.removeWhere(_exits.contains);
           _exits.clear();
@@ -2838,7 +2928,7 @@ class AgentChat extends ChangeNotifier {
         final note = _relayRow(kind, ev);
         if (note == null) break;
         _claudeVersion = BackgroundTask.text(ev['version'], 60);
-        _entries.add(note);
+        _placeReloadNote(note);
       case 'restore':
         _restore(ev);
       case 'rules_kept':
@@ -3173,6 +3263,7 @@ class AgentChat extends ChangeNotifier {
     _historyUuids.addAll([for (final l in page.lines) _lineUuid(l)]);
     _historyUuids.remove('');
     _placeRows();
+    _pruneReloadWaiters();
     if (moreBefore) unawaited(_loadEarlier());
   }
 
@@ -3433,6 +3524,10 @@ class AgentChat extends ChangeNotifier {
     _noticed.clear();
     _noteTasks.clear();
     _rows.clear();
+    _reloadNote = null;
+    _restoreWaiting.clear();
+    _pastReloadNotes.clear();
+    _pastRestoreWaiting.clear();
     _subRuns.clear();
     _dbAsks.clear();
     _stateEntries.clear();
@@ -3475,6 +3570,10 @@ class AgentChat extends ChangeNotifier {
   /// What the relay says is still true of the part of its log it left out.
   void _applyState(Map<String, dynamic> ev) {
     _rows.clear();
+    _reloadNote = null;
+    _restoreWaiting.clear();
+    _pastReloadNotes.clear();
+    _pastRestoreWaiting.clear();
     Map<String, dynamic>? map(Object? v) =>
         v is Map<String, dynamic> ? v : null;
     List<Map<String, dynamic>> list(Object? v) => [
@@ -3551,7 +3650,10 @@ class AgentChat extends ChangeNotifier {
     final restart = map(ev['restart']);
     if (restart != null) _restartWaiting = _deferred(restart);
     final rows = ev['rows'];
-    if (rows is List) rows.whereType<Map<String, dynamic>>().forEach(_pastRow);
+    if (rows is List) {
+      rows.whereType<Map<String, dynamic>>().forEach(_pastRow);
+      _sortPastRows();
+    }
     // The asks that wait, and the messages said while a turn ran that are not
     // read yet, as they came.
     for (final item in list(ev['open'])) {
@@ -3680,6 +3782,7 @@ class AgentChat extends ChangeNotifier {
     for (final run in runs) {
       if (run.isSubAgentCall) _registerCall(run);
     }
+    _pruneReloadWaiters();
   }
 
   /// The entries of transcript [lines], what is on show left as it is. [onto]
@@ -4078,6 +4181,31 @@ class AgentChat extends ChangeNotifier {
     return true;
   }
 
+  void _placeReloadNote(ChatNotice note) {
+    _pruneReloadWaiters();
+    if (_restoreWaiting.isNotEmpty) {
+      final card = _restoreWaiting.removeAt(0);
+      final idx = _entries.indexOf(card);
+      _timeOf[note] ??= _timeOf[card] ?? _eventAt;
+      _ids[note] ??= 's:$_eventSeq:0';
+      _entries.insert(idx, note);
+      _insertedReload = true;
+      _reloadNote = null;
+      return;
+    }
+    _entries.add(note);
+    _reloadNote = note;
+  }
+
+  void _pruneReloadWaiters() {
+    _restoreWaiting.removeWhere((r) => !_entries.contains(r));
+    _pastReloadNotes.removeWhere((n) => !_entries.contains(n));
+    _pastRestoreWaiting.removeWhere((r) => !_entries.contains(r));
+    if (_reloadNote != null && !_entries.contains(_reloadNote)) {
+      _reloadNote = null;
+    }
+  }
+
   /// The card for what a reload stopped, updated in place. A [past] one, read
   /// long after, leaves what claude was asked to the transcript.
   void _restore(Map<String, dynamic> ev, {bool past = false}) {
@@ -4085,7 +4213,16 @@ class AgentChat extends ChangeNotifier {
     if (id is! String || items is! List) return;
     var card = _entries.whereType<ChatRestore>().where((c) => c.id == id);
     final r = card.isEmpty ? ChatRestore(id) : card.first;
-    if (card.isEmpty) _entries.add(r);
+    if (card.isEmpty) {
+      _entries.add(r);
+      if (!past) {
+        if (_reloadNote != null) {
+          _reloadNote = null;
+        } else {
+          _restoreWaiting.add(r);
+        }
+      }
+    }
     final phase = ev['phase'];
     r.phase = phase is String ? phase : 'done';
     final left = ev['left_ms'];
@@ -4221,7 +4358,8 @@ class AgentChat extends ChangeNotifier {
         case 'tool_result':
           final id = block['tool_use_id'];
           if (id is! String) continue;
-          final result = _resultText(block['content']);
+          final raw = toolResultRawText(block['content']);
+          final result = truncateToolResult(raw);
           final run = _tools[id];
           if (run != null) {
             final first = !run.done;
@@ -4232,7 +4370,13 @@ class AgentChat extends ChangeNotifier {
             run
               ..rawResult = result
               ..result = outcome.text
-              ..skipped = outcome.skipped;
+              ..skipped = outcome.skipped
+              ..dbResult = parseDbToolResult(
+                run.name,
+                raw,
+                failed: outcome.failed,
+                skipped: outcome.skipped,
+              );
             run.failed = outcome.failed;
             run.denied =
                 run.failed &&
@@ -4350,8 +4494,6 @@ class AgentChat extends ChangeNotifier {
     }
     return false;
   }
-
-  static String _resultText(Object? content) => toolResultText(content);
 
   void _controlRequest(Map<String, dynamic> ev, {bool past = false}) {
     final id = ev['request_id'];

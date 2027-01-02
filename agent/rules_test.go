@@ -610,4 +610,57 @@ func TestACPSuggestedRulesAndMatcher(t *testing.T) {
 	if ruleMatchesCall(editRules[0], "Edit", map[string]any{"file_path": filepath.Join(folder, "other.go")}, folder) {
 		t.Error("Edit rule must not match a different file")
 	}
+
+	// Antigravity capitalized Path key matches without locations fallback.
+	agyEditRules := acpSuggestedRules("Edit", map[string]any{"Path": filePath}, folder)
+	if len(agyEditRules) != 1 || agyEditRules[0].String() != editRules[0].String() {
+		t.Fatalf("Edit with Path suggested = %v; want %v", agyEditRules, editRules)
+	}
+	if !ruleMatchesCall(agyEditRules[0], "Edit", map[string]any{"TargetFile": filePath}, folder) {
+		t.Error("Edit rule should match TargetFile on same file")
+	}
+
+	// Long safe Bash command (> 300 chars) still suggests prefix wildcard.
+	longGitCmd := "git commit -m " + strings.Repeat("a", 340)
+	longGitRules := acpSuggestedRules("Bash", map[string]any{"command": longGitCmd}, folder)
+	if len(longGitRules) != 1 || longGitRules[0].String() != "Bash(git:*)" {
+		t.Fatalf("long git command suggested = %v; want [Bash(git:*)]", longGitRules)
+	}
+	if !ruleMatchesCall(longGitRules[0], "Bash", map[string]any{"command": longGitCmd}, folder) {
+		t.Error("Bash(git:*) should match long git command")
+	}
+
+	// Long chained command (301..2000 chars) still suggests exact rule.
+	longChainCmd := "rm -f /tmp/x && echo " + strings.Repeat("b", 320)
+	longChainRules := acpSuggestedRules("Bash", map[string]any{"command": longChainCmd}, folder)
+	if len(longChainRules) != 1 || longChainRules[0].String() != "Bash("+longChainCmd+")" {
+		t.Fatalf("long chained command suggested = %v; want exact command", longChainRules)
+	}
+	if !ruleMatchesCall(longChainRules[0], "Bash", map[string]any{"command": longChainCmd}, folder) {
+		t.Error("long exact rule should match identical command")
+	}
+
+	// Real agy run_command, edit_file, and MCP (kind:"other" + args fallback) mapping.
+	tool1, in1 := mapACPToolCallWithMeta(
+		"execute", "run_command", "rm -f /tmp/x && echo done",
+		[]byte(`{"CommandLine":"rm -f /tmp/x && echo done","Cwd":"/tmp","WaitMsBeforeAsync":5000,"toolSummary":"Run probe"}`),
+		nil, "",
+	)
+	if tool1 != "Bash" || in1["command"] != "rm -f /tmp/x && echo done" {
+		t.Fatalf("mapACPToolCallWithMeta(run_command) = (%q, %#v)", tool1, in1)
+	}
+	tool2, in2 := mapACPToolCallWithMeta(
+		"other", "mcp__github__list_issues", "List GitHub issues",
+		[]byte(`{}`), []byte(`{"repo":"wren"}`), "",
+	)
+	if tool2 != "mcp__github__list_issues" || in2["repo"] != "wren" {
+		t.Fatalf("mapACPToolCallWithMeta(mcp) = (%q, %#v)", tool2, in2)
+	}
+	tool3, in3 := mapACPToolCallWithMeta(
+		"edit", "edit_file", "Edit main.go",
+		[]byte(`{"Path":"`+filepath.ToSlash(filePath)+`"}`), nil, "",
+	)
+	if tool3 != "Edit" || in3["file_path"] != filepath.ToSlash(filePath) {
+		t.Fatalf("mapACPToolCallWithMeta(edit_file) = (%q, %#v)", tool3, in3)
+	}
 }

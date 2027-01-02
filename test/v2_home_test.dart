@@ -2817,11 +2817,19 @@ void main() {
         ('Rename…', AgentMenuAction.renameAgent),
         ('Reset to automatic name', AgentMenuAction.resetAgentName),
         ('Sleep when idle…', AgentMenuAction.sleepWhenIdle),
+        ('Restart agent', AgentMenuAction.restartAgent),
       ]) {
         await _menu(tester, 'busy', item);
         final asked = rig.opened.last.focus;
         expect(asked.action, action, reason: item);
         expect((asked.project, asked.tab), ('api', 'api-busy'), reason: item);
+      }
+      // Restart agent works from the sidebar for sleeping and stopped agents too.
+      for (final name in const ['asleep', 'gone']) {
+        await _menu(tester, name, 'Restart agent');
+        final asked = rig.opened.last.focus;
+        expect(asked.action, AgentMenuAction.restartAgent, reason: name);
+        expect((asked.project, asked.tab), ('api', 'api-$name'), reason: name);
       }
       // Only an agent with an older helper has a reload to take.
       expect(find.text('Reload agent…'), findsNothing);
@@ -3034,7 +3042,12 @@ void main() {
         return labels;
       }
 
-      const own = ['Rename…', 'Reset to automatic name', 'Sleep when idle…'];
+      const own = [
+        'Rename…',
+        'Reset to automatic name',
+        'Sleep when idle…',
+        'Restart agent',
+      ];
       expect(await menuOf('idle'), ['Open', ...own, 'Close agent']);
       expect(await menuOf('busy'), [...own, 'Close agent']);
       // Tab layout Vertical: the open one's row carries its tab's entries.
