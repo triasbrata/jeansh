@@ -30,7 +30,7 @@
   "lib/src/ui/file_search_page.dart": 1,
   "lib/src/ui/git_diff_page.dart": 13,
   "lib/src/ui/host_edit_page.dart": 2,
-  "lib/src/ui/hosts_cards.dart": 9,
+  "lib/src/ui/hosts_cards.dart": 2,
   "lib/src/ui/key_bar.dart": 4,
   "lib/src/ui/key_tools.dart": 2,
   "lib/src/ui/known_hosts_page.dart": 1,

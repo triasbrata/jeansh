@@ -259,12 +259,26 @@ void main() {
     var palettes = 0;
     await _pump(tester, [_host('a')], palette: () => palettes++);
     expect(find.byType(TextField), findsNothing);
+    final trigger = find.byType(TuiSearchButton);
+    expect(trigger, findsOneWidget);
+    expect(tester.getSize(trigger).height, TermulInputs.height);
+    final icon = tester.widget<Icon>(
+      find.descendant(of: trigger, matching: find.byIcon(Icons.search)),
+    );
+    expect(icon.size, 15);
     await tester.tap(find.byKey(const ValueKey('hosts-search')));
     await tester.pump();
     expect(palettes, 1);
     // Settings is in the sidebar, so not among the shortcuts.
     expect(find.byTooltip('Settings'), findsNothing);
     expect(find.byTooltip('Logs'), findsOneWidget);
+    expect(
+      find.descendant(
+        of: find.byTooltip('Logs'),
+        matching: find.byType(TuiButton),
+      ),
+      findsOneWidget,
+    );
   });
 
   testWidgets('Recent sessions lists each host once, newest first, and a tap '
@@ -579,5 +593,39 @@ void main() {
     expect(find.text('Not connected'), findsOneWidget);
     expect(find.textContaining('read-only'), findsOneWidget);
     expect(find.text('PRODUCTION'), findsOneWidget);
+  });
+
+  testWidgets('HostsEmpty uses TuiEmptyCard with the two buttons', (
+    tester,
+  ) async {
+    var hosts = 0;
+    var databases = 0;
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: HostsEmpty(
+            onHost: () => hosts++,
+            onDatabase: () => databases++,
+          ),
+        ),
+      ),
+    );
+    final card = find.byType(TuiEmptyCard);
+    expect(card, findsOneWidget);
+    expect(find.text('No hosts yet'), findsOneWidget);
+    expect(
+      find.text(
+        'Add a server to connect over SSH with a password, a private key '
+        'or Tailscale.',
+      ),
+      findsOneWidget,
+    );
+    expect(
+      find.descendant(of: card, matching: find.byType(TuiButton)),
+      findsNWidgets(2),
+    );
+    await tester.tap(find.bySemanticsLabel('Add host'));
+    await tester.tap(find.bySemanticsLabel('Add database'));
+    expect((hosts, databases), (1, 1));
   });
 }
