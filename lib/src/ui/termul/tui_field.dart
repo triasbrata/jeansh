@@ -25,6 +25,7 @@ class TuiField extends StatelessWidget {
     required this.controller,
     this.hint,
     this.obscure = false,
+    this.readOnly = false,
     this.keyboardType,
     this.textInputAction,
     this.inputFormatters,
@@ -49,6 +50,7 @@ class TuiField extends StatelessWidget {
   final TextEditingController controller;
   final String? hint;
   final bool obscure;
+  final bool readOnly;
   final TextInputType? keyboardType;
   final TextInputAction? textInputAction;
   final List<TextInputFormatter>? inputFormatters;
@@ -113,6 +115,7 @@ class TuiField extends StatelessWidget {
           TextFormField(
             controller: controller,
             focusNode: focusNode,
+            readOnly: readOnly,
             obscureText: obscure,
             autofocus: autofocus,
             keyboardType: keyboardType,
