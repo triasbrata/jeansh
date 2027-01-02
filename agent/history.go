@@ -515,6 +515,9 @@ func (s *histSource) entry(i int) (*histEntry, error) {
 // never so long that it alone fills the page. It stays one line, so a page's
 // lines are its records.
 func leanLine(line []byte) []byte {
+	if lean, ok := withoutResultPictures(line); ok {
+		line = lean
+	}
 	big := len(line) > transcriptMaxLine
 	extra := bytes.Contains(line, []byte(`"toolUseResult"`))
 	if !big && !extra {

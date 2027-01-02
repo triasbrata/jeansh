@@ -7,6 +7,7 @@ import 'package:flutter/material.dart';
 import '../../agent/agent_chat.dart';
 import '../../agent/agent_processes.dart';
 import '../tui.dart';
+import 'machine_pictures.dart';
 import 'process_view.dart';
 import 'schedules_view.dart';
 import 'sub_agent_view.dart';
@@ -227,17 +228,21 @@ class SubAgentScreen extends StatelessWidget {
         id: id,
         footer: true,
         onTapLink: onTapLink,
-        onOpenSub: (inner) => Navigator.of(context).push<void>(
-          MaterialPageRoute(
-            builder: (_) => SubAgentScreen(
-              hostId: hostId,
-              agent: agent,
-              chat: chat,
-              id: inner,
-              onTapLink: onTapLink,
-            ),
-          ),
-        ),
+        onOpenSub: (inner) {
+          // The page is a route of its own: it is given this one's pictures.
+          final pictures = context
+              .getInheritedWidgetOfExactType<ConversationPictures>();
+          final screen = SubAgentScreen(
+            hostId: hostId,
+            agent: agent,
+            chat: chat,
+            id: inner,
+            onTapLink: onTapLink,
+          );
+          Navigator.of(context).push<void>(
+            MaterialPageRoute(builder: (_) => pictures?.over(screen) ?? screen),
+          );
+        },
       ),
     ),
   );

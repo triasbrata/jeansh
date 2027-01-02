@@ -23,6 +23,7 @@ import 'sftp_file_browser.dart';
 class LocalFileBrowser
     implements
         FileBrowser,
+        StampCapable,
         FileSearchCapable,
         SudoCapable,
         FolderArchiveCapable {
@@ -108,6 +109,12 @@ class LocalFileBrowser
     }
     SftpFileBrowser.sortEntries(entries);
     return entries;
+  });
+
+  @override
+  Future<FileStamp?> fileStamp(String path) => _guard('look at $path', () async {
+    final stat = await _statOrNull(path);
+    return stat == null ? null : _stampOf(stat);
   });
 
   @override

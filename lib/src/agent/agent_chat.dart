@@ -112,6 +112,18 @@ typedef AgentHistory = Future<List<String>> Function(String sessionId);
 /// A picture's bytes by the name the host keeps it under.
 typedef AgentPictures = Future<Uint8List> Function(String ref);
 
+/// Why a picture cannot be shown. With [again] a later read may find it,
+/// else it would say the same.
+class PictureRefused implements Exception {
+  const PictureRefused(this.why, {this.again = false});
+
+  final String why;
+  final bool again;
+
+  @override
+  String toString() => why;
+}
+
 /// The last lines of a background task's output, by session and task id.
 typedef AgentTaskTail = Future<String> Function(String session, String task);
 
@@ -419,25 +431,48 @@ class AgentChat extends ChangeNotifier {
   final PictureCache pictureCache;
   final Map<String, Future<Uint8List?>> _pictureFetches = {};
   final Map<String, bool> _picturesGone = {};
-  final Set<String> _picturesUnread = {};
+
+  /// Not got, each with what it was read through when that failed.
+  final Map<String, Set<Object?>> _picturesUnread = {};
+  final Map<String, String> _pictureWhy = {};
+
+  /// Those [retryPicture] waits for.
+  final _picturesWanted = <String>{};
+
+  /// How many pictures are read at once, and those waiting for a turn.
+  static const _picturesAtOnce = 3;
+  int _picturesReading = 0;
+  final _picturesQueued = <Completer<void>>[];
+
+  /// Why [ref] is gone, where its reader said.
+  String? pictureProblem(String ref) => _pictureWhy[ref];
+
+  /// How often the relay has become live: a read begun before the last time
+  /// is not held against its picture.
+  int _lives = 0;
 
   /// What this host's picture [ref] is kept under.
   PictureKey pictureKey(String ref) => (host: hostKey, ref: ref);
 
   /// What there is of the picture [ref], and with [ask] the host asked for
-  /// it where it is not kept: its bytes, or gone (the host does not keep
+  /// it (or [from], for one that is read some other way) where it is not
+  /// kept: its bytes, or gone (the host does not keep
   /// it), or unread (it was not got from there), or neither while it is not
-  /// here yet.
+  /// here yet. One not got through another [source] than this is asked again.
   ({Uint8List? bytes, bool gone, bool tooOld, bool unread}) pictureOf(
     String ref, {
     bool ask = true,
+    AgentPictures? from,
+    Object? source,
   }) {
     final bytes = pictureCache.of(pictureKey(ref), _disposed ? null : this);
     final tooOld = _picturesGone[ref];
-    final unread = _picturesUnread.contains(ref);
-    final read = pictures;
+    final failed = _picturesUnread[ref];
+    final unread =
+        failed != null && (source == null || failed.contains(source));
+    final read = from ?? pictures;
     if (ask && bytes == null && tooOld == null && !unread && read != null) {
-      _pictureFetches[ref] ??= _fetchPicture(ref, read);
+      _pictureFetches[ref] ??= _fetchPicture(ref, read, source);
     }
     return (
       bytes: bytes,
@@ -449,25 +484,81 @@ class AgentChat extends ChangeNotifier {
 
   /// Asks again for one that could not be had, and waits: its bytes, else
   /// null.
-  Future<Uint8List?> retryPicture(String ref) async {
+  Future<Uint8List?> retryPicture(
+    String ref, {
+    AgentPictures? from,
+    Object? source,
+  }) async {
     final again =
-        _picturesUnread.remove(ref) | (_picturesGone.remove(ref) != null);
-    final kept = pictureOf(ref).bytes;
+        (_picturesUnread.remove(ref) != null) |
+        (_picturesGone.remove(ref) != null);
+    _pictureWhy.remove(ref);
+    _picturesWanted.add(ref);
+    final kept = pictureOf(ref, from: from, source: source).bytes;
     final fetch = _pictureFetches[ref];
     if (again && !_disposed) notifyListeners();
-    // The read's own bytes: the cache may have let go of them already.
-    return kept ?? await fetch;
+    try {
+      // The read's own bytes: the cache may have let go of them already.
+      return kept ?? await fetch;
+    } finally {
+      _picturesWanted.remove(ref);
+    }
   }
 
-  Future<Uint8List?> _fetchPicture(String ref, AgentPictures read) async {
+  /// [ref]'s bytes were got and are no picture after all.
+  void pictureBroken(String ref, String why) {
+    _pictureWhy[ref] = why;
+    _picturesGone[ref] = false;
+    if (!_disposed) notifyListeners();
+  }
+
+  void _pictureTurnOver() {
+    if (_picturesQueued.isEmpty) {
+      _picturesReading--;
+    } else {
+      _picturesQueued.removeAt(0).complete();
+    }
+  }
+
+  Future<Uint8List?> _fetchPicture(
+    String ref,
+    AgentPictures read,
+    Object? source,
+  ) async {
+    if (_picturesReading < _picturesAtOnce) {
+      _picturesReading++;
+    } else {
+      final turn = Completer<void>();
+      _picturesQueued.add(turn);
+      await turn.future;
+      // Gone from the screen while it waited: asked again when it is back.
+      if (_disposed ||
+          !(_picturesWanted.contains(ref) ||
+              pictureCache.held(pictureKey(ref)))) {
+        _pictureFetches.remove(ref);
+        _pictureTurnOver();
+        return null;
+      }
+    }
     Uint8List? got;
+    final since = _lives;
     // A connection with many channels open refuses one more for a moment.
     for (var i = 0; i < 3; i++) {
       if (i > 0) await Future<void>.delayed(reconnectDelay);
       if (_disposed) break;
       try {
         got = await read(ref);
+        _picturesUnread.remove(ref);
+        _pictureWhy.remove(ref);
         if (!_disposed) pictureCache.put(pictureKey(ref), got, this);
+        break;
+      } on PictureRefused catch (e) {
+        _pictureWhy[ref] = e.why;
+        if (!e.again) {
+          _picturesGone[ref] = false;
+        } else if (since == _lives) {
+          (_picturesUnread[ref] ??= {}).add(source);
+        }
         break;
       } catch (e) {
         final tooOld =
@@ -480,9 +571,13 @@ class AgentChat extends ChangeNotifier {
         appLog.error(
           'agent chat $tab: picture not read: ${'$e'.split('\n').first}',
         );
-        if (i == 2) _picturesUnread.add(ref);
+        // Read while the connection was away: a chip on screen asks again.
+        if (i == 2 && since == _lives) {
+          (_picturesUnread[ref] ??= {}).add(source);
+        }
       }
     }
+    _pictureTurnOver();
     _pictureFetches.remove(ref);
     if (!_disposed) notifyListeners();
     return got;
@@ -2794,6 +2889,7 @@ class AgentChat extends ChangeNotifier {
         _limit = null;
         _link = AgentLink.live;
         // What could not be read while it was away may be now.
+        _lives++;
         _picturesUnread.clear();
         _replaying = false;
         _liveMark = _entries.length;
@@ -4871,6 +4967,7 @@ class AgentChat extends ChangeNotifier {
             run
               ..rawResult = result
               ..result = outcome.text
+              ..pictures = toolResultPictures(block['content'])
               ..skipped = outcome.skipped
               ..dbResult = parseDbToolResult(
                 run.name,

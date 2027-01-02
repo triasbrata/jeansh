@@ -220,7 +220,8 @@ class PathMention {
 const _extensions =
     'dart|go|rs|ts|tsx|js|jsx|mjs|cjs|py|rb|java|kt|kts|swift|c|h|cc|cpp|hpp|cs|'
     'php|sh|bash|zsh|md|mdx|json|yaml|yml|toml|xml|html|css|scss|sql|txt|lock|'
-    'mod|sum|gradle|proto|vue|svelte|ini|conf|env|cfg|ex|exs|erl|lua|zig|nix|tf';
+    'mod|sum|gradle|proto|vue|svelte|ini|conf|env|cfg|ex|exs|erl|lua|zig|nix|tf|'
+    'png|jpg|jpeg|gif|webp|bmp|PNG|JPG|JPEG';
 
 final _pathPattern = RegExp(
   r'(?<![\w/.~@:\-])@?((?:~/|\.{1,2}/|/)?(?:[\w.\-]+/)*[\w\-]+(?:\.[\w\-]+)*\.(?:'
@@ -265,9 +266,18 @@ String linkifyPaths(String text) {
 }
 
 String _linkifyLine(String line) {
-  // Split on inline code spans and existing links; only the prose between
-  // them is looked at.
-  final skip = RegExp(r'`[^`]*`|\[[^\]]*\]\([^)]*\)|<[^>]*>');
+  // Split on inline code spans, links and pictures that are there already,
+  // whole web addresses, and a link's definition (as `[shot]: a.png`); only
+  // the prose between them is looked at.
+  final skip = RegExp(
+    r'`[^`]*`'
+    // Brackets in the words and round brackets in the address, two deep.
+    r'|\[(?:[^\[\]]|\[(?:[^\[\]]|\[[^\[\]]*\])*\])*\]'
+    r'(?:\((?:[^()]|\([^()]*\))*\)|\[[^\]]*\])'
+    r'|<[^>]*>'
+    r'|(?:[A-Za-z][A-Za-z0-9+.\-]*://|www\.)[^\s<>`]+'
+    r'|^\s{0,3}\[[^\]]+\]:.*$',
+  );
   final out = StringBuffer();
   var at = 0;
   for (final m in skip.allMatches(line)) {
@@ -305,11 +315,18 @@ String _linkifyProse(String s) {
   final enc = hash < 0 ? rest : rest.substring(0, hash);
   final line = hash < 0 ? null : int.tryParse(rest.substring(hash + 2));
   try {
-    return (path: Uri.decodeComponent(enc), line: line);
+    final path = Uri.decodeComponent(enc);
+    return hasControlCharacter(path) ? null : (path: path, line: line);
   } on FormatException {
+    return null;
+  } on ArgumentError {
     return null;
   }
 }
+
+/// A path with one is never sent to a host: a NUL ends OpenSSH's SFTP server.
+bool hasControlCharacter(String path) =>
+    path.contains(RegExp(r'[\x00-\x1f\x7f-\x9f]'));
 
 /// The files opened lately from one agent, newest first, kept on this device.
 class AgentRecentFiles {
