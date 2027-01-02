@@ -40,6 +40,7 @@ import '../../session/local_transport.dart' show localHostId;
 import '../../session/session_manager.dart';
 import '../chat_page.dart' show FolderPicker;
 import '../ctrl_click.dart' show LinkCandidate, LinkKind;
+import '../right_click.dart' show disabledAction;
 import '../terminal_page.dart' show openUrl;
 import '../toast.dart';
 import '../tui.dart';
@@ -1564,10 +1565,17 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
         if (tab != null) await _resetTabName((project: project!, tab: tab));
       case AgentMenuAction.sleepWhenIdle:
         if (tab != null) await _idleDialog((project: project!, tab: tab));
+      case AgentMenuAction.restartAgent:
+        if (tab != null) await _restartAgent(w.id, tab.id);
       case AgentMenuAction.reloadAgent:
         if (tab != null) await _reloadDialog(w.id, tab.id);
     }
   }
+
+  final _restarting = <String>{};
+
+  bool get _hostDisconnected =>
+      widget.onReconnect != null && !widget.session.isConnected;
 
   /// Whether each project's folder is on the host, by path: false is a folder
   /// that is not there, which the sidebar warns of and the terminal says.
@@ -2667,6 +2675,115 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
     _openSelected();
   }
 
+  /// Restarts the agent's child process cleanly while preserving its session.
+  ///
+  /// Uses the live relay's `jeansh_restart` when attached and running; for
+  /// sleeping, waking, detached, stopped, or background agents, stops with
+  /// `--reload` (keeping rules/jobs) and restarts/wakes via `ensureStarted`.
+  Future<void> _restartAgent(String wsId, String tabId) async {
+    if (_hostDisconnected) {
+      if (mounted) {
+        showToast(
+          context,
+          'Host is disconnected. Reconnect to restart the agent.',
+          type: TuiToastType.warning,
+        );
+      }
+      return;
+    }
+    final key = '$wsId/$tabId';
+    if (!_restarting.add(key)) return;
+    try {
+      final ws = _ws.workspaces.where((w) => w.id == wsId).firstOrNull;
+      final tab = ws?.allTabs.where((t) => t.id == tabId).firstOrNull;
+      if (ws == null || tab == null) {
+        if (mounted) {
+          showToast(context, 'That agent is gone.', type: TuiToastType.warning);
+        }
+        return;
+      }
+      _noWake.remove(key);
+      _startErrors.remove(key);
+
+      final chat = _chats[key];
+      if (chat != null && chat.hold != null) {
+        await _holdStop(ws, tab);
+        return;
+      }
+
+      if (chat == null) {
+        await _ws.refreshStates();
+        if (!mounted) return;
+      }
+
+      final status = statusOf(wsId, tabId);
+      final canRelayRestart =
+          chat != null &&
+          chat.link == AgentLink.live &&
+          (status == AgentTabStatus.running ||
+              status == AgentTabStatus.working);
+      if (canRelayRestart && chat.restart()) {
+        if (mounted) {
+          showToast(context, 'Restarting ${tab.name}…');
+        }
+        return;
+      }
+
+      var started = false;
+      var stopped = false;
+      chat?.pause();
+      try {
+        await _ws.cli.stop(
+          wsId,
+          tabId,
+          reload: true,
+          ifIdle:
+              status == AgentTabStatus.running ||
+              status == AgentTabStatus.working ||
+              status == AgentTabStatus.sleeping ||
+              status == AgentTabStatus.waking,
+        );
+        stopped = true;
+        if (!mounted) return;
+        final session = await _ws.ensureStarted(wsId, tabId);
+        if (session != null) chat?.sessionId = session;
+        started = session != null;
+        await _ws.refreshStates();
+        if (mounted && started) {
+          showToast(context, 'Restarted ${tab.name}.');
+        }
+      } on AgentCliException catch (e) {
+        if (stopped || chat == null) {
+          _startFailed(wsId, tabId, e.message);
+        } else if (mounted) {
+          showToast(context, e.message, type: TuiToastType.warning);
+        }
+      } catch (e) {
+        final message = stopped || chat == null
+            ? 'Could not restart ${tab.name}: $e'
+            : 'The host did not take that.';
+        if (stopped || chat == null) {
+          _startFailed(wsId, tabId, message);
+        } else if (mounted) {
+          showToast(context, message, type: TuiToastType.warning);
+        }
+      } finally {
+        if (_chats[key] == chat && chat != null) {
+          if (started || !stopped) {
+            unawaited(chat.reopen());
+          } else {
+            _chats.remove(key)?.dispose();
+          }
+        }
+      }
+      if (!mounted) return;
+      setState(() {});
+      if (started) _openSelected();
+    } finally {
+      _restarting.remove(key);
+    }
+  }
+
   /// What the agent list says under a running agent: when it sleeps, what
   /// holds it awake, or that it never does.
   String? noteOf(String wsId, String tabId) {
@@ -3101,6 +3218,13 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
       menu: [
         if (open) ('Rename…', () => _renameTabDialog(_refOf(sel))),
         if (open)
+          (
+            'Restart agent',
+            _hostDisconnected
+                ? disabledAction
+                : () => unawaited(_restartAgent(ws.id, sel.tab.id)),
+          ),
+        if (open)
           ('Reload agent…', () => unawaited(_reloadDialog(ws.id, sel.tab.id))),
       ],
       onTap: () {},
@@ -3180,11 +3304,13 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
       VoidCallback run, {
       String? logName,
       bool destructive = false,
+      bool enabled = true,
     }) => TuiMenuItem(
       value: run,
       label: label,
       logName: logName,
       destructive: destructive,
+      enabled: enabled,
     );
     final run = await showMenuSheet<VoidCallback>(context, [
       item('Workspaces', _openWorkspaces),
@@ -3210,6 +3336,12 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
       ),
       if (open) ...[
         item('Sleep when idle…', () => _idleDialog(_refOf(sel))),
+        item(
+          'Restart agent',
+          () => unawaited(_restartAgent(ws.id, sel.tab.id)),
+          logName: 'Restart agent',
+          enabled: !_hostDisconnected,
+        ),
         item('Rename…', () => _renameTabDialog(_refOf(sel))),
         item('Reset to automatic name', () => _resetTabName(_refOf(sel))),
         if (_ws.infoOf(ws.id, sel.tab.id)?.needsReload ?? false)
