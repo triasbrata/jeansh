@@ -434,7 +434,7 @@ class GitHubTracker implements Tracker {
       );
       sent.followRedirects = false;
       // A token that is no header value throws a FormatException holding it,
-      // which the catch below replaces.
+      // which [_read] replaces.
       sent.headers
         ..set(HttpHeaders.authorizationHeader, 'Bearer $secret')
         ..set(HttpHeaders.acceptHeader, 'application/vnd.github+json')
@@ -472,8 +472,6 @@ class GitHubTracker implements Tracker {
       throw const TrackerFailed();
     } on IOException {
       throw const TrackerOffline();
-    } catch (_) {
-      throw const TrackerFailed();
     }
   }
 }

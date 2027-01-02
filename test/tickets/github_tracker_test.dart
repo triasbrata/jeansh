@@ -186,8 +186,9 @@ void main() {
         switch (path) {
           case '/user/installations':
             return _ok({
-              'total_count': 3,
+              'total_count': 4,
               'installations': [
+                {'id': 4},
                 {'id': 1, 'suspended_at': null},
                 {'id': 2},
                 {'id': 3, 'suspended_at': '2027-01-01T00:00:00Z'},
@@ -209,7 +210,8 @@ void main() {
               ],
             });
         }
-        return _status(404);
+        // Installation 4 refuses.
+        return _status(403);
       };
       final places = await tracker.places();
       expect(places, hasLength(151));
