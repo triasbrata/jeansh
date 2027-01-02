@@ -27,7 +27,7 @@ const dbFoldedRows = 9;
 /// What a grid's header and each of its rows take.
 const _headerHeight = 34.0, _rowHeight = 31.0;
 
-const _sentNote = 'Results are sent to Anthropic with this conversation.';
+const _sentNote = 'Results are sent to the model with this conversation.';
 
 /// `PostgreSQL` for `postgres`.
 String _engineLabel(String engine) =>

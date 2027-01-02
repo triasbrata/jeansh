@@ -3674,7 +3674,7 @@ class AgentChat extends ChangeNotifier {
         'modelUsage': {
           '': {'contextWindow': usage['window']},
         },
-      });
+      }, fromState: true);
     }
     for (final e in list(ev['bg'])) {
       if (e['type'] == 'end_all') {
@@ -4021,7 +4021,7 @@ class AgentChat extends ChangeNotifier {
   ChatQuota? get quota => _quota;
   ChatQuota? _quota;
 
-  void _stats(Map<String, dynamic> ev) {
+  void _stats(Map<String, dynamic> ev, {bool fromState = false}) {
     switch (ev['type']) {
       case 'system' when ev['subtype'] == 'init' || ev['subtype'] == 'status':
         final cwd = ev['cwd'];
@@ -4108,6 +4108,7 @@ class AgentChat extends ChangeNotifier {
           _costUsd = cost.toDouble();
         }
         final usage = ev['usage'];
+        var resultTokens = 0;
         if (usage is Map) {
           int count(String key) {
             final value = usage[key];
@@ -4119,26 +4120,48 @@ class AgentChat extends ChangeNotifier {
               count('cache_creation_input_tokens') +
               count('cache_read_input_tokens');
           final output = count('output_tokens');
-          if (input + output > 0) {
+          resultTokens = input + output;
+          if (resultTokens > 0) {
             _tokensIn = (_tokensIn ?? 0) + input;
             _tokensOut = (_tokensOut ?? 0) + output;
           }
         }
         final usages = ev['modelUsage'];
-        final window = usages is Map
-            ? usages.values
-                  .whereType<Map>()
-                  .map((u) => u['contextWindow'])
-                  .whereType<int>()
-                  .firstOrNull
-            : null;
+        int? window;
+        String? usageModel;
+        if (usages is Map) {
+          for (final entry in usages.entries) {
+            final u = entry.value;
+            if (u is Map && u['contextWindow'] is int) {
+              final w = u['contextWindow'] as int;
+              if (w > 0) {
+                window = w;
+                if (entry.key is String && (entry.key as String).isNotEmpty) {
+                  usageModel = entry.key as String;
+                }
+                break;
+              }
+            }
+          }
+        }
         final c = _context;
-        if (window != null && window > 0 && c != null) {
-          _context = ChatContext(
-            tokens: c.tokens,
-            model: c.model,
-            reportedWindow: window,
-          );
+        if (c != null) {
+          if (window != null && window > 0) {
+            _context = ChatContext(
+              tokens: c.tokens,
+              model: c.model ?? usageModel ?? _modelId,
+              reportedWindow: window,
+            );
+          }
+        } else if (!fromState && resultTokens > 0) {
+          final model = usageModel ?? _modelId;
+          if (!(model?.startsWith('<') ?? false)) {
+            _context = ChatContext(
+              tokens: resultTokens,
+              model: model,
+              reportedWindow: window,
+            );
+          }
         }
     }
   }
