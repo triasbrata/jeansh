@@ -142,24 +142,27 @@ Future<(AgentChat, _Attach, ChatToolRun)> _denied() async {
 
 void main() {
   group('the rule a call gets', () {
-    test('Bash is the exact command, and no rule where one would allow more', () {
-      expect(narrowestRule('Bash', _bash)!.text, 'Bash(go test ./...)');
-      for (final command in [
-        'rm -rf build/*', // reads as a pattern
-        'git log:*',
-        'go test ./...\nrm -rf x',
-        'bash -c "\necho 1"',
-        'env FOO=1 ${'x' * 300}',
-        'export PATH=/a\t/b',
-      ]) {
-        expect(
-          narrowestRule('Bash', {'command': command}),
-          isNull,
-          reason: command,
-        );
-      }
-      expect(narrowestRule('Bash', {}), isNull);
-    });
+    test(
+      'Bash is the exact command, and no rule where one would allow more',
+      () {
+        expect(narrowestRule('Bash', _bash)!.text, 'Bash(go test ./...)');
+        for (final command in [
+          'rm -rf build/*', // reads as a pattern
+          'git log:*',
+          'go test ./...\nrm -rf x',
+          'bash -c "\necho 1"',
+          'env FOO=1 ${'x' * 300}',
+          'export PATH=/a\t/b',
+        ]) {
+          expect(
+            narrowestRule('Bash', {'command': command}),
+            isNull,
+            reason: command,
+          );
+        }
+        expect(narrowestRule('Bash', {}), isNull);
+      },
+    );
 
     test('the edit tools are one Edit rule on the file, from the root with '
         'two slashes, as Claude reads it', () {
@@ -174,10 +177,7 @@ void main() {
         'Edit(//n.ipynb)',
       );
       expect(narrowestRule('Read', {'file_path': '/x'})!.text, 'Read(//x)');
-      expect(
-        narrowestRule('Read', {'file_path': '~/x'})!.text,
-        'Read(~/x)',
-      );
+      expect(narrowestRule('Read', {'file_path': '~/x'})!.text, 'Read(~/x)');
       expect(
         narrowestRule('Edit', {'file_path': r'C:\p\a.txt'})!.text,
         r'Edit(C:\p\a.txt)',
@@ -208,7 +208,12 @@ void main() {
 
     test('only a rule naming one file is said to cover its later changes or '
         'reads', () {
-      for (final content in ['//a/b.txt', '~/b.txt', '/src/b.txt', r'C:\b.txt']) {
+      for (final content in [
+        '//a/b.txt',
+        '~/b.txt',
+        '/src/b.txt',
+        r'C:\b.txt',
+      ]) {
         expect(
           fileRuleNote([PermissionRule('Edit', content)]),
           'Also allows later changes of this file.',
@@ -814,7 +819,10 @@ void main() {
       await a.flush();
       expect(told(a), [words(AllowScope.once)]);
       final r = chat.retryOf(run)!;
-      expect((r.rule, r.why), (RuleSave.unsaved, 'its settings are behind a link'));
+      expect(
+        (r.rule, r.why),
+        (RuleSave.unsaved, 'its settings are behind a link'),
+      );
       a.ev(_ask('r2', 'Bash', _bash));
       await a.flush();
       expect(a.answers.last.containsKey('updatedPermissions'), isFalse);
@@ -837,10 +845,7 @@ void main() {
         expect((r.rule, r.told), (RuleSave.kept, false));
         expect(chat.retryDenied(run, AllowScope.once), isTrue);
         // The same words, the rule not asked for again.
-        expect(told(a), [
-          words(AllowScope.session),
-          words(AllowScope.session),
-        ]);
+        expect(told(a), [words(AllowScope.session), words(AllowScope.session)]);
         expect(
           a.written.where((w) => w['type'] == 'control_request'),
           hasLength(1),
@@ -850,20 +855,23 @@ void main() {
       });
     }
 
-    test('a rule kept while this device was away is not told by itself', () async {
-      final (chat, a, run) = await _denied();
-      chat.retryDenied(run, AllowScope.session);
-      a.relay('attached');
-      await kept(a);
-      a.relay('live');
-      await a.flush();
-      expect(told(a), isEmpty);
-      final r = chat.retryOf(run)!;
-      expect((r.rule, r.told), (RuleSave.kept, false));
-      chat.retryDenied(run, AllowScope.session);
-      expect(told(a), [words(AllowScope.session)]);
-      chat.dispose();
-    });
+    test(
+      'a rule kept while this device was away is not told by itself',
+      () async {
+        final (chat, a, run) = await _denied();
+        chat.retryDenied(run, AllowScope.session);
+        a.relay('attached');
+        await kept(a);
+        a.relay('live');
+        await a.flush();
+        expect(told(a), isEmpty);
+        final r = chat.retryOf(run)!;
+        expect((r.rule, r.told), (RuleSave.kept, false));
+        chat.retryDenied(run, AllowScope.session);
+        expect(told(a), [words(AllowScope.session)]);
+        chat.dispose();
+      },
+    );
 
     test('a pick the log says nothing of gives the buttons back, and its late '
         'answer is still the row\'s', () async {
@@ -894,7 +902,10 @@ void main() {
         expect(r.scope, scope);
         expect(r.told, isTrue);
         expect(chat.retryDenied(run, scope), isTrue);
-        expect(a.written.where((w) => w['type'] != 'control_response'), isEmpty);
+        expect(
+          a.written.where((w) => w['type'] != 'control_response'),
+          isEmpty,
+        );
         chat.dispose();
       }
       // Another call's words are not this one's.
@@ -904,6 +915,91 @@ void main() {
       expect(chat.retried(run), isFalse);
       chat.dispose();
     });
+
+    test('two different refused calls with the same first 200 chars do not '
+        'share trying again on this device or another one', () async {
+      final prefix = 'echo ${'a' * 210}';
+      final cmd1 = '$prefix-first';
+      final cmd2 = '$prefix-second';
+
+      // Two devices attached to a relay that supports retry_of.
+      final (chatA, a) = await _open();
+      final (chatB, b) = await _open();
+      for (final att in [a, b]) {
+        att.out.add(
+          utf8.encode(
+            '${jsonEncode({
+              'seq': 0,
+              'ev': {'relay': 'attached', 'protocol': 1, 'upto': 0, 'retry_of': true},
+            })}\n',
+          ),
+        );
+        att.relay('live');
+        att.ev(_use('c1', 'Bash', {'command': cmd1}));
+        att.ev(_result('c1', 'The user denied this.'));
+        att.ev(_use('c2', 'Bash', {'command': cmd2}));
+        att.ev(_result('c2', 'The user denied this.'));
+        await att.flush();
+      }
+      final runsA = chatA.entries.whereType<ChatToolRun>().toList();
+      final runsB = chatB.entries.whereType<ChatToolRun>().toList();
+
+      expect(chatA.retryDenied(runsA[0], AllowScope.once), isTrue);
+      final sent = a.written.last;
+      expect(sent['jeansh_retry_of'], 'c1');
+      a.logged('user', {'message': sent});
+      b.logged('user', {'message': sent});
+      await a.flush();
+      await b.flush();
+
+      expect(chatA.retryOf(runsA[0]), isNotNull);
+      expect(chatA.retryOf(runsA[1]), isNull);
+      expect(chatB.retryOf(runsB[0]), isNotNull);
+      expect(chatB.retryOf(runsB[1]), isNull);
+      chatA.dispose();
+      chatB.dispose();
+
+      // An untagged legacy retry matching two refused calls marks neither.
+      final (chatL, l) = await _open();
+      l.ev(_use('d1', 'Bash', {'command': cmd1}));
+      l.ev(_result('d1', 'The user denied this.'));
+      l.ev(_use('d2', 'Bash', {'command': cmd2}));
+      l.ev(_result('d2', 'The user denied this.'));
+      await l.flush();
+      final runsL = chatL.entries.whereType<ChatToolRun>().toList();
+      final shown = 'Bash(${'$prefix-first'.substring(0, 200)}…)';
+      said(l, retryMessage(shown, AllowScope.once));
+      await l.flush();
+      expect(chatL.retryOf(runsL[0]), isNull);
+      expect(chatL.retryOf(runsL[1]), isNull);
+      chatL.dispose();
+    });
+
+    test(
+      'an unconfirmed rule says the running Claude did not confirm it',
+      () async {
+        final (chat, a, run) = await _denied();
+        chat.retryDenied(run, AllowScope.project);
+        a.logged('rules_kept', {
+          'request_id': a.written.last['request_id'],
+          'destination': 'localSettings',
+          'project': 'svc',
+          'rules': ['Bash(go test ./...)'],
+          'live': false,
+          'reason': 'the running Claude did not confirm it',
+        });
+        await a.flush();
+        expect(told(a), [words(AllowScope.once)]);
+        final r = chat.retryOf(run)!;
+        expect(r.rule, RuleSave.notLive);
+        expect(r.why, contains('did not confirm'));
+        expect(
+          chat.entries.whereType<ChatNotice>().last.text,
+          contains('did not confirm it'),
+        );
+        chat.dispose();
+      },
+    );
 
     test('allowed later is the same call in the same folder', () async {
       Future<bool> later(List<Map<String, dynamic>> between) async {

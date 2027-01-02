@@ -444,6 +444,59 @@ void main() {
       expect(find.textContaining('Always allowed'), findsNothing);
     });
 
+    testWidgets('an unconfirmed rule says the running Claude did not confirm '
+        'it, and offers Tell the agent when untold', (tester) async {
+      final picked = <AllowScope>[];
+      final untold = Retried(
+        AllowScope.project,
+        rule: RuleSave.notLive,
+        told: false,
+      )..why = 'the running Claude did not confirm it';
+      await _show(
+        tester,
+        RefusedRow(
+          run: refused(),
+          project: 'svc',
+          rules: const [narrow],
+          retried: untold,
+          onRetry: picked.add,
+        ),
+      );
+      expect(
+        find.text(
+          'The rule is saved, but the running Claude did not confirm it. '
+          'The agent was not told to try again.',
+        ),
+        findsOneWidget,
+      );
+      await tester.tap(find.text('Tell the agent'));
+      await tester.pump();
+      expect(picked, [AllowScope.once]);
+
+      final told = Retried(
+        AllowScope.project,
+        rule: RuleSave.notLive,
+        told: true,
+      )..why = 'the running Claude did not confirm it';
+      await _show(
+        tester,
+        RefusedRow(
+          run: refused(),
+          project: 'svc',
+          rules: const [narrow],
+          retried: told,
+          onRetry: (_) {},
+        ),
+      );
+      expect(
+        find.text(
+          'Allowed, trying again. The rule is saved, but the running Claude '
+          'did not confirm it.',
+        ),
+        findsOneWidget,
+      );
+    });
+
     testWidgets('a pick that could not be sent says so', (tester) async {
       await _show(
         tester,
