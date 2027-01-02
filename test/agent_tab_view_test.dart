@@ -7936,8 +7936,8 @@ void main() {
       await close(tester, chat);
     }, variant: linux);
 
-    testWidgets('never while part of the command is unseen; opened and seen '
-        'whole, it may', (tester) async {
+    testWidgets('a cut command allows immediately once settled without '
+        'expanding; Show all expands without allowing', (tester) async {
       _big(tester);
       final (chat, wire) = await _chat();
       await tester.pumpWidget(_view(chat));
@@ -7951,19 +7951,30 @@ void main() {
       wire.ev(ask);
       await rest(tester);
       expect(find.text('Show all'), findsOneWidget);
-      await press(tester, LogicalKeyboardKey.enter);
-      await tabTo(tester, 'r1');
-      await press(tester, LogicalKeyboardKey.enter);
-      await press(tester, LogicalKeyboardKey.space);
-      // A click on Allow opens the rest and allows nothing yet.
-      expect(wire.written, isEmpty);
       await tester.tap(find.text('Show all'));
       await rest(tester);
+      expect(find.text('Show all'), findsNothing);
+      expect(wire.written, isEmpty);
       await tester.ensureVisible(allow('r1'));
       await rest(tester);
       await tester.tap(allow('r1'));
       await frames(tester);
       expect(answers(wire), {'r1': 'allow'});
+
+      // Another truncated card approves on first click without expanding.
+      final ask2 = _ask('r2');
+      (ask2['request'] as Map)['input'] = {
+        'command': [
+          for (var i = 0; i < 12; i++) 'echo step $i',
+          'rm -rf /srv',
+        ].join('\n'),
+      };
+      wire.ev(ask2);
+      await rest(tester);
+      expect(find.text('Show all'), findsOneWidget);
+      await tester.tap(allow('r2'));
+      await frames(tester);
+      expect(answers(wire), {'r1': 'allow', 'r2': 'allow'});
       await close(tester, chat);
     }, variant: linux);
 
@@ -8295,24 +8306,9 @@ void main() {
         .firstWhere((st) => st.position.maxScrollExtent > 0)
         .position;
 
-    /// Down the conversation from where it is, a part of the view at a time.
-    Future<void> readDown(WidgetTester tester) async {
-      final list = conversation(tester);
-      while (list.pixels < list.maxScrollExtent - 1) {
-        list.jumpTo(
-          math.min(
-            list.pixels + list.viewportDimension * 0.8,
-            list.maxScrollExtent,
-          ),
-        );
-        await frames(tester);
-      }
-      await rest(tester);
-    }
-
     testWidgets(
-      'a command opened taller than the window starts at its start, and no key '
-      'allows it until every part has been in view',
+      'a command opened taller than the window with Show all starts at its '
+      'start, and does not show a read-to-end blocker',
       (tester) async {
         _big(tester);
         final (chat, wire) = await _chat();
@@ -8326,13 +8322,11 @@ void main() {
         await rest(tester);
         FocusManager.instance.primaryFocus!.unfocus();
         await frames(tester);
-        const unread = 'Read to the end to allow with ⏎ · esc deny';
-        const skipped = 'Read skipped lines to allow ⏎ · esc deny';
-        expect(find.text(unread), findsOneWidget);
-        expect(find.text('⏎ allow · esc deny'), findsNothing);
+        expect(find.textContaining('Read to the end'), findsNothing);
+        expect(find.textContaining('Read skipped lines'), findsNothing);
+        expect(find.text('⏎ allow · esc deny'), findsOneWidget);
         await tester.tap(find.text('Show all'));
         await rest(tester);
-        final list = conversation(tester);
         expect(
           tester.getSize(card('r1')).height,
           greaterThan(1800),
@@ -8344,20 +8338,7 @@ void main() {
           closeTo(top.top, 1),
           reason: 'at the start of the command',
         );
-        // Straight to the end: the middle was never shown.
-        list.jumpTo(list.maxScrollExtent);
-        await rest(tester);
-        FocusManager.instance.primaryFocus!.unfocus();
-        await frames(tester);
-        expect(find.text(unread), findsNothing);
-        expect(find.text(skipped), findsOneWidget);
-        expect(find.text('⏎ allow · esc deny'), findsNothing);
-        await press(tester, LogicalKeyboardKey.enter);
         expect(wire.written, isEmpty);
-        list.jumpTo(list.maxScrollExtent - tester.getSize(card('r1')).height);
-        await rest(tester);
-        await readDown(tester);
-        expect(find.text('⏎ allow · esc deny'), findsOneWidget);
         await press(tester, LogicalKeyboardKey.enter);
         expect(answers(wire), {'r1': 'allow'});
         await close(tester, chat);
@@ -8388,40 +8369,6 @@ void main() {
           1,
         ),
       );
-      await close(tester, chat);
-    }, variant: linux);
-
-    testWidgets('a cut command jumped to its end is not one a key allows: '
-        'every line has to have been in view', (tester) async {
-      _big(tester);
-      final (chat, wire) = await _chat();
-      await tester.pumpWidget(_view(chat));
-      wire.ev(running('r1', steps(60)));
-      await rest(tester);
-      FocusManager.instance.primaryFocus!.unfocus();
-      final inner = tester
-          .widgetList<Scrollbar>(
-            find.descendant(of: card('r1'), matching: find.byType(Scrollbar)),
-          )
-          .first
-          .controller!;
-      inner.jumpTo(inner.position.maxScrollExtent);
-      await rest(tester);
-      await press(tester, LogicalKeyboardKey.enter);
-      expect(wire.written, isEmpty);
-      // It was at the end: what is missing is what the jump went past.
-      expect(
-        find.text('Read skipped lines to allow ⏎ · esc deny'),
-        findsOneWidget,
-      );
-      for (var at = 0.0; at < inner.position.maxScrollExtent; at += 100) {
-        inner.jumpTo(at);
-        await tester.pump();
-      }
-      inner.jumpTo(inner.position.maxScrollExtent);
-      await rest(tester);
-      await press(tester, LogicalKeyboardKey.enter);
-      expect(answers(wire), {'r1': 'allow'});
       await close(tester, chat);
     }, variant: linux);
 
@@ -8812,46 +8759,6 @@ void main() {
       );
       await close(tester, chat);
     }, variant: linux);
-
-    for (final width in const [600.0, 700.0]) {
-      testWidgets('the hint for skipped lines does not grow a card $width '
-          'wide', (tester) async {
-        tester.view
-          ..devicePixelRatio = 1
-          ..physicalSize = Size(width, 900);
-        addTearDown(tester.view.reset);
-        final (chat, wire) = await _chat();
-        await tester.pumpWidget(_view(chat));
-        wire.ev(running('r1', steps(99)));
-        await rest(tester);
-        // The hint's place under or beside the buttons, by Allow's.
-        (double, double) place(String hint) {
-          final at = tester.getRect(find.text(hint));
-          return (at.top - tester.getTopLeft(allow('r1')).dy, at.height);
-        }
-
-        final unread = place('Read to the end to allow with ⏎ · esc deny');
-        final list = conversation(tester);
-        list.jumpTo(list.minScrollExtent);
-        await rest(tester);
-        list.jumpTo(list.maxScrollExtent);
-        await rest(tester);
-        final inner = tester
-            .state<ScrollableState>(
-              find
-                  .descendant(
-                    of: find.byType(TuiCommand),
-                    matching: find.byType(Scrollable),
-                  )
-                  .first,
-            )
-            .position;
-        inner.jumpTo(inner.maxScrollExtent);
-        await rest(tester);
-        expect(place('Read skipped lines to allow ⏎ · esc deny'), unread);
-        await close(tester, chat);
-      }, variant: linux);
-    }
 
     testWidgets('a held key answers one card only', (tester) async {
       final (chat, wire) = await open(tester, asks: ['r1', 'r2', 'r3']);
