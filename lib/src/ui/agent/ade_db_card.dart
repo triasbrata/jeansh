@@ -17,6 +17,7 @@ import '../../db/db_session.dart';
 import '../../db/safety/safety_gate.dart';
 import '../../db/wire.dart' show DbException;
 import '../composer_chips.dart' show composerSheetBelow;
+import '../termul/components.dart';
 import '../termul/termul_theme.dart';
 import '../toast.dart';
 import 'db_access_cards.dart';
@@ -79,6 +80,156 @@ bool Function(DbLocal) _matches(DbAiResult result) =>
     (l) => result.connection.isNotEmpty
     ? l.fp?.startsWith(result.connection) ?? false
     : l.name == result.name;
+
+bool Function(DbLocal) _matchesConnection(String connection) => (l) {
+  if (connection.isEmpty) return false;
+  final fp = l.fp;
+  if (fp != null && (fp == connection || fp.startsWith(connection))) {
+    return true;
+  }
+  return l.name.toLowerCase() == connection.toLowerCase();
+};
+
+String _inputText(ChatToolRun run, String key) {
+  final value = run.input[key];
+  return value is String ? value : '';
+}
+
+/// Whether [error] is a refusal, denial, disconnect, or missing-connection
+/// notice from the helper/bridge rather than an error from the database.
+bool _isDbRefusal(String error) {
+  final text = error.trim();
+  if (text.isEmpty) return true;
+  if (text == 'Denied' ||
+      text == 'Denied by the user' ||
+      text == 'The user did not allow it' ||
+      text == 'Cancelled by the user') {
+    return true;
+  }
+  if (text.startsWith('Not available:') ||
+      text.startsWith('No database called ') ||
+      text.startsWith('Unknown tool or a missing argument') ||
+      text.startsWith('The device that allowed it disconnected')) {
+    return true;
+  }
+  // Current app name, plus "Jeansh" for older helpers or transcripts.
+  for (final app in {appName, 'Jeansh'}) {
+    if (text == '$app is not connected' ||
+        text == '$app did not answer' ||
+        text.startsWith('$app refused:') ||
+        text.startsWith('$app sent no result')) {
+      return true;
+    }
+  }
+  return false;
+}
+
+bool _askMatchesCall(DbAsk ask, String connection, String statement) {
+  if (ask.statement.trim() != statement.trim()) return false;
+  if (connection.isEmpty) return true;
+  if (ask.fp.isNotEmpty &&
+      (ask.fp == connection || ask.fp.startsWith(connection))) {
+    return true;
+  }
+  return ask.name.toLowerCase() == connection.toLowerCase();
+}
+
+bool _askMatchesResult(DbAsk ask, DbAiResult result) {
+  if (ask.statement.trim() != result.statement.trim()) return false;
+  if (result.connection.isNotEmpty && ask.fp.isNotEmpty) {
+    if (!ask.fp.startsWith(result.connection)) return false;
+  } else if (ask.name != result.name) {
+    return false;
+  }
+  return true;
+}
+
+/// Whether a live [DbAskCard] in [dbRequests] already displays this write's
+/// outcome (so the tool row must not show a second result underneath).
+bool _hasWriteAskCard(
+  DbAiResult result, {
+  required AdeDatabases? databases,
+  required String tab,
+  required Iterable<ChatDbRequest> dbRequests,
+}) {
+  final bridge = databases?.bridge;
+  if (bridge == null) return false;
+  for (final entry in dbRequests) {
+    final req = bridge.request(entry.id);
+    if (req is! DbAsk || !req.write || (tab.isNotEmpty && req.tab != tab)) {
+      continue;
+    }
+    if (!_askMatchesResult(req, result)) continue;
+    switch (req.state) {
+      case DbAskState.done:
+        final r = req.result;
+        if (r != null && r.affected == result.affected && r.ms == result.ms) {
+          return true;
+        }
+      case DbAskState.elsewhere:
+        final outcome = req.outcome;
+        if (outcome != null &&
+            outcome.allowed &&
+            outcome.affected == result.affected) {
+          return true;
+        }
+      default:
+        break;
+    }
+  }
+  return false;
+}
+
+/// Whether a live [DbAskCard] in [dbRequests] already displays this failure.
+bool _hasFailedAskCard(
+  String connection,
+  String statement,
+  String error, {
+  required AdeDatabases? databases,
+  required String tab,
+  required Iterable<ChatDbRequest> dbRequests,
+}) {
+  final bridge = databases?.bridge;
+  if (bridge == null) return false;
+  for (final entry in dbRequests) {
+    final req = bridge.request(entry.id);
+    if (req is! DbAsk || (tab.isNotEmpty && req.tab != tab)) continue;
+    if (!_askMatchesCall(req, connection, statement)) continue;
+    if (req.state == DbAskState.failed && req.error.trim() == error.trim()) {
+      return true;
+    }
+    if (req.state == DbAskState.elsewhere &&
+        req.outcome != null &&
+        req.outcome!.error.trim() == error.trim()) {
+      return true;
+    }
+  }
+  return false;
+}
+
+ChatDbRequest? _matchingDbRequest(
+  Iterable<ChatDbRequest> dbRequests,
+  String connection,
+  String statement,
+) {
+  for (final entry in dbRequests) {
+    final card = entry.card;
+    final cardStatement = card['statement'];
+    if (cardStatement is! String || cardStatement.trim() != statement.trim()) {
+      continue;
+    }
+    if (connection.isEmpty) return entry;
+    final fp = card['fp'];
+    final name = card['name'];
+    if (fp is String && (fp == connection || fp.startsWith(connection))) {
+      return entry;
+    }
+    if (name is String && name.toLowerCase() == connection.toLowerCase()) {
+      return entry;
+    }
+  }
+  return null;
+}
 
 /// "Set up now": the "Add connection" form filled from the grant.
 Future<void> setUpDatabase(
@@ -340,17 +491,93 @@ class AdeDbCard extends StatelessWidget {
   }
 }
 
-/// The card under a `mcp__jeansh-db__query` row; null for any other row, or
+/// The card under a `mcp__jeansh-db__query` row; null for any other row, a
+/// denied/refused/skipped call, a write already shown by its [DbAskCard], or
 /// an answer that is no result.
 Widget? adeDbResult(
   BuildContext context,
   ChatToolRun run, {
   required AdeDatabases? databases,
   OpenInDatabase? onOpen,
+  String tab = '',
+  Iterable<ChatDbRequest> dbRequests = const [],
 }) {
-  if (run.name != dbQueryTool || run.failed) return null;
+  if (run.name != dbQueryTool || run.denied || run.skipped) return null;
+  if (run.failed) {
+    final error = run.result ?? '';
+    if (_isDbRefusal(error) || DbAiResult.parse(error) != null) return null;
+    final connection = _inputText(run, 'connection');
+    final rawStatement = _inputText(run, 'statement');
+    final statement = rawStatement.isNotEmpty
+        ? rawStatement
+        : _inputText(run, 'query');
+    if (_hasFailedAskCard(
+      connection,
+      statement,
+      error,
+      databases: databases,
+      tab: tab,
+      dbRequests: dbRequests,
+    )) {
+      return null;
+    }
+    final match = _matchesConnection(connection);
+    final local = databases?.bridge?.locals.where(match).firstOrNull;
+    final card = _matchingDbRequest(dbRequests, connection, statement)?.card;
+    final name = local?.name ??
+        (card?['name'] is String && (card!['name'] as String).isNotEmpty
+            ? card['name'] as String
+            : connection.isNotEmpty
+            ? connection
+            : 'database');
+    final engine = local != null
+        ? engineName(local.db.kind)
+        : (card?['engine'] is String ? card!['engine'] as String : '');
+    final env = local?.db.safety.env ?? envOfLabel(card?['env']);
+    return Padding(
+      key: ValueKey('db-failed-${run.id}'),
+      padding: const EdgeInsets.only(top: 6),
+      child: Builder(
+        builder: (context) => DbFailedCard(
+          name: name,
+          engine: engine,
+          env: env,
+          statement: statement,
+          error: error,
+          wide: MediaQuery.sizeOf(context).width >= composerSheetBelow,
+          onOpen: _opener(
+            context,
+            databases,
+            onOpen,
+            match,
+            statement,
+            write: true,
+          ),
+        ),
+      ),
+    );
+  }
   final result = run.dbResult ?? DbAiResult.parse(run.result ?? '');
   if (result == null) return null;
+  if (result.write) {
+    if (_hasWriteAskCard(
+      result,
+      databases: databases,
+      tab: tab,
+      dbRequests: dbRequests,
+    )) {
+      return null;
+    }
+    return Padding(
+      key: ValueKey('db-result-${run.id}'),
+      padding: const EdgeInsets.only(top: 4),
+      child: TuiText(
+        [dbAffected(result), if (result.ms > 0) took(result.ms)].join(' · '),
+        tone: TuiTextTone.muted,
+        size: 12,
+      ),
+    );
+  }
   final device = databases?.bridge?.device ?? '';
   VoidCallback opener(BuildContext context) => _opener(
     context,
@@ -358,7 +585,7 @@ Widget? adeDbResult(
     onOpen,
     _matches(result),
     result.statement,
-    write: result.write,
+    write: false,
   );
   return Padding(
     key: ValueKey('db-result-${run.id}'),
