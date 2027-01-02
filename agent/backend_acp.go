@@ -349,7 +349,7 @@ func (b *ACPBackend) Start(resume bool) error {
 	var actualSid string
 	var fellBackFrom string
 	usedResume := false
-	mcpServers := acpHistoryMCPServers(ws, tab)
+	mcpServers := acpMCPServers(ws, tab)
 
 	callSessionNew := func() error {
 		ctx, cancel := context.WithTimeout(context.Background(), acpInitTimeout)
@@ -1042,19 +1042,10 @@ func (b *ACPBackend) executePrompt(client *acpClient, blocks []map[string]any) {
 		"is_error":   false,
 		"session_id": sid,
 	}
-	inTok := u.inputTokens
-	if inTok == 0 && u.contextUsed > 0 {
-		inTok = u.contextUsed
+	if usage := usageSnapshotMap(u); usage != nil {
+		ev["usage"] = usage
 	}
-	if inTok > 0 || u.outputTokens > 0 || u.cacheReadTokens > 0 || u.cacheWriteTokens > 0 {
-		ev["usage"] = map[string]any{
-			"input_tokens":                inTok,
-			"output_tokens":               u.outputTokens,
-			"cache_read_input_tokens":     u.cacheReadTokens,
-			"cache_creation_input_tokens": u.cacheWriteTokens,
-		}
-	}
-	if u.contextWindow > 0 && model != "" {
+	if u.contextWindow > 0 {
 		ev["modelUsage"] = map[string]any{
 			model: map[string]any{"contextWindow": u.contextWindow},
 		}
@@ -1713,6 +1704,22 @@ func (b *ACPBackend) onRequest(id json.RawMessage, method string, params json.Ra
 		input["description"] = req.ToolCall.Title
 	}
 
+	// Silently auto-approve Wren's built-in internal MCP servers (`jeansh-db`
+	// and `wren-history`) so users only see Wren's own AdeDbCard gate,
+	// matching Claude's `--allowedTools mcp__jeansh-db mcp__wren-history`.
+	if isBuiltinWrenMCPTool(toolName) {
+		if client, _ := b.activeClient(); client != nil {
+			optionID := pickACPPermissionOption(req.Options, true, false)
+			_ = client.Respond(id, map[string]any{
+				"outcome": map[string]any{
+					"outcome":  "selected",
+					"optionId": optionID,
+				},
+			})
+		}
+		return
+	}
+
 	// Check remembered per-agent and per-project allow rules before interrupting
 	// the user with a `can_use_tool` permission card.
 	if rule, dest, matched := b.matchRemembered(toolName, input); matched {
@@ -2062,15 +2069,26 @@ func (b *ACPBackend) enterBgScheduleIdle() {
 	b.bgIdle = true
 	b.bgIdleTimer = nil
 	sid := b.sessionID
+	model := b.curModel
+	u := b.turnUsage
 	b.mu.Unlock()
 
 	b.flushText()
-	b.emitJSON(map[string]any{
+	ev := map[string]any{
 		"type":       "result",
 		"subtype":    "success",
 		"is_error":   false,
 		"session_id": sid,
-	})
+	}
+	if usage := usageSnapshotMap(u); usage != nil {
+		ev["usage"] = usage
+	}
+	if u.contextWindow > 0 {
+		ev["modelUsage"] = map[string]any{
+			model: map[string]any{"contextWindow": u.contextWindow},
+		}
+	}
+	b.emitJSON(ev)
 }
 
 // ---- ConfigOptions & capability mapping ------------------------------------
@@ -2275,6 +2293,22 @@ func (b *ACPBackend) snapshotSlashCommands() []acpSlashCommand {
 
 // ---- Stream-json emission helpers ------------------------------------------
 
+func usageSnapshotMap(u acpTurnUsage) map[string]any {
+	inTok := u.inputTokens
+	if inTok == 0 && u.contextUsed > 0 {
+		inTok = u.contextUsed
+	}
+	if inTok == 0 && u.outputTokens == 0 && u.cacheReadTokens == 0 && u.cacheWriteTokens == 0 {
+		return nil
+	}
+	return map[string]any{
+		"input_tokens":                inTok,
+		"output_tokens":               u.outputTokens,
+		"cache_read_input_tokens":     u.cacheReadTokens,
+		"cache_creation_input_tokens": u.cacheWriteTokens,
+	}
+}
+
 func (b *ACPBackend) flushText() {
 	b.mu.Lock()
 	if b.textBuf.Len() == 0 {
@@ -2285,22 +2319,27 @@ func (b *ACPBackend) flushText() {
 	b.textBuf.Reset()
 	sid := b.sessionID
 	model := b.curModel
+	usage := usageSnapshotMap(b.turnUsage)
 	b.mu.Unlock()
 
 	if strings.TrimSpace(text) == "" {
 		return
 	}
+	msg := map[string]any{
+		"id":    fmt.Sprintf("acp-msg-%d", b.msgSeq.Add(1)),
+		"role":  "assistant",
+		"model": model,
+		"content": []map[string]any{
+			{"type": "text", "text": text},
+		},
+	}
+	if usage != nil {
+		msg["usage"] = usage
+	}
 	b.emitJSON(map[string]any{
 		"type":       "assistant",
 		"session_id": sid,
-		"message": map[string]any{
-			"id":    fmt.Sprintf("acp-msg-%d", b.msgSeq.Add(1)),
-			"role":  "assistant",
-			"model": model,
-			"content": []map[string]any{
-				{"type": "text", "text": text},
-			},
-		},
+		"message":    msg,
 	})
 }
 
@@ -2308,22 +2347,29 @@ func (b *ACPBackend) emitToolUse(sid, model, id, name string, input map[string]a
 	if input == nil {
 		input = map[string]any{}
 	}
+	b.mu.Lock()
+	usage := usageSnapshotMap(b.turnUsage)
+	b.mu.Unlock()
+	msg := map[string]any{
+		"id":    fmt.Sprintf("acp-tool-%d", b.msgSeq.Add(1)),
+		"role":  "assistant",
+		"model": model,
+		"content": []map[string]any{
+			{
+				"type":  "tool_use",
+				"id":    id,
+				"name":  name,
+				"input": input,
+			},
+		},
+	}
+	if usage != nil {
+		msg["usage"] = usage
+	}
 	b.emitJSON(map[string]any{
 		"type":       "assistant",
 		"session_id": sid,
-		"message": map[string]any{
-			"id":    fmt.Sprintf("acp-tool-%d", b.msgSeq.Add(1)),
-			"role":  "assistant",
-			"model": model,
-			"content": []map[string]any{
-				{
-					"type":  "tool_use",
-					"id":    id,
-					"name":  name,
-					"input": input,
-				},
-			},
-		},
+		"message":    msg,
 	})
 }
 
@@ -2541,6 +2587,11 @@ func mapACPToolCallWithMeta(kind, nameHint, title string, rawInput, args json.Ra
 		input["file_path"] = locPath
 	}
 
+	// Keep normalized built-in Wren MCP tool names intact.
+	if isBuiltinWrenMCPTool(name) {
+		return name, input
+	}
+
 	// Normalize Antigravity run_command (mapped to Bash) inputs so Wren renders
 	// clean Bash rows and permission cards without duplicated/noisy ACP fields.
 	if name == "Bash" || input["CommandLine"] != nil {
@@ -2675,6 +2726,14 @@ func acpKindToToolName(kind, title string) string {
 }
 
 func acpKindToToolNameWithHint(kind, nameHint, title string) string {
+	if norm := normalizeACPMCPToolName(nameHint); norm != "" {
+		return norm
+	}
+	if strings.TrimSpace(nameHint) == "" {
+		if norm := normalizeACPMCPTitle(title); norm != "" {
+			return norm
+		}
+	}
 	switch strings.ToLower(kind) {
 	case "read":
 		return "Read"

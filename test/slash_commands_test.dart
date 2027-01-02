@@ -5,6 +5,7 @@ import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:sshbox/src/agent/workspace.dart';
 import 'package:sshbox/src/chat/claude_chat.dart';
 import 'package:sshbox/src/ui/slash_command_menu.dart';
 import 'package:sshbox/src/ui/tui.dart';
@@ -226,6 +227,82 @@ void main() {
       expect(SlashCommand.refusal('/model', shadowed), isNotNull);
       expect(SlashCommand.refusal('/config x=y', shadowed), isNotNull);
       expect(SlashCommand.refusal('/deploy prod', shadowed), isNull);
+    });
+
+    test('agy commands from available_commands_update are not blocked by '
+        'Claude dialog list, and /login is allowed for sign-in flow', () {
+      final agyCmds = SlashCommand.fromAvailableCommands([
+        {'name': 'model', 'description': 'Switch Antigravity model'},
+        {'name': 'status', 'description': 'Show session status'},
+        {'name': 'help', 'description': 'Show help'},
+        {'name': 'init', 'description': ''},
+        {'name': 'deploy-workflow', 'description': 'Custom workflow'},
+        {'name': 'my-skill', 'description': 'Custom skill', 'skill': true},
+        {'name': 'login', 'description': 'Sign in'},
+      ], backend: AgentBackend.agy)!;
+      final offered = [
+        for (final c in SlashCommand.matching(agyCmds, '')) c.name,
+      ];
+      expect(
+        offered,
+        containsAll([
+          'model',
+          'status',
+          'help',
+          'init',
+          'deploy-workflow',
+          'my-skill',
+          'login',
+        ]),
+      );
+      expect(
+        agyCmds.firstWhere((c) => c.name == 'init').description,
+        isEmpty,
+        reason: 'does not apply Claude description to agy command',
+      );
+      expect(
+        SlashCommand.opensDialog('model', backend: AgentBackend.agy),
+        isFalse,
+      );
+      expect(SlashCommand.opensDialog('model'), isTrue);
+      expect(
+        SlashCommand.refusal('/status', agyCmds, backend: AgentBackend.agy),
+        isNull,
+      );
+      expect(
+        SlashCommand.refusal(
+          '/deploy-workflow',
+          agyCmds,
+          backend: AgentBackend.agy,
+        ),
+        isNull,
+      );
+      expect(
+        SlashCommand.refusal('/login', agyCmds, backend: AgentBackend.agy),
+        isNull,
+      );
+      expect(
+        SlashCommand.refusal('/login', const [], backend: AgentBackend.agy),
+        isNull,
+      );
+      expect(
+        SlashCommand.refusal('/unknown', agyCmds, backend: AgentBackend.agy),
+        isNotNull,
+      );
+      expect(
+        SlashCommand.refusal('/login', all, backend: AgentBackend.claude),
+        isNotNull,
+      );
+      // Claude commands with overlapping names stay filtered.
+      final claudeCmds = SlashCommand.fromAvailableCommands([
+        {'name': 'status', 'description': 'Claude status'},
+        {'name': 'model', 'description': 'Claude model'},
+        {'name': 'compact', 'description': 'Compact'},
+      ])!;
+      expect(
+        [for (final c in SlashCommand.matching(claudeCmds, '')) c.name],
+        ['compact'],
+      );
     });
   });
 

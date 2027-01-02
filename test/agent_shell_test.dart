@@ -1455,6 +1455,76 @@ void main() {
       await _end(tester);
     });
 
+    testWidgets('with a sub-agent showing, picking another stopped agent from '
+        'search starts nothing and does not leave the other agent\'s sub-tab', (
+      tester,
+    ) async {
+      final h = _Harness();
+      final sessions = SessionManager();
+      final sub = sessions.openAgent(
+        _host,
+        workspaceId: 'blur',
+        agentTabId: 'media-tests',
+        title: 'tests',
+        chain: ['s1'],
+      );
+      final focus = ValueNotifier<AgentFocus?>(
+        AgentFocus(workspace: 'blur', project: 'media', tab: 'media-tests'),
+      );
+      addTearDown(focus.dispose);
+      final leftSub = <String>[];
+      SharedPreferences.setMockInitialValues({});
+      agentLayout.reset();
+      _size(tester, const Size(1280, 800));
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: jeanshTheme(TermulPalette.paper),
+          home: AgentWorkspaceView(
+            focus: focus,
+            session: h.session,
+            workspaces: h.ws,
+            onClose: () {},
+            recent: h.recent,
+            pollEvery: const Duration(days: 1),
+            subTabs: (open: [sub], shown: sub),
+            onOpenSubTab: (ws, tab, chain, title) {
+              leftSub.add('$ws/$tab');
+              // Mirror AgentCard._follow() waking when a different tab becomes
+              // active via onOpenSubTab before _shown matches it.
+              if (ws != sub.workspaceId || tab != sub.agentTabId) {
+                focus.value = AgentFocus(workspace: ws, tab: tab, wake: true);
+              }
+            },
+            chatFor: (wsId, tab, sid) => h.chats['$wsId/${tab.id}'] = AgentChat(
+              open: (_) => Completer<Never>().future,
+              ws: wsId,
+              tab: tab.id,
+              device: 'test',
+              sessionId: sid,
+              reconnectDelay: const Duration(days: 1),
+            ),
+            tabView: (context, t) => Text(
+              'VIEW ${t.project.name}/${t.tab.name}'
+              '${t.dormant ? ' (not running)' : ''}',
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      final before = h.host.commands.length;
+      final state = tester.state(find.byType(AgentWorkspaceView));
+      (state as dynamic).openAgent('blur', 'media-old', 'u-88');
+      await tester.pumpAndSettle();
+      expect(leftSub, isEmpty);
+      expect(
+        h.host.commands.skip(before).where((c) => c.contains(' start ')),
+        isEmpty,
+      );
+      expect(h.ws.selectedTabId, 'media-old');
+      expect(h.chats.containsKey('blur/media-old'), isFalse);
+      await _end(tester);
+    });
+
     testWidgets('works when nothing inside the window holds the focus, as when '
         'the agent in front stops and its composer goes', (tester) async {
       final h = _Harness();
