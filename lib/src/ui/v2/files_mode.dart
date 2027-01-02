@@ -331,36 +331,6 @@ class _FilesModeState extends State<FilesMode> {
     );
   }
 
-  Widget _iconButton(
-    IconData icon,
-    String name,
-    VoidCallback? onTap, {
-    Color? ink,
-  }) {
-    final color = onTap == null ? _p.dim.withValues(alpha: 0.4) : ink ?? _p.dim;
-    return Tooltip(
-      message: name,
-      child: InkResponse(
-        radius: widget.phone ? 22 : 14,
-        onTap: onTap == null
-            ? null
-            : () {
-                logTap(context, name, 'button');
-                onTap();
-              },
-        child: widget.phone
-            ? SizedBox.square(
-                dimension: SidebarRow.touchHeight,
-                child: Icon(icon, size: 18, color: color),
-              )
-            : Padding(
-                padding: const EdgeInsets.all(5),
-                child: Icon(icon, size: 14, color: color),
-              ),
-      ),
-    );
-  }
-
   /// [child] made tall enough for a finger, on a phone.
   Widget _touch(Widget child) => widget.phone
       ? ConstrainedBox(
@@ -525,10 +495,12 @@ class _FilesModeState extends State<FilesMode> {
                     ),
                   ),
                 if (_files.canGoBack)
-                  _iconButton(
-                    Icons.chevron_left,
-                    'Back to the previous folder',
-                    () => unawaited(_goBack()),
+                  SidebarAction(
+                    icon: Icons.chevron_left,
+                    tooltip: 'Back to the previous folder',
+                    logName: 'Back to the previous folder',
+                    touch: widget.phone,
+                    onPressed: () => unawaited(_goBack()),
                   ),
                 const SizedBox(width: 4),
                 Expanded(
@@ -580,17 +552,24 @@ class _FilesModeState extends State<FilesMode> {
           ),
         ),
         if (widget.onPanel case final panel?)
-          _iconButton(Icons.view_sidebar_outlined, 'Open file drawer', panel),
+          SidebarAction(
+            icon: Icons.view_sidebar_outlined,
+            tooltip: 'Open file drawer',
+            logName: 'Open file drawer',
+            touch: widget.phone,
+            onPressed: panel,
+          ),
         if (_files.reading)
           const Padding(padding: EdgeInsets.all(5), child: SidebarSpinner()),
         Builder(
-          builder: (button) => _iconButton(
-            Icons.more_vert,
-            'Tree actions',
-            _files.root == null
+          builder: (button) => SidebarAction(
+            icon: Icons.more_vert,
+            tooltip: 'Tree actions',
+            logName: 'Tree actions',
+            touch: widget.phone,
+            onPressed: _files.root == null
                 ? null
                 : () => unawaited(_treeMenu(button, project)),
-            ink: _p.muted,
           ),
         ),
       ],
@@ -1518,7 +1497,7 @@ class _FilesModeState extends State<FilesMode> {
             padding: const EdgeInsets.only(left: 4),
             child: Align(
               alignment: Alignment.centerLeft,
-              child: _link('Search again', _files.retrySearch, _p.accent, 12),
+              child: _link('Search again', _files.retrySearch),
             ),
           ),
       ]);
@@ -1542,8 +1521,7 @@ class _FilesModeState extends State<FilesMode> {
           _link(
             'Stop',
             () async => _files.stopSearch(),
-            _p.muted,
-            widget.phone ? 13 : 12,
+            variant: TuiButtonVariant.ghost,
           ),
         )
       else if (stopped) ...[
@@ -1553,12 +1531,7 @@ class _FilesModeState extends State<FilesMode> {
             color: _p.muted,
             size: widget.phone ? 12 : 11,
           ),
-          _link(
-            'Search again',
-            _files.retrySearch,
-            _p.accent,
-            widget.phone ? 12 : 11,
-          ),
+          _link('Search again', _files.retrySearch),
         ),
         if (_files.capped) capNote,
       ] else if (_files.capped)
@@ -1694,59 +1667,27 @@ class _FilesModeState extends State<FilesMode> {
   /// A button that reads as its words; a finger's size on a phone.
   Widget _link(
     String label,
-    Future<void> Function() onTap,
-    Color color,
-    double size,
-  ) => Semantics(
-    container: true,
-    button: true,
-    child: InkWell(
-      borderRadius: BorderRadius.circular(5),
-      onTap: () {
-        logTap(context, label, 'button');
-        unawaited(onTap());
-      },
-      child: _touch(
-        Center(
-          widthFactor: 1,
-          heightFactor: 1,
-          child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 4),
-            child: Text(label, style: _text(size, color: color)),
-          ),
-        ),
-      ),
+    Future<void> Function() onTap, {
+    TuiButtonVariant variant = TuiButtonVariant.link,
+  }) => _touch(
+    TuiButton(
+      label: label,
+      logName: label,
+      variant: variant,
+      size: TuiButtonSize.small,
+      onPressed: () => unawaited(onTap()),
     ),
   );
 
   Widget _failureCard(FilesFailure failure, Future<void> Function() retry) =>
-      Container(
-        margin: const EdgeInsets.only(top: 4),
-        padding: const EdgeInsets.all(11),
-        decoration: BoxDecoration(
-          color: _p.surface.withValues(alpha: 0.4),
-          borderRadius: BorderRadius.circular(8),
-          border: Border.all(color: _p.red),
-        ),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Row(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Icon(Icons.warning_amber_rounded, size: 15, color: _p.red),
-                const SizedBox(width: 7),
-                Expanded(
-                  child: Text(
-                    failure.title,
-                    style: _text(13, weight: FontWeight.w600),
-                  ),
-                ),
-              ],
-            ),
-            const SizedBox(height: 6),
-            Text(failure.detail, style: _text(11, color: _p.dim)),
-            const SizedBox(height: 8),
+      Padding(
+        padding: const EdgeInsets.only(top: 4),
+        child: TuiNotice(
+          icon: Icons.warning_amber_rounded,
+          title: failure.title,
+          detail: failure.detail,
+          tone: TuiNoticeTone.danger,
+          actions: [
             _touch(
               TuiButton(
                 label: 'Retry',

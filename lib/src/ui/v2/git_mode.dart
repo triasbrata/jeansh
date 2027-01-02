@@ -1789,63 +1789,26 @@ class _Card extends StatelessWidget {
   final bool phone;
 
   @override
-  Widget build(BuildContext context) {
-    final p = TermulThemeData.of(context).palette;
-    final text = Theme.of(context).textTheme;
-    return Container(
-      margin: const EdgeInsets.symmetric(vertical: 4),
-      padding: const EdgeInsets.all(12),
-      decoration: BoxDecoration(
-        color: p.surface.withValues(alpha: 0.5),
-        borderRadius: BorderRadius.circular(10),
-        border: Border.all(color: alarm ? p.red : p.border),
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Row(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              if (icon case final icon?)
-                Icon(icon, size: 16, color: alarm ? p.red : p.dim)
-              else
-                const SizedBox.square(
-                  dimension: 16,
-                  child: Center(child: SidebarSpinner(size: 14)),
-                ),
-              const SizedBox(width: 8),
-              Expanded(
-                child: Text(
-                  title,
-                  style: text.bodyMedium!.copyWith(
-                    fontSize: 13,
-                    fontWeight: FontWeight.w600,
-                  ),
-                ),
-              ),
-            ],
-          ),
-          if (detail != null) ...[
-            const SizedBox(height: 8),
-            Text(detail!, style: text.bodySmall!.copyWith(color: p.dim)),
-          ],
-          if (action != null || more.isNotEmpty) ...[
-            const SizedBox(height: 10),
-            Wrap(
-              spacing: 8,
-              runSpacing: 8,
-              children: [
-                if (action case final action?)
-                  _button(action, action, onPressed),
-                for (final other in more)
-                  _button(other.label, other.logName, other.onPressed),
-              ],
-            ),
-          ],
-        ],
-      ),
-    );
-  }
+  Widget build(BuildContext context) => Padding(
+    padding: const EdgeInsets.symmetric(vertical: 4),
+    child: TuiNotice(
+      icon: icon,
+      leading: icon == null
+          ? const SizedBox.square(
+              dimension: 16,
+              child: Center(child: SidebarSpinner(size: 14)),
+            )
+          : null,
+      title: title,
+      detail: detail,
+      tone: alarm ? TuiNoticeTone.danger : TuiNoticeTone.neutral,
+      actions: [
+        if (action case final action?) _button(action, action, onPressed),
+        for (final other in more)
+          _button(other.label, other.logName, other.onPressed),
+      ],
+    ),
+  );
 
   Widget _button(String label, String logName, VoidCallback? onPressed) =>
       ConstrainedBox(

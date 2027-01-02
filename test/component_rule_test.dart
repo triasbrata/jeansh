@@ -74,7 +74,6 @@ const _fieldsAllowed = {
 const _fieldsToDo = {
   'lib/src/ui/file_search_page.dart': 1,
   'lib/src/ui/git_diff_page.dart': 1,
-  'lib/src/ui/v2/files_rows.dart': 1,
 };
 
 /// Files built from the shared components alone (#1343): no box, ink, text

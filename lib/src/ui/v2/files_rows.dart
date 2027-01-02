@@ -62,8 +62,9 @@ class _FilesNameFieldState extends State<FilesNameField> {
     final folder =
         edit.kind == FilesEditKind.newFolder ||
         (edit.entry?.isTraversable ?? false);
-    final style = Theme.of(context).textTheme.bodyMedium!
-        .copyWith(fontSize: 13, color: p.text);
+    final style = Theme.of(context).textTheme.bodySmall!.copyWith(
+      color: p.red,
+    );
     return Padding(
       padding: EdgeInsets.fromLTRB(
         4 + SidebarRow.treeIndent * widget.depth,
@@ -74,87 +75,56 @@ class _FilesNameFieldState extends State<FilesNameField> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          Container(
-            constraints: BoxConstraints(
-              minHeight: widget.touch ? SidebarRow.touchHeight : 28,
-            ),
-            padding: EdgeInsets.only(left: 8, right: widget.touch ? 0 : 8),
-            decoration: BoxDecoration(
-              color: p.bg,
-              borderRadius: BorderRadius.circular(6),
-              border: Border.all(color: p.accent),
-            ),
-            child: Row(
-              children: [
-                Icon(
-                  folder
-                      ? Icons.folder_outlined
-                      : Icons.insert_drive_file_outlined,
-                  size: 15,
-                  color: switch (colour) {
-                    final picked? when folder => tuiProjectInk(
-                      context,
-                      picked,
-                      on: p.bg,
-                    ),
-                    _ => p.accent,
-                  },
-                ),
-                const SizedBox(width: 7),
-                Expanded(
-                  child: CallbackShortcuts(
-                    bindings: {
-                      const SingleActivator(LogicalKeyboardKey.escape):
-                          widget.files.cancelEdit,
-                    },
-                    child: TextField(
-                      controller: edit.text,
-                      focusNode: _focus,
-                      // Focus would select the whole name, extension and all.
-                      selectAllOnFocus: false,
-                      style: style,
-                      cursorColor: p.accent,
-                      onChanged: (_) => widget.files.editTyped(),
-                      // Kept focused: a refused name is typed again.
-                      onEditingComplete: widget.onSubmit,
-                      // A finger scrolling the tree starts outside the
-                      // field: on a phone only the ✕ cancels.
-                      onTapOutside: widget.touch
-                          ? null
-                          : (_) => widget.files.cancelEdit(),
-                      decoration: const InputDecoration(
-                        isDense: true,
-                        filled: false,
-                        border: InputBorder.none,
-                        enabledBorder: InputBorder.none,
-                        focusedBorder: InputBorder.none,
-                        contentPadding: EdgeInsets.zero,
-                      ),
-                    ),
+          CallbackShortcuts(
+            bindings: {
+              const SingleActivator(LogicalKeyboardKey.escape):
+                  widget.files.cancelEdit,
+            },
+            child: TuiInput(
+              controller: edit.text,
+              focusNode: _focus,
+              prompt: '',
+              dense: true,
+              touch: widget.touch,
+              // Focus would select the whole name, extension and all.
+              selectAllOnFocus: false,
+              leading: Icon(
+                folder
+                    ? Icons.folder_outlined
+                    : Icons.insert_drive_file_outlined,
+                size: 15,
+                color: switch (colour) {
+                  final picked? when folder => tuiProjectInk(
+                    context,
+                    picked,
+                    on: p.bg,
                   ),
-                ),
-                if (widget.touch)
-                  Tooltip(
-                    message: 'Cancel',
-                    child: InkResponse(
-                      radius: 22,
-                      onTap: widget.files.cancelEdit,
-                      child: SizedBox.square(
-                        dimension: SidebarRow.touchHeight,
-                        child: Icon(Icons.close, size: 18, color: p.dim),
-                      ),
-                    ),
-                  ),
-              ],
+                  _ => p.accent,
+                },
+              ),
+              trailing: widget.touch
+                  ? SidebarAction(
+                      icon: Icons.close,
+                      tooltip: 'Cancel',
+                      logName: 'Cancel',
+                      touch: true,
+                      onPressed: widget.files.cancelEdit,
+                    )
+                  : null,
+              onChanged: (_) => widget.files.editTyped(),
+              // Kept focused: a refused name is typed again.
+              onEditingComplete: widget.onSubmit,
+              // A finger scrolling the tree starts outside the
+              // field: on a phone only the ✕ cancels.
+              onTapOutside: widget.touch
+                  ? null
+                  : (_) => widget.files.cancelEdit(),
             ),
           ),
           if (edit.error case final error?)
             Padding(
               padding: const EdgeInsets.only(top: 3, bottom: 3),
-              child: Text(
-                error,
-                style: style.copyWith(fontSize: 11, color: p.red),
-              ),
+              child: Text(error, style: style),
             ),
         ],
       ),
@@ -199,18 +169,12 @@ class FilesJobRow extends StatelessWidget {
         chevron: SidebarChevron.blank,
         icon: job.upload ? Icons.upload_outlined : Icons.download_outlined,
         iconColor: failure == null ? p.accent : p.red,
-        trailing: Tooltip(
-          message: failure == null ? 'Cancel transfer' : 'Remove',
-          child: InkResponse(
-            radius: touch ? 22 : 14,
-            onTap: () => files.dismiss(job),
-            child: touch
-                ? SizedBox.square(
-                    dimension: SidebarRow.touchHeight,
-                    child: Icon(Icons.close, size: 18, color: p.dim),
-                  )
-                : Icon(Icons.close, size: 14, color: p.dim),
-          ),
+        trailing: SidebarAction(
+          icon: Icons.close,
+          tooltip: failure == null ? 'Cancel transfer' : 'Remove',
+          logName: failure == null ? 'Cancel transfer' : 'Remove',
+          touch: touch,
+          onPressed: () => files.dismiss(job),
         ),
         subtitle: failure == null
             ? Column(
