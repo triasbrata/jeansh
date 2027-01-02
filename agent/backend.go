@@ -2,6 +2,37 @@ package main
 
 import "fmt"
 
+// toolResultMetaEntry builds a `tool_result_meta` entry matching Claude Code
+// 2.1.358's stream-json contract so clients can distinguish genuine permission
+// refusals from failed tool executions whose stdout/stderr quotes refusal text.
+func toolResultMetaEntry(toolUseID string, accepted bool, source, reasonType, refusedBy string) []map[string]any {
+	if toolUseID == "" {
+		return nil
+	}
+	decision := "accept"
+	if !accepted {
+		decision = "reject"
+	}
+	pd := map[string]any{"decision": decision}
+	if source != "" {
+		pd["source"] = source
+	}
+	if reasonType != "" {
+		pd["reason_type"] = reasonType
+	}
+	entry := map[string]any{
+		"id":                  toolUseID,
+		"permission_decision": pd,
+	}
+	if !accepted {
+		entry["non_execution_kind"] = "permission-rule"
+		if refusedBy != "" {
+			entry["refused_by"] = refusedBy
+		}
+	}
+	return []map[string]any{entry}
+}
+
 const (
 	BackendClaude = "claude"
 	BackendAgy    = "agy"

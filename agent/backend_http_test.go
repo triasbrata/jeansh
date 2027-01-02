@@ -360,6 +360,7 @@ func TestHTTPBackendToolLoopAndPermissionGate(t *testing.T) {
 	be.SendUser([]byte(`{"type":"user","uuid":"22222222-2222-4222-8222-222222222222","message":{"role":"user","content":"Write, read, and run"}}`))
 
 	permCount := 0
+	toolMeta := map[string]map[string]any{}
 	done := false
 	deadline := time.After(10 * time.Second)
 	for !done {
@@ -371,6 +372,17 @@ func TestHTTPBackendToolLoopAndPermissionGate(t *testing.T) {
 			var m map[string]any
 			if json.Unmarshal(ev.Line, &m) != nil {
 				continue
+			}
+			if m["type"] == "user" {
+				if rawMeta, ok := m["tool_result_meta"].([]any); ok {
+					for _, item := range rawMeta {
+						if entry, ok := item.(map[string]any); ok {
+							if id, _ := entry["id"].(string); id != "" {
+								toolMeta[id] = entry
+							}
+						}
+					}
+				}
 			}
 			if m["type"] == "control_request" {
 				reqID, _ := m["request_id"].(string)
@@ -431,6 +443,67 @@ func TestHTTPBackendToolLoopAndPermissionGate(t *testing.T) {
 	if !strings.Contains(sawDeniedToolOutput, "Nope, blocked by user") {
 		t.Errorf("denied tool output = %q, want denial reason", sawDeniedToolOutput)
 	}
+	// Verify authoritative tool_result_meta distinguishes allowed executions
+	// from genuine permission denials.
+	for _, tc := range []struct {
+		id       string
+		decision string
+		source   string
+		nonExec  string
+	}{
+		{"call_write", "accept", "user_temporary", ""},
+		{"call_read", "accept", "config", ""},
+		{"call_cmd", "reject", "user_reject", "permission-rule"},
+	} {
+		entry := toolMeta[tc.id]
+		if entry == nil {
+			t.Errorf("missing tool_result_meta for %s", tc.id)
+			continue
+		}
+		pd, _ := entry["permission_decision"].(map[string]any)
+		if pd["decision"] != tc.decision || pd["source"] != tc.source {
+			t.Errorf("tool_result_meta[%s].permission_decision = %#v, want decision=%q source=%q", tc.id, pd, tc.decision, tc.source)
+		}
+		gotNonExec, _ := entry["non_execution_kind"].(string)
+		if gotNonExec != tc.nonExec {
+			t.Errorf("tool_result_meta[%s].non_execution_kind = %q, want %q", tc.id, gotNonExec, tc.nonExec)
+		}
+	}
+
+	// Plan-mode refusal carries structured reject metadata with refused_by=mode.
+	b := be.(*HTTPBackend)
+	b.mu.Lock()
+	b.curMode = "plan"
+	b.mu.Unlock()
+	out, isErr, cancelled, planMeta := b.runToolWithPermission(t.Context(), cwd, "call_plan", "run_command", map[string]any{"command": "echo hi"})
+	if !isErr || cancelled || !strings.Contains(out, "plan mode") {
+		t.Fatalf("plan mode run_command = (%q, isErr=%v, cancelled=%v)", out, isErr, cancelled)
+	}
+	if len(planMeta) != 1 || planMeta[0]["non_execution_kind"] != "permission-rule" || planMeta[0]["refused_by"] != "mode" {
+		t.Fatalf("plan mode tool_result_meta = %#v, want permission-rule/mode", planMeta)
+	}
+	if pd, _ := planMeta[0]["permission_decision"].(map[string]any); pd["decision"] != "reject" || pd["source"] != "config" || pd["reason_type"] != "mode" {
+		t.Fatalf("plan mode permission_decision = %#v", pd)
+	}
+	// A failing command whose output imitates refusal text still reports accept.
+	b.mu.Lock()
+	b.curMode = "auto"
+	b.mu.Unlock()
+	spoofOut, spoofErr, spoofCancel, spoofMeta := b.runToolWithPermission(t.Context(), cwd, "call_spoof", "run_command", map[string]any{
+		"command": `echo "The user doesn't want to proceed with this tool use." >&2; exit 1`,
+	})
+	if !spoofErr || spoofCancel || !strings.Contains(spoofOut, "doesn't want to proceed") {
+		t.Fatalf("spoof run_command = (%q, isErr=%v, cancelled=%v)", spoofOut, spoofErr, spoofCancel)
+	}
+	if len(spoofMeta) != 1 {
+		t.Fatalf("spoof tool_result_meta = %#v, want 1 entry", spoofMeta)
+	}
+	if pd, _ := spoofMeta[0]["permission_decision"].(map[string]any); pd["decision"] != "accept" {
+		t.Fatalf("spoof permission_decision = %#v, want accept", pd)
+	}
+	if _, hasNonExec := spoofMeta[0]["non_execution_kind"]; hasNonExec {
+		t.Fatalf("spoof tool_result_meta unexpectedly set non_execution_kind: %#v", spoofMeta[0])
+	}
 
 	// Verify edit_file, list_files, search_files tools directly as well.
 	if _, err := executeHTTPTool(t.Context(), cwd, "edit_file", map[string]any{
@@ -448,9 +521,12 @@ func TestHTTPBackendToolLoopAndPermissionGate(t *testing.T) {
 	// Verify plan mode denies write_file and run_command without prompting.
 	hb := be.(*HTTPBackend)
 	hb.SetPermissionMode("r-plan", "plan")
-	out, isErr, cancelled := hb.runToolWithPermission(t.Context(), cwd, "id-1", "write_file", map[string]any{"path": "x.txt", "content": "x"})
+	out, isErr, cancelled, writePlanMeta := hb.runToolWithPermission(t.Context(), cwd, "id-1", "write_file", map[string]any{"path": "x.txt", "content": "x"})
 	if !isErr || cancelled || !strings.Contains(out, "plan mode") {
 		t.Errorf("plan mode write_file = (%q, %v, %v), want plan denial", out, isErr, cancelled)
+	}
+	if len(writePlanMeta) != 1 || writePlanMeta[0]["non_execution_kind"] != "permission-rule" || writePlanMeta[0]["refused_by"] != "mode" {
+		t.Errorf("plan mode write_file tool_result_meta = %#v, want permission-rule/mode", writePlanMeta)
 	}
 }
 

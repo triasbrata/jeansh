@@ -2305,6 +2305,10 @@ class AgentChat extends ChangeNotifier {
   /// refusal whatever words Claude gives it.
   final Set<String> _deniedCalls = {};
 
+  /// Calls the CLI or relay explicitly reported as refused (via
+  /// `system/permission_denied` or `result.permission_denials`).
+  final Set<String> _cliDeniedCalls = {};
+
   /// Answers an AskUserQuestion with [answers] by question text. False when it
   /// cannot be answered now.
   bool answerAsk(ChatAsk ask, Map<String, String> answers) {
@@ -4450,11 +4454,24 @@ class AgentChat extends ChangeNotifier {
         // Every turn opens with init, also one Claude starts by itself when a
         // background task ends.
         if (!transcript && ev['subtype'] == 'init') _working = true;
+        if (ev['subtype'] == 'permission_denied') {
+          final id = ev['tool_use_id'];
+          if (id is String) {
+            _cliDeniedCalls.add(id);
+            final run = _tools[id];
+            if (run != null && run.failed) {
+              run.denied = true;
+              _justRefused.remove(run);
+              _turnTextDenied.remove(run);
+            }
+          }
+        }
         if (ev['subtype'] == 'task_notification') {
           final id = ev['task_id'];
           if (id is String) _note(_bg.byId(id));
         }
       case 'result':
+        _reconcileDenials(ev);
         // The turn that ran a retry's words is over: one that did not wait
         // for a later turn reached Claude.
         _retries.removeWhere(
@@ -4779,12 +4796,21 @@ class AgentChat extends ChangeNotifier {
                 failed: outcome.failed,
                 skipped: outcome.skipped,
               );
+            final metaDenied = toolResultMetaDenied(ev, id);
+            final localDenied = _deniedCalls.contains(id);
+            final cliDenied = _cliDeniedCalls.contains(id);
             run.failed = outcome.failed;
             run.denied =
                 run.failed &&
-                (_deniedCalls.contains(id) || looksDenied(result));
-            if (run.denied && !_deniedCalls.contains(id)) {
+                (localDenied ||
+                    cliDenied ||
+                    (metaDenied ?? looksDenied(result)));
+            if (run.denied &&
+                !localDenied &&
+                !cliDenied &&
+                metaDenied != true) {
               _justRefused.add(run);
+              _turnTextDenied.add(run);
             }
             if (first && !transcript) _toldSubAgent(run);
             // The next init says where the shell is now; until then a call
@@ -4857,12 +4883,50 @@ class AgentChat extends ChangeNotifier {
   /// spoke: a stopped turn's results read like a refusal and are none.
   final List<ChatToolRun> _justRefused = [];
 
+  /// Calls in the current turn marked refused by their result's words alone
+  /// (no local deny, no `system/permission_denied`, no `tool_result_meta`
+  /// reject). Reconciled against `result.permission_denials` at turn end so
+  /// older CLIs without `tool_result_meta` cannot turn spoofed command output
+  /// into a refusal row.
+  final List<ChatToolRun> _turnTextDenied = [];
+
+  /// Uses the turn result's authoritative `permission_denials` list (when
+  /// present) to confirm genuine denials and clear false positives guessed
+  /// from tool output text alone.
+  void _reconcileDenials(Map<String, dynamic> ev) {
+    final raw = ev['permission_denials'];
+    if (raw is List) {
+      final deniedIds = <String>{
+        for (final item in raw)
+          if (item is Map && item['tool_use_id'] is String)
+            item['tool_use_id'] as String,
+      };
+      for (final id in deniedIds) {
+        _cliDeniedCalls.add(id);
+        final run = _tools[id];
+        if (run != null && run.failed && !run.denied) {
+          run.denied = true;
+          _justRefused.remove(run);
+        }
+      }
+      for (final run in _turnTextDenied) {
+        if (!deniedIds.contains(run.id) &&
+            !_deniedCalls.contains(run.id) &&
+            !_cliDeniedCalls.contains(run.id)) {
+          run.denied = false;
+        }
+      }
+    }
+    _turnTextDenied.clear();
+  }
+
   /// Claude Code's line after a stopped turn's results: nothing there was
   /// refused, so nothing there is offered a retry.
   void _notRefused(String text) {
     if (!text.startsWith(_interruptMark)) return;
     for (final run in _justRefused) {
       run.denied = false;
+      _turnTextDenied.remove(run);
     }
     _justRefused.clear();
   }

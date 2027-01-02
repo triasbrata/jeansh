@@ -708,13 +708,13 @@ func (b *HTTPBackend) executeTurn(item httpPromptItem) {
 
 			b.emitToolUse(sid, activeModel, callID, toolName, input)
 
-			output, isErr, cancelled := b.runToolWithPermission(ctx, cwd, callID, toolName, input)
+			output, isErr, cancelled, meta := b.runToolWithPermission(ctx, cwd, callID, toolName, input)
 			if cancelled || ctx.Err() != nil {
-				b.emitToolResult(sid, callID, "Interrupted by user.", true)
+				b.emitToolResult(sid, callID, "Interrupted by user.", true, nil)
 				b.emitCancelledResult(sid)
 				return
 			}
-			b.emitToolResult(sid, callID, output, isErr)
+			b.emitToolResult(sid, callID, output, isErr, meta)
 			messages = append(messages, oaiMessage{
 				Role:       "tool",
 				ToolCallID: callID,
@@ -777,8 +777,8 @@ func (b *HTTPBackend) emitToolUse(sid, model, id, name string, input map[string]
 	})
 }
 
-func (b *HTTPBackend) emitToolResult(sid, toolUseID, content string, isErr bool) {
-	b.emitJSON(map[string]any{
+func (b *HTTPBackend) emitToolResult(sid, toolUseID, content string, isErr bool, meta []map[string]any) {
+	ev := map[string]any{
 		"type":       "user",
 		"session_id": sid,
 		"message": map[string]any{
@@ -792,7 +792,11 @@ func (b *HTTPBackend) emitToolResult(sid, toolUseID, content string, isErr bool)
 				},
 			},
 		},
-	})
+	}
+	if len(meta) > 0 {
+		ev["tool_result_meta"] = meta
+	}
+	b.emitJSON(ev)
 }
 
 func (b *HTTPBackend) emitSuccessResult(sid string, inputTokens, outputTokens int64) {
@@ -1359,7 +1363,7 @@ func parseToolArguments(raw string) map[string]any {
 	return out
 }
 
-func (b *HTTPBackend) runToolWithPermission(ctx context.Context, cwd, toolUseID, toolName string, input map[string]any) (output string, isErr bool, cancelled bool) {
+func (b *HTTPBackend) runToolWithPermission(ctx context.Context, cwd, toolUseID, toolName string, input map[string]any) (output string, isErr bool, cancelled bool, meta []map[string]any) {
 	b.mu.Lock()
 	mode := b.curMode
 	b.mu.Unlock()
@@ -1371,7 +1375,8 @@ func (b *HTTPBackend) runToolWithPermission(ctx context.Context, cwd, toolUseID,
 	case "write_file", "edit_file":
 		switch mode {
 		case "plan":
-			return "Permission denied: file modifications are disabled in plan mode.", true, false
+			return "Permission denied: file modifications are disabled in plan mode.", true, false,
+				toolResultMetaEntry(toolUseID, false, "config", "mode", "mode")
 		case "accept-edits", "auto", "bypassPermissions":
 			needsPrompt = false
 		default:
@@ -1380,18 +1385,21 @@ func (b *HTTPBackend) runToolWithPermission(ctx context.Context, cwd, toolUseID,
 	case "run_command":
 		switch mode {
 		case "plan":
-			return "Permission denied: shell commands are disabled in plan mode.", true, false
+			return "Permission denied: shell commands are disabled in plan mode.", true, false,
+				toolResultMetaEntry(toolUseID, false, "config", "mode", "mode")
 		case "auto", "bypassPermissions":
 			needsPrompt = false
 		default:
 			needsPrompt = true
 		}
 	default:
-		return fmt.Sprintf("Unknown tool %q", toolName), true, false
+		return fmt.Sprintf("Unknown tool %q", toolName), true, false, nil
 	}
 
+	acceptSource := "config"
 	if needsPrompt {
 		if rule, dest, matched := b.matchRemembered(toolName, input); matched {
+			acceptSource = "config"
 			if b.s != nil {
 				b.s.emitRelay(map[string]any{
 					"relay":       "auto_allowed",
@@ -1403,26 +1411,28 @@ func (b *HTTPBackend) runToolWithPermission(ctx context.Context, cwd, toolUseID,
 		} else {
 			dec, wasCancelled := b.requestPermission(ctx, toolUseID, toolName, input)
 			if wasCancelled || dec.cancelled {
-				return "", true, true
+				return "", true, true, nil
 			}
 			if !dec.allow {
 				msg := strings.TrimSpace(dec.message)
 				if msg == "" {
 					msg = "Permission denied by user."
 				}
-				return msg, true, false
+				return msg, true, false, toolResultMetaEntry(toolUseID, false, "user_reject", "", "")
 			}
+			acceptSource = "user_temporary"
 		}
 	}
 
+	meta = toolResultMetaEntry(toolUseID, true, acceptSource, "", "")
 	out, err := executeHTTPTool(ctx, cwd, toolName, input)
 	if ctx.Err() != nil {
-		return "", true, true
+		return "", true, true, nil
 	}
 	if err != nil {
-		return err.Error(), true, false
+		return err.Error(), true, false, meta
 	}
-	return out, false, false
+	return out, false, false, meta
 }
 
 func (b *HTTPBackend) requestPermission(ctx context.Context, toolUseID, toolName string, input map[string]any) (httpPermDecision, bool) {
