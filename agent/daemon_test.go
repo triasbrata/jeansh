@@ -2117,3 +2117,25 @@ func TestDaemonRestartReconnectZeroDuplicateTurns(t *testing.T) {
 	checkNoDupReplay("tab-claude", "turn1_claude_unique_9101", "turn2_claude_unique_9303")
 	checkNoDupReplay("tab-agy", "turn1_agy_unique_9202", "turn2_agy_unique_9404")
 }
+
+func TestAttachPermissionResponseDefaultsUpdatedInput(t *testing.T) {
+	msg := &agentpb.AttachClientMessage{
+		Payload: &agentpb.AttachClientMessage_PermissionResponse{
+			PermissionResponse: &agentpb.AttachPermissionResponse{
+				RequestId: "acp-perm-1",
+				Allow:     true,
+				UpdatedPermissionsJson: []byte(`[
+					{"type":"addRules","behavior":"allow","destination":"session","rules":[{"toolName":"Bash","ruleContent":"git:*"}]}
+				]`),
+			},
+		},
+	}
+	line, ok := attachClientMessageToLine(msg)
+	if !ok {
+		t.Fatal("attachClientMessageToLine returned ok=false")
+	}
+	rules := sessionRules(line)
+	if len(rules) != 1 || rules[0].String() != "Bash(git:*)" {
+		t.Fatalf("sessionRules = %v; want [Bash(git:*)]", rules)
+	}
+}

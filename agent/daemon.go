@@ -1821,6 +1821,8 @@ func attachClientMessageToLine(msg *agentpb.AttachClientMessage) ([]byte, bool) 
 		}
 		if len(pr.GetUpdatedInputJson()) > 0 && json.Valid(pr.GetUpdatedInputJson()) {
 			inner["updatedInput"] = json.RawMessage(pr.GetUpdatedInputJson())
+		} else if behavior == "allow" {
+			inner["updatedInput"] = map[string]any{}
 		}
 		if len(pr.GetUpdatedPermissionsJson()) > 0 && json.Valid(pr.GetUpdatedPermissionsJson()) {
 			inner["updatedPermissions"] = json.RawMessage(pr.GetUpdatedPermissionsJson())
