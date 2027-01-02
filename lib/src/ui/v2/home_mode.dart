@@ -95,6 +95,11 @@ class HomeMode extends StatelessWidget {
   /// be no second window.
   final void Function(HostProfile host, AgentFocus focus)? onAgentWindow;
 
+  /// Marks the top and bottom overflow edge dividers of the scrollable tabs
+  /// list, for tests.
+  static const tabsTopDividerKey = ValueKey('sidebar-tabs-more-above');
+  static const tabsBottomDividerKey = ValueKey('sidebar-tabs-more-below');
+
   @override
   Widget build(BuildContext context) {
     final host = noHosts ? null : store.host;
@@ -102,43 +107,74 @@ class HomeMode extends StatelessWidget {
         ? SidebarTabs(sessions, tabs, machine: host?.id)
         : null;
     final all = list?.all ?? shellTabs(sessions);
-    final children = [
-      if (noHosts) ...[
-        const SidebarRow(
-          label: 'No workspace',
-          icon: Icons.layers_outlined,
-          bold: true,
-        ),
-        NoWorkspace(store: store, onAddHost: onAddHost, inList: true),
-      ],
-      if (host != null)
-        HostHeader(
-          store: store,
-          extra: (context) => _hostEntries(context, host),
-        ),
-      if (phone)
-        SidebarRow(
-          label: 'Home',
-          icon: Icons.home_outlined,
-          logName: 'Home',
-          selected: all.every((tab) => !tab.active),
-          onTap: () => sessions.select(null),
-        ),
-      if (host != null) ...[
-        ..._projects(context, host),
-        const Padding(
-          padding: EdgeInsets.fromLTRB(8, 6, 8, 6),
-          child: TuiDivider(),
-        ),
-        _newTab(context, host),
-      ],
-      ..._tabList(context, host, list, all),
-    ];
-    return ListView(
-      padding: const EdgeInsets.only(top: 8),
-      // Every row built: the strip's name scrolls to the tab's own.
-      scrollCacheExtent: _everyRow,
-      children: children,
+    if (host == null) {
+      return ListView(
+        padding: const EdgeInsets.only(top: 8),
+        // Every row built: the strip's name scrolls to the tab's own.
+        scrollCacheExtent: _everyRow,
+        children: [
+          if (noHosts) ...[
+            const SidebarRow(
+              label: 'No workspace',
+              icon: Icons.layers_outlined,
+              bold: true,
+            ),
+            NoWorkspace(store: store, onAddHost: onAddHost, inList: true),
+          ],
+          if (phone)
+            SidebarRow(
+              label: 'Home',
+              icon: Icons.home_outlined,
+              logName: 'Home',
+              selected: all.every((tab) => !tab.active),
+              onTap: () => sessions.select(null),
+            ),
+          ..._tabList(context, host, list, all),
+        ],
+      );
+    }
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final maxProjectsHeight = constraints.maxHeight.isFinite
+            ? constraints.maxHeight * 0.4
+            : double.infinity;
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            const SizedBox(height: 8),
+            HostHeader(
+              store: store,
+              extra: (context) => _hostEntries(context, host),
+            ),
+            if (phone)
+              SidebarRow(
+                label: 'Home',
+                icon: Icons.home_outlined,
+                logName: 'Home',
+                selected: all.every((tab) => !tab.active),
+                onTap: () => sessions.select(null),
+              ),
+            ConstrainedBox(
+              constraints: BoxConstraints(maxHeight: maxProjectsHeight),
+              child: SingleChildScrollView(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: _projects(context, host),
+                ),
+              ),
+            ),
+            const SizedBox(height: 6),
+            Expanded(
+              child: _TabsScrollView(
+                children: [
+                  _newTab(context, host),
+                  ..._tabList(context, host, list, all),
+                ],
+              ),
+            ),
+          ],
+        );
+      },
     );
   }
 
@@ -1662,4 +1698,96 @@ class _ShellRowState extends State<_ShellRow> {
       builder: (context, _) => row(),
     );
   }
+}
+
+/// The scrollable tabs list below the pinned Projects section, showing
+/// hairline edge dividers only at edges with content scrolled out of view.
+class _TabsScrollView extends StatefulWidget {
+  const _TabsScrollView({required this.children});
+
+  final List<Widget> children;
+
+  @override
+  State<_TabsScrollView> createState() => _TabsScrollViewState();
+}
+
+class _TabsScrollViewState extends State<_TabsScrollView> {
+  final _scroll = ScrollController();
+  bool _above = false;
+  bool _below = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _scheduleSync();
+  }
+
+  @override
+  void didUpdateWidget(_TabsScrollView old) {
+    super.didUpdateWidget(old);
+    _scheduleSync();
+  }
+
+  @override
+  void dispose() {
+    _scroll.dispose();
+    super.dispose();
+  }
+
+  void _scheduleSync() {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || !_scroll.hasClients) return;
+      _read(_scroll.position, 0);
+    });
+  }
+
+  bool _read(ScrollMetrics metrics, int depth) {
+    // Nested shrink-wrapped reorderable lists scroll on their own depth.
+    if (depth != 0 || !mounted) return false;
+    final above = metrics.extentBefore > 0.5;
+    final below = metrics.extentAfter > 0.5;
+    if (above != _above || below != _below) {
+      setState(() {
+        _above = above;
+        _below = below;
+      });
+    }
+    return false;
+  }
+
+  Widget _edge({required bool top}) => Positioned(
+    key: top ? HomeMode.tabsTopDividerKey : HomeMode.tabsBottomDividerKey,
+    left: 0,
+    right: 0,
+    top: top ? 0 : null,
+    bottom: top ? null : 0,
+    child: const IgnorePointer(
+      child: Padding(
+        padding: EdgeInsets.symmetric(horizontal: 8),
+        child: TuiDivider(),
+      ),
+    ),
+  );
+
+  @override
+  Widget build(BuildContext context) =>
+      NotificationListener<ScrollMetricsNotification>(
+        onNotification: (n) => _read(n.metrics, n.depth),
+        child: NotificationListener<ScrollNotification>(
+          onNotification: (n) => _read(n.metrics, n.depth),
+          child: Stack(
+            fit: StackFit.expand,
+            children: [
+              ListView(
+                controller: _scroll,
+                // Every row built: the strip's name scrolls to the tab's own.
+                scrollCacheExtent: HomeMode._everyRow,
+                children: widget.children,
+              ),
+              if (_above) _edge(top: true),
+              if (_below) _edge(top: false),
+            ],
+          ),
+        ),
+      );
 }
