@@ -311,7 +311,7 @@ Future<T?> showComposerPopup<T>(
       // The window as it is now: one made narrower, or shorter, keeps the
       // popup inside.
       final Size(width: across, height: down) = MediaQuery.sizeOf(ctx);
-      final w = math.min(width, across - 16);
+      final w = math.max(0.0, math.min(width, across - 16));
       final most = math.max(
         math.min(80.0, tallest),
         tallest - (screen.height - down),
@@ -460,6 +460,7 @@ class ModeChip extends StatelessWidget {
     this.enabled = true,
     this.disabledHint,
     this.compact = false,
+    this.fromLeft = true,
     this.box,
   });
 
@@ -472,6 +473,10 @@ class ModeChip extends StatelessWidget {
   final List<ChatPermission> modes;
   final bool enabled;
   final String? disabledHint;
+
+  /// Whether the mode menu opens from the chip's left edge rather than
+  /// right-aligned to the chip.
+  final bool fromLeft;
 
   /// The message box, which the keys go back to when the menu closes.
   final FocusNode? box;
@@ -507,6 +512,7 @@ class ModeChip extends StatelessWidget {
     final picked = await showComposerMenu<ChatPermission>(
       context,
       anchor: anchor,
+      fromLeft: fromLeft,
       footer: hasBypass
           ? 'Shift+Tab cycles modes · Bypass asks to confirm'
           : 'Shift+Tab cycles modes',
