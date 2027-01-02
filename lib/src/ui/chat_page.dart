@@ -13,6 +13,7 @@ import 'package:flutter/rendering.dart' show ScrollDirection, SelectedContent;
 import 'package:flutter/services.dart';
 import 'package:flutter_markdown_plus/flutter_markdown_plus.dart';
 
+import '../agent/agent_history.dart';
 import '../agent/sub_message.dart';
 import '../screen_poll.dart';
 import '../security/app_lock.dart';
@@ -2718,6 +2719,44 @@ Widget _subRow(ChatSaid said, Widget? footer) {
   );
 }
 
+/// Whether [entries] at [index] is the first reply text block of its turn,
+/// so the agent's header is drawn above it once and not repeated above later
+/// blocks of the same turn.
+bool replyStartsTurn(List<ChatEntry> entries, int index) {
+  if (index < 0 || index >= entries.length) return false;
+  final current = entries[index];
+  if (current is! ChatSaid || current.mine) return false;
+  for (var i = index - 1; i >= 0; i--) {
+    final prev = entries[i];
+    switch (prev) {
+      case ChatSaid(mine: false):
+        return false;
+      case ChatSaid(mine: true):
+      case ChatCommand():
+      case ChatAsked():
+      case ChatCompacted():
+      case ChatHole():
+        return true;
+      case ChatNotice(:final backendSwitch, :final reload, :final text)
+          when backendSwitch ||
+              reload ||
+              text == 'Interrupted' ||
+              text == 'Scheduled wakeup' ||
+              text == 'Limit reset, continued automatically' ||
+              text == 'Continued after the limit':
+        return true;
+      case ChatNotice():
+      case ChatToolRun():
+      case ChatRestore():
+      case ChatQuestion():
+      case ChatPermissionRequest():
+      case ChatDbRequest():
+        continue;
+    }
+  }
+  return true;
+}
+
 /// One entry of an Agent mode tab's conversation, drawn with the very widgets
 /// Chat mode uses: Markdown with tables and code blocks, tool rows with their
 /// input as a tree, notices. [question] and [permission] draw the two entries
@@ -2726,6 +2765,7 @@ Widget _subRow(ChatSaid said, Widget? footer) {
 Widget drawAgentEntry(
   ChatEntry entry, {
   required void Function(String text, String? href, String title) onTapLink,
+  String? agent,
   Widget Function(ChatQuestion question)? question,
   Widget Function(ChatPermissionRequest request)? permission,
   Widget? Function(ChatToolRun run)? refused,
@@ -2752,6 +2792,7 @@ Widget drawAgentEntry(
     text: text,
     onTapLink: onTapLink,
     onQuote: onQuote,
+    agent: agent,
   ),
   final ChatToolRun run =>
     (run.denied ? refused?.call(run) : null) ??
@@ -3197,13 +3238,21 @@ final chatMarkdownBuilders = <String, MarkdownElementBuilder>{
 
 /// What Claude said, as Markdown: it writes lists, headings and code.
 class _Answer extends StatelessWidget {
-  const _Answer({required this.text, required this.onTapLink, this.onQuote});
+  const _Answer({
+    required this.text,
+    required this.onTapLink,
+    this.onQuote,
+    this.agent,
+  });
 
   final String text;
   final MarkdownTapLinkCallback onTapLink;
 
   /// Set where a selection in the answer can be quoted: see [QuoteTarget].
   final void Function(String selected, double near)? onQuote;
+
+  /// Agent's name shown above the reply; null hides the header.
+  final String? agent;
 
   // termul's answer, holding the Markdown renderer the preview uses. It is
   // already a SelectionArea: a second one inside it takes the press, and so
@@ -3213,6 +3262,7 @@ class _Answer extends StatelessWidget {
   Widget build(BuildContext context) {
     final markdown = _ChatMarkdown(text: text, onTapLink: onTapLink);
     return TuiChatAnswer(
+      agent: agent,
       child: onQuote == null
           ? markdown
           : QuoteTarget(onQuote: onQuote!, child: markdown),
