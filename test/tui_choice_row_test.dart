@@ -101,4 +101,42 @@ void main() {
     }
     semantics.dispose();
   });
+
+  testWidgets('a button row names itself by its label alone, keeping its '
+      'note as a node inside it', (tester) async {
+    final semantics = tester.ensureSemantics();
+    await _pump(tester, [
+      TuiRadioRow(
+        selected: false,
+        onSelected: () {},
+        label: 'Small',
+        note: 'Compact size.',
+        button: true,
+        below: const TuiText('Preview', size: 12),
+      ),
+      TuiCheckboxRow(
+        value: true,
+        onChanged: (_) {},
+        label: 'Red',
+        button: true,
+        child: const TuiRowWords(
+          title: 'Red',
+          note: 'Warm colour.',
+          separateNote: true,
+          below: TuiText('Swatch', size: 12),
+        ),
+      ),
+    ]);
+    for (final (label, note) in [
+      ('Small', 'Compact size.'),
+      ('Red', 'Warm colour.'),
+    ]) {
+      final node = tester.getSemantics(find.bySemanticsLabel(label));
+      expect(node.label, label);
+      expect(node.hint, isEmpty);
+      expect(node.getSemanticsData().flagsCollection.isButton, isTrue);
+      expect(find.bySemanticsLabel(note), findsOneWidget);
+    }
+    semantics.dispose();
+  });
 }

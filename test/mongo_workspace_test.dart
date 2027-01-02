@@ -241,7 +241,9 @@ void main() {
       await t.pumpAndSettle();
       expect(rangeText(t), startsWith('51–60 of 60'));
       expect(
-        t.widget<TuiButton>(find.byKey(const ValueKey('mongo-next'))).onPressed,
+        t
+            .widget<TuiIconButton>(find.byKey(const ValueKey('mongo-next')))
+            .onPressed,
         isNull,
       );
       await t.tap(find.byKey(const ValueKey('mongo-prev')));

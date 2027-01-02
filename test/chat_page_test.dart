@@ -1548,15 +1548,18 @@ void main() {
       return null;
     }
 
+    Finder radioRow(Finder row) =>
+        find.descendant(of: row, matching: find.byType(TuiRowWords));
+
     testWidgets('an option row keeps Space and Enter: they choose it, and '
         'no key lands in the composer', (tester) async {
       await asked(tester);
-      await focusOn(tester, find.byType(TuiCheckbox).last);
+      await focusOn(tester, radioRow(find.byType(TuiRadioRow).last));
       await tester.sendKeyEvent(LogicalKeyboardKey.space);
       await tester.pump();
       // Chosen: Send answers is on now.
       expect(find.bySemanticsLabel('Send answers'), findsOneWidget);
-      await focusOn(tester, find.byType(TuiCheckbox).first);
+      await focusOn(tester, radioRow(find.byType(TuiRadioRow).first));
       await tester.sendKeyEvent(LogicalKeyboardKey.enter);
       await tester.pump();
       expect(composer(tester), isEmpty);
@@ -1568,7 +1571,7 @@ void main() {
     testWidgets('Send answers works by keyboard, and sends the choice made '
         'by keyboard', (tester) async {
       final shell = await asked(tester);
-      await focusOn(tester, find.byType(TuiCheckbox).last);
+      await focusOn(tester, radioRow(find.byType(TuiRadioRow).last));
       await tester.sendKeyEvent(LogicalKeyboardKey.space);
       await tester.pump();
       await focusOn(tester, insideButton('Send answers'));
@@ -1622,7 +1625,7 @@ void main() {
     testWidgets('a character typed with focus on the card never leaks into '
         'the composer', (tester) async {
       await asked(tester);
-      await focusOn(tester, find.byType(TuiCheckbox).first);
+      await focusOn(tester, radioRow(find.byType(TuiRadioRow).first));
       for (final key in [
         LogicalKeyboardKey.keyH,
         LogicalKeyboardKey.keyI,
@@ -1642,7 +1645,7 @@ void main() {
         'sends', (tester) async {
       final shell = await asked(tester, usage: true);
       expect(find.byType(ContextGauge), findsOneWidget);
-      await focusOn(tester, find.byType(TuiCheckbox).last);
+      await focusOn(tester, radioRow(find.byType(TuiRadioRow).last));
       await tester.sendKeyEvent(LogicalKeyboardKey.keyH);
       await tester.sendKeyEvent(LogicalKeyboardKey.space);
       await tester.pump();
@@ -6501,7 +6504,9 @@ void main() {
           await tester.pumpWidget(TuiCovered(covered: covered, child: page));
           await tester.pump();
           await tester.runAsync(() async {
-            await dropOnTerminal(tester, [shot.path], on: find.byType(TextField));
+            await dropOnTerminal(tester, [
+              shot.path,
+            ], on: find.byType(TextField));
             await Future<void>.delayed(const Duration(milliseconds: 200));
           });
           await tester.pump();
@@ -8878,9 +8883,7 @@ void main() {
       // Beside the rail, not over the icons under it.
       expect(
         tester.getRect(find.text('old one, Finished').last).left,
-        greaterThan(
-          tester.getRect(find.byTooltip('old one, Finished')).right,
-        ),
+        greaterThan(tester.getRect(find.byTooltip('old one, Finished')).right),
       );
       await tester.tap(find.byTooltip('old one, Finished'));
       await _settlePickUp(tester);

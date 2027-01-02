@@ -4562,8 +4562,9 @@ void main() {
       final page = find.byType(TabsShell);
       final scrim = find.byKey(TuiSidePanelFrame.scrimKey);
 
-      // Docked and no longer fitting: shut, to its button.
-      await resize(tester, 1000);
+      // Docked and no longer fitting: shut, to its button. 748 dp leaves a
+      // 736 dp card (< 760 dp), even with the sidebar hidden.
+      await resize(tester, 748);
       expect(panel, findsNothing);
       expect(show(), findsOneWidget);
       // With room it is back.
@@ -4571,11 +4572,11 @@ void main() {
       expect(panel, findsOneWidget);
       expect(scrim, findsNothing);
 
-      await resize(tester, 1000);
+      await resize(tester, 748);
       await _tap(tester, show());
       expect(panel, findsOneWidget);
       expect(scrim, findsOneWidget);
-      expect(tester.getTopRight(panel).dx, closeTo(992, 1));
+      expect(tester.getTopRight(panel).dx, closeTo(742, 1));
       expect(tester.getSize(page).width, greaterThan(700));
       await tester.tapAt(tester.getTopLeft(scrim) + const Offset(40, 200));
       await _settle(tester);
@@ -4598,7 +4599,7 @@ void main() {
       );
       expect(_in('half a message'), findsOneWidget, reason: 'text is kept');
       final over = tester.state(find.byType(GitMode));
-      await resize(tester, 1000);
+      await resize(tester, 748);
       await _tap(tester, show());
       await resize(tester, 1200);
       expect(tester.state(find.byType(GitMode)), isNot(same(over)));
@@ -4609,7 +4610,7 @@ void main() {
       tester,
     ) async {
       final rig = await _open(tester, before: _changes);
-      await resize(tester, 1000);
+      await resize(tester, 748);
       await _tap(tester, show());
       final state = tester.state(find.byType(GitMode));
 

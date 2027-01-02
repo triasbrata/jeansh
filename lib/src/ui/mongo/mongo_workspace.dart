@@ -12,7 +12,7 @@ import '../../db/mongo_json.dart';
 import '../../db/mongo_pending.dart';
 import '../../db/safety/safety_gate.dart';
 import '../../db/wire.dart' show DbException;
-import '../../platform.dart';
+import '../../telemetry/tap_log.dart';
 import '../termul/components.dart';
 import '../termul/termul_palette.dart';
 import '../termul/termul_theme.dart';
@@ -29,9 +29,6 @@ enum MongoView { list, json, table }
 enum _Tab { documents, aggregate, schema, indexes, command }
 
 const mongoPageSizes = [10, 25, 50, 100];
-
-/// An icon button's side: 48 dp where a finger presses it.
-double? get _reach => isDesktop ? null : kMinInteractiveDimension;
 
 /// The MongoDB browser: a database and collection tree with counts, and for
 /// the collection open its documents a page at a time under a query bar, as
@@ -729,7 +726,6 @@ class MongoWorkspaceState extends State<MongoWorkspace> {
                 key: const ValueKey('mongo-refresh-tree'),
                 icon: '',
                 data: Icons.refresh,
-                size: _reach,
                 tooltip: 'Refresh',
                 onPressed: () async {
                   _counts.clear();
@@ -1025,15 +1021,16 @@ class MongoWorkspaceState extends State<MongoWorkspace> {
             children: [
               Padding(
                 padding: const EdgeInsets.only(top: 22),
-                child: Tooltip(
-                  message: 'History and favorites',
-                  child: TuiButton(
-                    key: const ValueKey('mongo-history'),
-                    label: '◷ ▾',
-                    logName: 'Mongo history',
-                    variant: TuiButtonVariant.secondary,
-                    onPressed: _openHistory,
-                  ),
+                child: TuiIconButton(
+                  key: const ValueKey('mongo-history'),
+                  icon: '',
+                  data: Icons.history,
+                  framed: true,
+                  tooltip: 'History and favorites',
+                  onPressed: () {
+                    logTap(context, 'Mongo history', 'button');
+                    _openHistory();
+                  },
                 ),
               ),
               Expanded(
@@ -1194,25 +1191,19 @@ class MongoWorkspaceState extends State<MongoWorkspace> {
         padding: const EdgeInsets.fromLTRB(12, 0, 12, 12),
         children: [
           for (final r in rows)
-            Container(
-              margin: const EdgeInsets.only(bottom: 10),
-              padding: const EdgeInsets.all(10),
-              decoration: BoxDecoration(
-                border: Border.all(
-                  color: switch (r.state) {
-                    DocState.plain => p.border,
-                    DocState.edited => p.yellow,
-                    DocState.deleted => p.red,
-                    DocState.added => p.green,
-                  },
-                ),
-              ),
-              child: SelectableText(
-                mongoJsonText(r.doc),
-                style: TextStyle(
-                  fontFamily: TermulFonts.mono,
-                  fontSize: 12.5,
-                  color: p.text,
+            Padding(
+              padding: const EdgeInsets.only(bottom: 10),
+              child: TuiBlock(
+                edge: switch (r.state) {
+                  DocState.plain => null,
+                  DocState.edited => p.yellow,
+                  DocState.deleted => p.red,
+                  DocState.added => p.green,
+                },
+                padding: const EdgeInsets.all(10),
+                child: SelectableText(
+                  mongoJsonText(r.doc),
+                  style: TuiText.styleOf(context, size: 12.5, code: true),
                 ),
               ),
             ),
@@ -1393,16 +1384,18 @@ class MongoWorkspaceState extends State<MongoWorkspace> {
             mainAxisSize: MainAxisSize.min,
             spacing: 6,
             children: [
-              TuiButton(
+              TuiIconButton(
                 key: const ValueKey('mongo-prev'),
-                label: '‹ Prev',
-                variant: TuiButtonVariant.secondary,
+                icon: '',
+                data: Icons.chevron_left,
+                tooltip: 'Previous page',
                 onPressed: page.skip > 0 ? () => _go(page.skip - _size) : null,
               ),
-              TuiButton(
+              TuiIconButton(
                 key: const ValueKey('mongo-next'),
-                label: 'Next ›',
-                variant: TuiButtonVariant.secondary,
+                icon: '',
+                data: Icons.chevron_right,
+                tooltip: 'Next page',
                 onPressed: page.hasMore ? () => _go(page.skip + _size) : null,
               ),
             ],
