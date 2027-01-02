@@ -5,7 +5,10 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"encoding/xml"
 	"errors"
+	"fmt"
+	"io"
 	"net"
 	"os"
 	"os/exec"
@@ -66,6 +69,7 @@ func setupDaemonTestEnv(t *testing.T) (workDir string, sockPath string) {
 	t.Setenv("JEANSH_AGENT_LINGER", "300ms")
 	t.Setenv("JEANSH_AGENT_TEST_SLEEP", "1")
 	t.Setenv("FAKE_CLAUDE_STATE", fakeState)
+	t.Setenv("FAKE_ACP_STATE", filepath.Join(root, "fakeacpstate"))
 	t.Setenv("JEANSH_AGY_BIN", filepath.Join(fakeDir, "fakeacp"+exeExt))
 	t.Setenv("PATH", fakeDir+string(os.PathListSeparator)+os.Getenv("PATH"))
 
@@ -1370,4 +1374,746 @@ func TestDaemonCLIShims(t *testing.T) {
 	if out, err := failCmd.CombinedOutput(); err == nil {
 		t.Fatalf("expected --daemon list to fail when daemon is not running, got: %s", string(out))
 	}
+}
+
+func TestDaemonLaunchAgentPlistGeneration(t *testing.T) {
+	bin := `/Users/dev & test/bin/jeansh-agent`
+	sock := `/Users/dev & test/.local/state/jeansh/daemon<1>.sock`
+	logDir := `/Users/dev & test/.local/state/jeansh`
+
+	plist := renderLaunchAgentPlist(bin, sock, logDir)
+
+	// Verify well-formed XML via encoding/xml decoder.
+	dec := xml.NewDecoder(strings.NewReader(plist))
+	for {
+		_, err := dec.Token()
+		if errors.Is(err, io.EOF) {
+			break
+		}
+		if err != nil {
+			t.Fatalf("invalid plist XML: %v\n%s", err, plist)
+		}
+	}
+
+	for _, want := range []string{
+		`<key>Label</key>`,
+		`<string>dev.triasbrata.wren-agent</string>`,
+		`<key>RunAtLoad</key>`,
+		`<key>KeepAlive</key>`,
+		`<key>LimitLoadToSessionType</key>`,
+		`<string>Aqua</string>`,
+		`<string>/Users/dev &amp; test/bin/jeansh-agent</string>`,
+		`<string>/Users/dev &amp; test/.local/state/jeansh/daemon&lt;1&gt;.sock</string>`,
+		`<key>StandardOutPath</key>`,
+		`<key>StandardErrorPath</key>`,
+	} {
+		if !strings.Contains(plist, want) {
+			t.Fatalf("plist missing %q:\n%s", want, plist)
+		}
+	}
+}
+
+func TestDaemonSystemdUnitGeneration(t *testing.T) {
+	bin := `/opt/wren "test"/bin/jeansh-agent`
+	sock := `/home/user/.local/state/jeansh/100%/daemon.sock`
+
+	unit := renderSystemdUnit(bin, sock)
+	for _, want := range []string{
+		"[Unit]",
+		"[Service]",
+		"Type=simple",
+		`ExecStart="/opt/wren \"test\"/bin/jeansh-agent" daemon --sock "/home/user/.local/state/jeansh/100%%/daemon.sock"`,
+		"Restart=on-failure",
+		"KillMode=process",
+		"[Install]",
+		"WantedBy=default.target",
+	} {
+		if !strings.Contains(unit, want) {
+			t.Fatalf("systemd unit missing %q:\n%s", want, unit)
+		}
+	}
+}
+
+func TestDaemonServiceLifecycleLaunchd(t *testing.T) {
+	_, sockPath := setupDaemonTestEnv(t)
+	fakeHome := t.TempDir()
+	var (
+		mu       sync.Mutex
+		calls    []string
+		live     *Daemon
+		failBoot bool
+	)
+	stopLive := func() {
+		mu.Lock()
+		d := live
+		live = nil
+		mu.Unlock()
+		if d != nil {
+			_ = d.Close()
+		}
+	}
+	t.Cleanup(stopLive)
+
+	startLive := func() error {
+		d, err := StartDaemon(DaemonConfig{SocketPath: sockPath})
+		if err != nil {
+			return err
+		}
+		mu.Lock()
+		live = d
+		mu.Unlock()
+		return nil
+	}
+
+	env := &daemonServiceEnv{
+		goos:         "darwin",
+		homeDir:      fakeHome,
+		uid:          501,
+		binaryPath:   "/usr/local/bin/jeansh-agent",
+		sockPath:     sockPath,
+		lockPath:     filepath.Join(filepath.Dir(sockPath), "daemon.lock"),
+		logDir:       filepath.Dir(sockPath),
+		stopTimeout:  5 * time.Second,
+		startTimeout: 5 * time.Second,
+		runCmd: func(ctx context.Context, name string, args ...string) ([]byte, error) {
+			cmdLine := name + " " + strings.Join(args, " ")
+			mu.Lock()
+			calls = append(calls, cmdLine)
+			shouldFailBoot := failBoot
+			mu.Unlock()
+			if name != "launchctl" || len(args) == 0 {
+				return nil, fmt.Errorf("unexpected cmd: %s", cmdLine)
+			}
+			switch args[0] {
+			case "bootout":
+				stopLive()
+				return nil, nil
+			case "enable":
+				return nil, nil
+			case "bootstrap":
+				if shouldFailBoot {
+					return []byte("already loaded"), errors.New("exit status 5")
+				}
+				return nil, startLive()
+			case "kickstart":
+				stopLive()
+				return nil, startLive()
+			default:
+				return nil, fmt.Errorf("unexpected launchctl subcommand: %v", args)
+			}
+		},
+	}
+
+	ctx := context.Background()
+
+	// 1. Install writes plist to fakeHome (never real ~/Library/LaunchAgents) and bootstraps.
+	inst, err := env.install(ctx)
+	if err != nil {
+		t.Fatalf("install(launchd): %v", err)
+	}
+	wantPlist := launchAgentPath(fakeHome)
+	if !inst.Installed || inst.ServiceManager != serviceManagerLaunchd || inst.ServicePath != wantPlist {
+		t.Fatalf("unexpected install result: %+v", inst)
+	}
+	rawPlist, err := os.ReadFile(wantPlist)
+	if err != nil {
+		t.Fatalf("read written plist: %v", err)
+	}
+	if !strings.Contains(string(rawPlist), "<string>Aqua</string>") {
+		t.Fatalf("written plist missing Aqua session type:\n%s", string(rawPlist))
+	}
+
+	// 2. Status probes daemon.sock (Version + ListTabs) + lockfile.
+	st := env.status(ctx)
+	if !st.Running || st.ServiceManager != serviceManagerLaunchd || st.Socket != sockPath || st.Version == "" {
+		t.Fatalf("unexpected status while running: %+v", st)
+	}
+	if st.Tabs == nil {
+		t.Fatalf("expected non-nil tabs slice in status JSON")
+	}
+
+	// 3. Restart via bootstrap.
+	rest, err := env.restart(ctx)
+	if err != nil {
+		t.Fatalf("restart(launchd bootstrap): %v", err)
+	}
+	if !rest.Restarted || !rest.WasRunning || rest.ServiceManager != serviceManagerLaunchd {
+		t.Fatalf("unexpected restart result: %+v", rest)
+	}
+
+	// 4. Restart falls back to kickstart -k if bootstrap reports already loaded.
+	mu.Lock()
+	failBoot = true
+	mu.Unlock()
+	rest2, err := env.restart(ctx)
+	if err != nil {
+		t.Fatalf("restart(launchd kickstart fallback): %v", err)
+	}
+	if !rest2.Restarted || !rest2.WasRunning {
+		t.Fatalf("unexpected kickstart restart result: %+v", rest2)
+	}
+
+	// 5. Stop cleanly stops the daemon and status reports running=false.
+	stopRes, err := env.stop(ctx)
+	if err != nil {
+		t.Fatalf("stop(launchd): %v", err)
+	}
+	if !stopRes.Stopped || !stopRes.WasRunning {
+		t.Fatalf("unexpected stop result: %+v", stopRes)
+	}
+	stStopped := env.status(ctx)
+	if stStopped.Running || len(stStopped.Tabs) != 0 {
+		t.Fatalf("unexpected status after stop: %+v", stStopped)
+	}
+
+	mu.Lock()
+	recorded := strings.Join(calls, "\n")
+	mu.Unlock()
+	for _, wantCall := range []string{
+		"launchctl bootout gui/501/dev.triasbrata.wren-agent",
+		"launchctl bootstrap gui/501 " + wantPlist,
+		"launchctl kickstart -k gui/501/dev.triasbrata.wren-agent",
+	} {
+		if !strings.Contains(recorded, wantCall) {
+			t.Fatalf("expected call %q in:\n%s", wantCall, recorded)
+		}
+	}
+}
+
+func TestDaemonServiceLifecycleSystemdAndDetachedFallback(t *testing.T) {
+	t.Run("systemd_user", func(t *testing.T) {
+		_, sockPath := setupDaemonTestEnv(t)
+		fakeHome := t.TempDir()
+		var (
+			mu    sync.Mutex
+			calls []string
+			live  *Daemon
+		)
+		stopLive := func() {
+			mu.Lock()
+			d := live
+			live = nil
+			mu.Unlock()
+			if d != nil {
+				_ = d.Close()
+			}
+		}
+		t.Cleanup(stopLive)
+
+		startLive := func() error {
+			d, err := StartDaemon(DaemonConfig{SocketPath: sockPath})
+			if err != nil {
+				return err
+			}
+			mu.Lock()
+			live = d
+			mu.Unlock()
+			return nil
+		}
+
+		env := &daemonServiceEnv{
+			goos:         "linux",
+			homeDir:      fakeHome,
+			binaryPath:   "/usr/local/bin/jeansh-agent",
+			sockPath:     sockPath,
+			lockPath:     filepath.Join(filepath.Dir(sockPath), "daemon.lock"),
+			logDir:       filepath.Dir(sockPath),
+			stopTimeout:  5 * time.Second,
+			startTimeout: 5 * time.Second,
+			lookPath: func(file string) (string, error) {
+				if file == "systemctl" {
+					return "/usr/bin/systemctl", nil
+				}
+				return "", exec.ErrNotFound
+			},
+			runCmd: func(ctx context.Context, name string, args ...string) ([]byte, error) {
+				cmdLine := name + " " + strings.Join(args, " ")
+				mu.Lock()
+				calls = append(calls, cmdLine)
+				mu.Unlock()
+				if name != "systemctl" || len(args) < 2 || args[0] != "--user" {
+					return nil, fmt.Errorf("unexpected cmd: %s", cmdLine)
+				}
+				switch args[1] {
+				case "show-environment", "daemon-reload", "enable":
+					return nil, nil
+				case "stop":
+					stopLive()
+					return nil, nil
+				case "restart", "start":
+					stopLive()
+					return nil, startLive()
+				default:
+					return nil, fmt.Errorf("unexpected systemctl args: %v", args)
+				}
+			},
+		}
+
+		ctx := context.Background()
+		inst, err := env.install(ctx)
+		if err != nil {
+			t.Fatalf("install(systemd): %v", err)
+		}
+		wantUnit := systemdUnitPath(fakeHome)
+		if !inst.Installed || inst.ServiceManager != serviceManagerSystemd || inst.ServicePath != wantUnit || inst.Fallback {
+			t.Fatalf("unexpected systemd install result: %+v", inst)
+		}
+		if _, err := os.Stat(wantUnit); err != nil {
+			t.Fatalf("stat systemd unit: %v", err)
+		}
+
+		st := env.status(ctx)
+		if !st.Running || st.ServiceManager != serviceManagerSystemd {
+			t.Fatalf("unexpected systemd status: %+v", st)
+		}
+
+		rest, err := env.restart(ctx)
+		if err != nil {
+			t.Fatalf("restart(systemd): %v", err)
+		}
+		if !rest.Restarted || !rest.WasRunning || rest.ServiceManager != serviceManagerSystemd {
+			t.Fatalf("unexpected systemd restart: %+v", rest)
+		}
+
+		stopRes, err := env.stop(ctx)
+		if err != nil {
+			t.Fatalf("stop(systemd): %v", err)
+		}
+		if !stopRes.Stopped || !stopRes.WasRunning {
+			t.Fatalf("unexpected systemd stop: %+v", stopRes)
+		}
+
+		mu.Lock()
+		recorded := strings.Join(calls, "\n")
+		mu.Unlock()
+		for _, want := range []string{
+			"systemctl --user daemon-reload",
+			"systemctl --user enable wren-agent.service",
+			"systemctl --user restart wren-agent.service",
+			"systemctl --user stop wren-agent.service",
+		} {
+			if !strings.Contains(recorded, want) {
+				t.Fatalf("expected %q in:\n%s", want, recorded)
+			}
+		}
+	})
+
+	t.Run("linux_detached_fallback", func(t *testing.T) {
+		_, sockPath := setupDaemonTestEnv(t)
+		fakeHome := t.TempDir()
+		var (
+			mu            sync.Mutex
+			live          *Daemon
+			detachedCount int
+			termCount     int
+		)
+		stopLive := func() {
+			mu.Lock()
+			d := live
+			live = nil
+			mu.Unlock()
+			if d != nil {
+				_ = d.Close()
+			}
+		}
+		t.Cleanup(stopLive)
+
+		env := &daemonServiceEnv{
+			goos:         "linux",
+			homeDir:      fakeHome,
+			binaryPath:   "/usr/local/bin/jeansh-agent",
+			sockPath:     sockPath,
+			lockPath:     filepath.Join(filepath.Dir(sockPath), "daemon.lock"),
+			logDir:       filepath.Dir(sockPath),
+			stopTimeout:  5 * time.Second,
+			startTimeout: 5 * time.Second,
+			lookPath: func(file string) (string, error) {
+				return "/usr/bin/systemctl", nil
+			},
+			runCmd: func(ctx context.Context, name string, args ...string) ([]byte, error) {
+				// Simulate container/WSL where systemd --user bus is unavailable.
+				return []byte("Failed to connect to bus: No such file or directory"), errors.New("exit status 1")
+			},
+			startDetached: func(bin, sock string) error {
+				d, err := StartDaemon(DaemonConfig{SocketPath: sock})
+				if err != nil {
+					return err
+				}
+				mu.Lock()
+				live = d
+				detachedCount++
+				mu.Unlock()
+				return nil
+			},
+			signalTerm: func(pid int) error {
+				mu.Lock()
+				termCount++
+				mu.Unlock()
+				go stopLive()
+				return nil
+			},
+		}
+
+		ctx := context.Background()
+		if got := env.detectServiceManager(ctx); got != serviceManagerDetached {
+			t.Fatalf("detectServiceManager = %q, want %q", got, serviceManagerDetached)
+		}
+
+		inst, err := env.install(ctx)
+		if err != nil {
+			t.Fatalf("install(detached fallback): %v", err)
+		}
+		if !inst.Installed || !inst.Fallback || inst.ServiceManager != serviceManagerDetached {
+			t.Fatalf("unexpected fallback install result: %+v", inst)
+		}
+
+		st := env.status(ctx)
+		if !st.Running || st.ServiceManager != serviceManagerDetached {
+			t.Fatalf("unexpected fallback status: %+v", st)
+		}
+
+		rest, err := env.restart(ctx)
+		if err != nil {
+			t.Fatalf("restart(detached fallback): %v", err)
+		}
+		if !rest.Restarted || !rest.WasRunning || rest.ServiceManager != serviceManagerDetached {
+			t.Fatalf("unexpected fallback restart: %+v", rest)
+		}
+
+		stopRes, err := env.stop(ctx)
+		if err != nil {
+			t.Fatalf("stop(detached fallback): %v", err)
+		}
+		if !stopRes.Stopped || !stopRes.WasRunning {
+			t.Fatalf("unexpected fallback stop: %+v", stopRes)
+		}
+
+		mu.Lock()
+		dc, tc := detachedCount, termCount
+		mu.Unlock()
+		if dc != 2 || tc != 2 {
+			t.Fatalf("expected detachedCount=2 termCount=2, got detached=%d term=%d", dc, tc)
+		}
+	})
+}
+
+func TestDaemonCLISubcommandStatus(t *testing.T) {
+	_, sockPath := setupDaemonTestEnv(t)
+
+	runStatus := func() daemonStatusResult {
+		t.Helper()
+		cmd := exec.Command(agentBin, "daemon", "status", "--sock", sockPath)
+		cmd.Env = os.Environ()
+		out, err := cmd.CombinedOutput()
+		if err != nil {
+			t.Fatalf("daemon status failed: %v\n%s", err, string(out))
+		}
+		var res daemonStatusResult
+		if err := json.Unmarshal(out, &res); err != nil {
+			t.Fatalf("parse daemon status JSON %q: %v", string(out), err)
+		}
+		return res
+	}
+
+	// 1. Stopped daemon reports running=false and empty tabs slice.
+	st0 := runStatus()
+	if st0.Running || st0.Socket != sockPath || st0.ServiceManager == "" {
+		t.Fatalf("unexpected stopped daemon status: %+v", st0)
+	}
+
+	// 2. Running daemon reports running=true, version, pid, socket, service_manager, tabs.
+	_, _ = startTestDaemon(t, sockPath)
+	st1 := runStatus()
+	if !st1.Running || st1.Version == "" || st1.Socket != sockPath {
+		t.Fatalf("unexpected running daemon status: %+v", st1)
+	}
+	if runtime.GOOS != "windows" && st1.PID != os.Getpid() {
+		t.Fatalf("status PID = %d, want %d", st1.PID, os.Getpid())
+	}
+
+	// 3. Unknown daemon subcommand exits with usage code 2.
+	bad := exec.Command(agentBin, "daemon", "bogus")
+	bad.Env = os.Environ()
+	if err := bad.Run(); err == nil {
+		t.Fatalf("expected non-zero exit for unknown daemon subcommand")
+	} else if ee, ok := err.(*exec.ExitError); !ok || ee.ExitCode() != 2 {
+		t.Fatalf("expected exit code 2 for unknown daemon subcommand, got %v", err)
+	}
+}
+
+func countLedgerMatches(t *testing.T, dir, substr string) (matches int, total int) {
+	t.Helper()
+	entries, err := readLedgerAfter(dir, 0)
+	if err != nil {
+		t.Fatalf("readLedgerAfter(%s): %v", dir, err)
+	}
+	var prevSeq int64
+	for _, e := range entries {
+		if e.Seq <= prevSeq {
+			t.Fatalf("ledger seq not strictly monotonic in %s: prev=%d cur=%d", dir, prevSeq, e.Seq)
+		}
+		prevSeq = e.Seq
+		raw, _ := json.Marshal(e)
+		if strings.Contains(string(raw), substr) {
+			matches++
+		}
+	}
+	return matches, len(entries)
+}
+
+func TestDaemonRestartReconnectZeroDuplicateTurns(t *testing.T) {
+	workDir, sockPath := setupDaemonTestEnv(t)
+
+	// ---- Phase 1: Start Daemon 1, start claude & agy tabs, run Turn 1 ------
+	d1, err := StartDaemon(DaemonConfig{SocketPath: sockPath})
+	if err != nil {
+		t.Fatalf("StartDaemon 1: %v", err)
+	}
+	conn1, err := DialUnixGRPC(d1.SocketPath())
+	if err != nil {
+		_ = d1.Close()
+		t.Fatalf("DialUnixGRPC 1: %v", err)
+	}
+	client1 := agentpb.NewAgentDaemonClient(conn1)
+
+	ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
+	defer cancel()
+
+	claudeStart, err := client1.StartTab(ctx, &agentpb.StartTabRequest{
+		Ws:      "ws-restart",
+		Tab:     "tab-claude",
+		Cwd:     workDir,
+		Backend: BackendClaude,
+		Name:    "Claude Restart Tab",
+	})
+	if err != nil {
+		_ = conn1.Close()
+		_ = d1.Close()
+		t.Fatalf("StartTab claude: %v", err)
+	}
+	agyStart, err := client1.StartTab(ctx, &agentpb.StartTabRequest{
+		Ws:      "ws-restart",
+		Tab:     "tab-agy",
+		Cwd:     workDir,
+		Backend: BackendAgy,
+		Name:    "Agy Restart Tab",
+	})
+	if err != nil {
+		_ = conn1.Close()
+		_ = d1.Close()
+		t.Fatalf("StartTab agy: %v", err)
+	}
+
+	runTurn := func(client agentpb.AgentDaemonClient, tab string, fromSeq uint64, prompt string) (uint64, []*agentpb.AttachServerMessage) {
+		t.Helper()
+		sctx, scancel := context.WithCancel(ctx)
+		defer scancel()
+		stream, err := client.Attach(sctx)
+		if err != nil {
+			t.Fatalf("Attach %s: %v", tab, err)
+		}
+		if err := stream.Send(&agentpb.AttachClientMessage{
+			Payload: &agentpb.AttachClientMessage_Hello{
+				Hello: &agentpb.AttachHello{
+					Ws:          "ws-restart",
+					Tab:         tab,
+					FromSeq:     fromSeq,
+					DeviceLabel: "restart-test",
+					Protocol:    Protocol,
+				},
+			},
+		}); err != nil {
+			t.Fatalf("Attach hello %s: %v", tab, err)
+		}
+		replayed, _ := recvUntil(t, stream, 15*time.Second, tab+" live", func(m *agentpb.AttachServerMessage) bool {
+			return isRelayType(m, "live")
+		})
+		if err := stream.Send(&agentpb.AttachClientMessage{
+			Payload: &agentpb.AttachClientMessage_RawJson{
+				RawJson: userMessageJSON(prompt),
+			},
+		}); err != nil {
+			t.Fatalf("Attach send %s: %v", tab, err)
+		}
+		_, res := recvUntil(t, stream, 15*time.Second, tab+" result", func(m *agentpb.AttachServerMessage) bool {
+			return rawJSONType(m) == "result"
+		})
+		return res.GetSeq(), replayed
+	}
+
+	const (
+		turn1Claude = "SAY turn1_claude_unique_9101"
+		turn1Agy    = "SAY turn1_agy_unique_9202"
+		turn2Claude = "SAY turn2_claude_unique_9303"
+		turn2Agy    = "SAY turn2_agy_unique_9404"
+	)
+
+	claudeSeq1, _ := runTurn(client1, "tab-claude", 0, turn1Claude)
+	agySeq1, _ := runTurn(client1, "tab-agy", 0, turn1Agy)
+	if claudeSeq1 == 0 || agySeq1 == 0 {
+		t.Fatalf("expected non-zero turn1 seqs, got claude=%d agy=%d", claudeSeq1, agySeq1)
+	}
+
+	claudeDir := agentDir("ws-restart", "tab-claude")
+	agyDir := agentDir("ws-restart", "tab-agy")
+	if m, _ := countLedgerMatches(t, claudeDir, "turn1_claude_unique_9101"); m == 0 {
+		t.Fatalf("expected turn1 claude in ledger.jsonl before shutdown")
+	}
+	if m, _ := countLedgerMatches(t, agyDir, "turn1_agy_unique_9202"); m == 0 {
+		t.Fatalf("expected turn1 agy in ledger.jsonl before shutdown")
+	}
+
+	// ---- Phase 2: Gracefully shut down Daemon 1 ----------------------------
+	_ = conn1.Close()
+	shutCtx, shutCancel := context.WithTimeout(context.Background(), 15*time.Second)
+	if err := d1.Shutdown(shutCtx); err != nil {
+		shutCancel()
+		t.Fatalf("d1.Shutdown: %v", err)
+	}
+	shutCancel()
+
+	// Verify daemon_tabs.json was persisted with both active tabs.
+	handoffPath := filepath.Join(filepath.Dir(sockPath), daemonHandoffFile)
+	handoff := loadDaemonHandoff(handoffPath)
+	if len(handoff) != 2 {
+		t.Fatalf("expected 2 handoff tabs in %s, got %d (%+v)", handoffPath, len(handoff), handoff)
+	}
+
+	// ---- Phase 3: Start Daemon 2 & transparently resume on reconnect -------
+	_, client2 := startTestDaemon(t, sockPath)
+
+	// 3a. Claude tab: reconnect directly via Attach(from_seq = claudeSeq1+1)
+	// WITHOUT calling StartTab first -> must transparently resume via --resume!
+	claudeSeq2, claudeReplayAfterRestart := runTurn(client2, "tab-claude", claudeSeq1+1, turn2Claude)
+	if claudeSeq2 <= claudeSeq1 {
+		t.Fatalf("expected claude turn2 seq > %d, got %d", claudeSeq1, claudeSeq2)
+	}
+	for _, m := range claudeReplayAfterRestart {
+		if strings.Contains(string(m.GetRawJson()), "turn1_claude_unique_9101") {
+			t.Fatalf("claude replayed turn 1 after restart with from_seq=%d: %s", claudeSeq1+1, string(m.GetRawJson()))
+		}
+	}
+
+	// 3b. Agy tab: reconnect via StartTab (with empty Resume!) + Attach(from_seq = agySeq1+1)
+	// -> must transparently resume via session/load with replay suppression!
+	agyResumed, err := client2.StartTab(ctx, &agentpb.StartTabRequest{
+		Ws:      "ws-restart",
+		Tab:     "tab-agy",
+		Cwd:     workDir,
+		Backend: BackendAgy,
+	})
+	if err != nil {
+		t.Fatalf("StartTab agy after restart: %v", err)
+	}
+	if agyResumed.GetSession() != agyStart.GetSession() {
+		t.Fatalf("agy session changed across restart: got %q, want %q", agyResumed.GetSession(), agyStart.GetSession())
+	}
+	agySeq2, agyReplayAfterRestart := runTurn(client2, "tab-agy", agySeq1+1, turn2Agy)
+	if agySeq2 <= agySeq1 {
+		t.Fatalf("expected agy turn2 seq > %d, got %d", agySeq1, agySeq2)
+	}
+	for _, m := range agyReplayAfterRestart {
+		if strings.Contains(string(m.GetRawJson()), "turn1_agy_unique_9202") {
+			t.Fatalf("agy replayed turn 1 after restart with from_seq=%d: %s", agySeq1+1, string(m.GetRawJson()))
+		}
+	}
+
+	// Verify claude also preserved its original session ID across restart.
+	listResp, err := client2.ListTabs(ctx, &agentpb.ListTabsRequest{Ws: "ws-restart"})
+	if err != nil {
+		t.Fatalf("ListTabs after restart: %v", err)
+	}
+	for _, ti := range listResp.GetTabs() {
+		switch ti.GetTab() {
+		case "tab-claude":
+			if ti.GetSession() != claudeStart.GetSession() {
+				t.Fatalf("claude session changed across restart: got %q, want %q", ti.GetSession(), claudeStart.GetSession())
+			}
+		case "tab-agy":
+			if ti.GetSession() != agyStart.GetSession() {
+				t.Fatalf("agy session changed across restart: got %q, want %q", ti.GetSession(), agyStart.GetSession())
+			}
+		}
+	}
+
+	// ---- Phase 4: Assert ZERO duplicate turns in ledger.jsonl & full replay -
+	checkNoDupLedger := func(dir, needle1, needle2 string) {
+		t.Helper()
+		entries, err := readLedgerAfter(dir, 0)
+		if err != nil {
+			t.Fatalf("readLedgerAfter(%s): %v", dir, err)
+		}
+		var user1, user2 int
+		var prevSeq int64
+		for _, e := range entries {
+			if e.Seq <= prevSeq {
+				t.Fatalf("non-monotonic ledger seq in %s: prev=%d cur=%d", dir, prevSeq, e.Seq)
+			}
+			prevSeq = e.Seq
+			if e.Type != "user" || e.Message == nil {
+				continue
+			}
+			raw := string(e.Message.Content)
+			if strings.Contains(raw, needle1) {
+				user1++
+			}
+			if strings.Contains(raw, needle2) {
+				user2++
+			}
+		}
+		if user1 != 1 || user2 != 1 {
+			t.Fatalf("duplicate or missing user turns in %s ledger: turn1=%d turn2=%d (want 1, 1)", dir, user1, user2)
+		}
+	}
+
+	checkNoDupLedger(claudeDir, "turn1_claude_unique_9101", "turn2_claude_unique_9303")
+	checkNoDupLedger(agyDir, "turn1_agy_unique_9202", "turn2_agy_unique_9404")
+
+	// Full replay from seq=1 must also contain each user turn exactly once.
+	checkNoDupReplay := func(tab, needle1, needle2 string) {
+		t.Helper()
+		sctx, scancel := context.WithCancel(ctx)
+		defer scancel()
+		stream, err := client2.Attach(sctx)
+		if err != nil {
+			t.Fatalf("full replay Attach %s: %v", tab, err)
+		}
+		if err := stream.Send(&agentpb.AttachClientMessage{
+			Payload: &agentpb.AttachClientMessage_Hello{
+				Hello: &agentpb.AttachHello{
+					Ws:          "ws-restart",
+					Tab:         tab,
+					FromSeq:     1,
+					DeviceLabel: "replay-check",
+					Protocol:    Protocol,
+				},
+			},
+		}); err != nil {
+			t.Fatalf("full replay hello %s: %v", tab, err)
+		}
+		replayed, _ := recvUntil(t, stream, 15*time.Second, tab+" full replay live", func(m *agentpb.AttachServerMessage) bool {
+			return isRelayType(m, "live")
+		})
+		var asst1, asst2, totalResults int
+		for _, m := range replayed {
+			switch rawJSONType(m) {
+			case "assistant":
+				s := string(m.GetRawJson())
+				if strings.Contains(s, needle1) {
+					asst1++
+				}
+				if strings.Contains(s, needle2) {
+					asst2++
+				}
+			case "result":
+				totalResults++
+			}
+		}
+		if asst1 != 1 || asst2 != 1 || totalResults != 2 {
+			t.Fatalf("duplicate or missing turns in %s replay: asst1=%d asst2=%d results=%d (want 1, 1, 2)", tab, asst1, asst2, totalResults)
+		}
+	}
+
+	checkNoDupReplay("tab-claude", "turn1_claude_unique_9101", "turn2_claude_unique_9303")
+	checkNoDupReplay("tab-agy", "turn1_agy_unique_9202", "turn2_agy_unique_9404")
 }

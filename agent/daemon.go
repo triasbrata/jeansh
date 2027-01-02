@@ -59,6 +59,75 @@ type tabPanic struct {
 	Stack string
 }
 
+const daemonHandoffFile = "daemon_tabs.json"
+
+type daemonTabSnapshot struct {
+	Ws             string   `json:"ws"`
+	Tab            string   `json:"tab"`
+	Backend        string   `json:"backend"`
+	SessionID      string   `json:"session_id"`
+	Cwd            string   `json:"cwd"`
+	Name           string   `json:"name,omitempty"`
+	Model          string   `json:"model,omitempty"`
+	PermissionMode string   `json:"permission_mode,omitempty"`
+	IdleOverride   string   `json:"idle_override,omitempty"`
+	ExtraArgs      []string `json:"extra_args,omitempty"`
+}
+
+type daemonHandoffState struct {
+	Tabs []daemonTabSnapshot `json:"tabs"`
+}
+
+func loadDaemonHandoff(path string) map[tabKey]daemonTabSnapshot {
+	out := map[tabKey]daemonTabSnapshot{}
+	b, err := readFileRetry(path)
+	if err != nil {
+		return out
+	}
+	var st daemonHandoffState
+	if json.Unmarshal(b, &st) != nil {
+		return out
+	}
+	for _, snap := range st.Tabs {
+		if !validID(snap.Ws) || !validID(snap.Tab) || snap.SessionID == "" || snap.Cwd == "" {
+			continue
+		}
+		out[tabKey{ws: snap.Ws, tab: snap.Tab}] = snap
+	}
+	return out
+}
+
+func saveDaemonHandoff(path string, tabs map[tabKey]daemonTabSnapshot) {
+	if len(tabs) == 0 {
+		_ = os.Remove(path)
+		return
+	}
+	list := make([]daemonTabSnapshot, 0, len(tabs))
+	for _, snap := range tabs {
+		list = append(list, snap)
+	}
+	sort.Slice(list, func(i, j int) bool {
+		if list[i].Ws != list[j].Ws {
+			return list[i].Ws < list[j].Ws
+		}
+		return list[i].Tab < list[j].Tab
+	})
+	b, err := json.Marshal(daemonHandoffState{Tabs: list})
+	if err != nil {
+		return
+	}
+	_ = writeFileAtomic(path, append(b, '\n'))
+}
+
+func syncFile(path string) {
+	f, err := os.OpenFile(path, os.O_RDWR, 0)
+	if err != nil {
+		return
+	}
+	_ = f.Sync()
+	_ = f.Close()
+}
+
 // Daemon is the single-process jeansh-agent host daemon supervising multiple
 // isolated agent tabs behind one Unix-socket gRPC server.
 type Daemon struct {
@@ -76,6 +145,7 @@ type Daemon struct {
 	outboxMu    sync.Mutex
 	closed      bool
 	tabs        map[tabKey]*supervisedTab
+	handoffTabs map[tabKey]daemonTabSnapshot
 	starting    map[tabKey]chan struct{}
 	eventHooks  map[tabKey]func(BackendEvent)
 	attachHooks map[tabKey]func([]byte)
@@ -115,8 +185,11 @@ func StartDaemon(cfg DaemonConfig) (*Daemon, error) {
 	_ = lk.Truncate(0)
 	_, _ = lk.Seek(0, io.SeekStart)
 	_, _ = fmt.Fprintf(lk, "%d\n", os.Getpid())
+	pidPath := filepath.Join(filepath.Dir(lockPath), "daemon.pid")
+	_ = writeFileAtomic(pidPath, []byte(fmt.Sprintf("%d\n", os.Getpid())))
 
 	ctx, cancel := context.WithCancel(context.Background())
+	handoffPath := filepath.Join(filepath.Dir(sockPath), daemonHandoffFile)
 	d := &Daemon{
 		sockPath:    sockPath,
 		lockPath:    lockPath,
@@ -124,6 +197,7 @@ func StartDaemon(cfg DaemonConfig) (*Daemon, error) {
 		ctx:         ctx,
 		cancel:      cancel,
 		tabs:        map[tabKey]*supervisedTab{},
+		handoffTabs: loadDaemonHandoff(handoffPath),
 		starting:    map[tabKey]chan struct{}{},
 		eventHooks:  map[tabKey]func(BackendEvent){},
 		attachHooks: map[tabKey]func([]byte){},
@@ -139,6 +213,7 @@ func StartDaemon(cfg DaemonConfig) (*Daemon, error) {
 	srv, err := NewUnixGRPCServer(sockPath, d, opts...)
 	if err != nil {
 		cancel()
+		_ = os.Remove(pidPath)
 		_ = lk.Close()
 		return nil, err
 	}
@@ -153,36 +228,106 @@ func (d *Daemon) SocketPath() string { return d.sockPath }
 // LockPath returns the single-instance lockfile path.
 func (d *Daemon) LockPath() string { return d.lockPath }
 
-// Shutdown gracefully stops all active Attach streams, stops every supervised
-// tab (reaping child processes and closing file handles), stops the gRPC
-// server (removing daemon.sock), and releases daemon.lock. Safe to call
-// multiple times.
+func (d *Daemon) handoffPath() string {
+	return filepath.Join(filepath.Dir(d.sockPath), daemonHandoffFile)
+}
+
+func (d *Daemon) peekHandoffTab(key tabKey) (daemonTabSnapshot, bool) {
+	d.mu.Lock()
+	snap, ok := d.handoffTabs[key]
+	d.mu.Unlock()
+	return snap, ok
+}
+
+func (d *Daemon) consumeHandoffTab(key tabKey) {
+	d.mu.Lock()
+	if _, ok := d.handoffTabs[key]; !ok {
+		d.mu.Unlock()
+		return
+	}
+	delete(d.handoffTabs, key)
+	cp := make(map[tabKey]daemonTabSnapshot, len(d.handoffTabs))
+	for k, v := range d.handoffTabs {
+		cp[k] = v
+	}
+	d.mu.Unlock()
+	saveDaemonHandoff(d.handoffPath(), cp)
+}
+
+// Shutdown gracefully stops all active Attach streams, flushes meta.json and
+// ledger.jsonl for every active tab, persists active-tab handoff state for
+// clean restart/upgrade, stops every supervised tab (reaping child processes
+// and closing file handles), stops the gRPC server (removing daemon.sock), and
+// releases daemon.lock. Safe to call multiple times.
 func (d *Daemon) Shutdown(ctx context.Context) error {
 	if ctx == nil {
 		ctx = context.Background()
 	}
 	d.stopOnce.Do(func() {
+		type tabToStop struct {
+			tab       *supervisedTab
+			wasActive bool
+		}
 		d.mu.Lock()
 		d.closed = true
-		tabs := make([]*supervisedTab, 0, len(d.tabs))
+		tabs := make([]tabToStop, 0, len(d.tabs))
 		for k, t := range d.tabs {
-			tabs = append(tabs, t)
+			t.srv.mu.Lock()
+			wasActive := !t.srv.meta.Exited && t.srv.state != "exited"
+			t.srv.mu.Unlock()
+			tabs = append(tabs, tabToStop{tab: t, wasActive: wasActive})
 			delete(d.tabs, k)
+		}
+		handoff := make(map[tabKey]daemonTabSnapshot, len(d.handoffTabs)+len(tabs))
+		for k, v := range d.handoffTabs {
+			handoff[k] = v
 		}
 		d.mu.Unlock()
 
 		// Unblock all active Attach streams first so GracefulStop does not hang.
 		d.cancel()
 
+		var hmu sync.Mutex
 		var wg sync.WaitGroup
-		for _, t := range tabs {
+		for _, item := range tabs {
 			wg.Add(1)
-			go func(tab *supervisedTab) {
+			go func(ts tabToStop) {
 				defer wg.Done()
-				tab.stop()
-			}(t)
+				ts.tab.stop()
+
+				// Flush final meta.json (including backend watermarks) and
+				// fsync ledger.jsonl after the child process has exited.
+				s := ts.tab.srv
+				s.mu.Lock()
+				s.meta.syncActiveBackendState()
+				_ = writeMeta(ts.tab.dir, s.meta)
+				snap := daemonTabSnapshot{
+					Ws:             ts.tab.key.ws,
+					Tab:            ts.tab.key.tab,
+					Backend:        s.backendIDLocked(),
+					SessionID:      s.meta.SessionID,
+					Cwd:            s.meta.Cwd,
+					Name:           s.meta.Name,
+					Model:          s.meta.Model,
+					PermissionMode: s.meta.PermMode,
+					IdleOverride:   s.meta.IdleOverride,
+					ExtraArgs:      append([]string(nil), s.extra...),
+				}
+				s.mu.Unlock()
+				syncFile(ledgerPath(ts.tab.dir))
+
+				if ts.wasActive && snap.SessionID != "" && snap.Cwd != "" {
+					hmu.Lock()
+					handoff[ts.tab.key] = snap
+					hmu.Unlock()
+				}
+			}(item)
 		}
 		wg.Wait()
+
+		// Persist handoff state before releasing daemon.lock so a restarted
+		// daemon sees every active tab immediately upon startup.
+		saveDaemonHandoff(d.handoffPath(), handoff)
 
 		if d.grpcServer != nil {
 			stopped := make(chan struct{})
@@ -198,6 +343,9 @@ func (d *Daemon) Shutdown(ctx context.Context) error {
 			}
 		}
 
+		if d.lockPath != "" {
+			_ = os.Remove(filepath.Join(filepath.Dir(d.lockPath), "daemon.pid"))
+		}
 		if d.lockFile != nil {
 			_ = d.lockFile.Close()
 		}
@@ -438,7 +586,49 @@ func (d *Daemon) StartTab(ctx context.Context, req *agentpb.StartTabRequest) (*a
 			d.mu.Unlock()
 		}()
 
-		stTab, err := d.launchTab(key, req, absCwd, backendID, idleDur, eventHook, attachHook)
+		effReq := req
+		effBackend := backendID
+		effIdle := idleDur
+		if snap, ok := d.peekHandoffTab(key); ok && req.GetResume() == "" && snap.SessionID != "" {
+			cp := &agentpb.StartTabRequest{
+				Ws:             req.GetWs(),
+				Tab:            req.GetTab(),
+				Cwd:            req.GetCwd(),
+				Name:           req.GetName(),
+				Model:          req.GetModel(),
+				PermissionMode: req.GetPermissionMode(),
+				Backend:        req.GetBackend(),
+				Resume:         snap.SessionID,
+				Idle:           req.GetIdle(),
+				Via:            req.GetVia(),
+				ExtraArgs:      append([]string(nil), req.GetExtraArgs()...),
+			}
+			if cp.Backend == "" && snap.Backend != "" {
+				cp.Backend = snap.Backend
+				effBackend = normalizeBackend(snap.Backend)
+			}
+			if cp.Name == "" {
+				cp.Name = snap.Name
+			}
+			if cp.Model == "" {
+				cp.Model = snap.Model
+			}
+			if cp.PermissionMode == "" {
+				cp.PermissionMode = snap.PermissionMode
+			}
+			if cp.Idle == "" && snap.IdleOverride != "" {
+				cp.Idle = snap.IdleOverride
+				if parsed, perr := idleAfter(cp.Idle); perr == nil {
+					effIdle = parsed
+				}
+			}
+			if len(cp.ExtraArgs) == 0 && len(snap.ExtraArgs) > 0 {
+				cp.ExtraArgs = append([]string(nil), snap.ExtraArgs...)
+			}
+			effReq = cp
+		}
+
+		stTab, err := d.launchTab(key, effReq, absCwd, effBackend, effIdle, eventHook, attachHook)
 		if err != nil {
 			return nil, status.Errorf(codes.Internal, "start tab %s: %v", key, err)
 		}
@@ -451,6 +641,7 @@ func (d *Daemon) StartTab(ctx context.Context, req *agentpb.StartTabRequest) (*a
 		}
 		d.tabs[key] = stTab
 		d.mu.Unlock()
+		d.consumeHandoffTab(key)
 
 		stTab.srv.mu.Lock()
 		sid := stTab.srv.meta.SessionID
@@ -627,6 +818,9 @@ func (d *Daemon) launchTab(
 					st.CompletedSeq = last
 				}
 			}
+			if len(old.Past) > 0 {
+				s.meta.Past = append([]string(nil), old.Past...)
+			}
 			if !s.asOld && (old.SessionID == sid || slices.Contains(old.Past, sid)) {
 				if old.Model != "" {
 					s.meta.Model = old.Model
@@ -707,6 +901,7 @@ func (d *Daemon) StopTab(ctx context.Context, req *agentpb.StopTabRequest) (*age
 	}
 	key := tabKey{ws: ws, tab: tab}
 	dir := agentDir(ws, tab)
+	d.consumeHandoffTab(key)
 
 	d.mu.Lock()
 	t := d.tabs[key]
@@ -999,6 +1194,27 @@ func (d *Daemon) Attach(stream grpc.BidiStreamingServer[agentpb.AttachClientMess
 	}
 
 	t := d.getTab(h.GetWs(), h.GetTab())
+	if t == nil {
+		// Transparently resume an active tab persisted across a clean daemon
+		// restart/upgrade before serving Attach replay + live streaming.
+		if snap, ok := d.peekHandoffTab(tabKey{ws: h.GetWs(), tab: h.GetTab()}); ok && snap.SessionID != "" && snap.Cwd != "" {
+			if _, serr := d.StartTab(stream.Context(), &agentpb.StartTabRequest{
+				Ws:             snap.Ws,
+				Tab:            snap.Tab,
+				Cwd:            snap.Cwd,
+				Name:           snap.Name,
+				Model:          snap.Model,
+				PermissionMode: snap.PermissionMode,
+				Backend:        snap.Backend,
+				Resume:         snap.SessionID,
+				Idle:           snap.IdleOverride,
+				ExtraArgs:      append([]string(nil), snap.ExtraArgs...),
+			}); serr != nil {
+				return serr
+			}
+			t = d.getTab(h.GetWs(), h.GetTab())
+		}
+	}
 	if t == nil {
 		return status.Errorf(codes.NotFound, "tab %s/%s is not running", h.GetWs(), h.GetTab())
 	}
@@ -1408,7 +1624,9 @@ func (t *supervisedTab) cleanup() {
 	}
 	s.mu.Lock()
 	if s.logF != nil {
+		_ = s.logF.Sync()
 		_ = s.logF.Close()
+		s.logF = nil
 	}
 	s.mu.Unlock()
 	_ = os.Remove(filepath.Join(t.dir, "ready"))
@@ -1622,9 +1840,25 @@ func attachClientMessageToLine(msg *agentpb.AttachClientMessage) ([]byte, bool) 
 
 // ---- CLI entry point -------------------------------------------------------
 
-// cmdDaemon implements `jeansh-agent daemon [--sock <path>]`, running the
-// persistent single-process tab supervisor until SIGINT or SIGTERM.
+// cmdDaemon implements `jeansh-agent daemon [install|status|restart|stop] [--sock <path>]`,
+// either managing the OS background service or running the persistent
+// single-process tab supervisor in the foreground until SIGINT or SIGTERM.
 func cmdDaemon(args []string) int {
+	if len(args) > 0 && !strings.HasPrefix(args[0], "-") {
+		switch args[0] {
+		case "install":
+			return cmdDaemonInstall(args[1:])
+		case "status":
+			return cmdDaemonStatus(args[1:])
+		case "stop":
+			return cmdDaemonStop(args[1:])
+		case "restart":
+			return cmdDaemonRestart(args[1:])
+		default:
+			return fail(2, "daemon: unknown subcommand %q (want install|status|restart|stop)", args[0])
+		}
+	}
+
 	os.Unsetenv("TMUX")
 	os.Unsetenv("TMUX_PANE")
 	fs := flag.NewFlagSet("daemon", flag.ContinueOnError)
