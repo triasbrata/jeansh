@@ -485,6 +485,11 @@ func (b *ACPBackend) Start(resume bool) error {
 
 	// Persist session ID, binary info, and any reverted config fallbacks in meta.
 	s.mu.Lock()
+	if fellBackFrom != "" && actualSid != "" && fellBackFrom != actualSid {
+		if rules := loadRules(s.dir, fellBackFrom, folder); len(rules) > 0 {
+			_ = saveRules(s.dir, actualSid, folder, rules)
+		}
+	}
 	m.setBackendSession(b.backendID, actualSid)
 	m.ClaudePath, m.ClaudeSource, m.ClaudeVersion = b.bin, b.binSource, ver
 	for _, n := range configNotices {
@@ -1686,18 +1691,9 @@ func (b *ACPBackend) onRequest(id json.RawMessage, method string, params json.Ra
 		return
 	}
 	var req struct {
-		SessionID string `json:"sessionId"`
-		ToolCall  struct {
-			ToolCallID string          `json:"toolCallId"`
-			Title      string          `json:"title"`
-			Kind       string          `json:"kind"`
-			RawInput   json.RawMessage `json:"rawInput"`
-			Locations  []struct {
-				Path string `json:"path"`
-				Line int    `json:"line,omitempty"`
-			} `json:"locations"`
-		} `json:"toolCall"`
-		Options []acpPermOption `json:"options"`
+		SessionID string             `json:"sessionId"`
+		ToolCall  acpToolCallPayload `json:"toolCall"`
+		Options   []acpPermOption    `json:"options"`
 	}
 	if err := json.Unmarshal(params, &req); err != nil {
 		if client, _ := b.activeClient(); client != nil {
@@ -1711,7 +1707,14 @@ func (b *ACPBackend) onRequest(id json.RawMessage, method string, params json.Ra
 	b.mu.Unlock()
 	b.flushText()
 
-	toolName, input := mapACPToolCall(req.ToolCall.Kind, req.ToolCall.Title, req.ToolCall.RawInput, firstLocationPath(req.ToolCall.Locations))
+	toolName, input := mapACPToolCallWithMeta(
+		req.ToolCall.Kind,
+		req.ToolCall.Name,
+		req.ToolCall.Title,
+		req.ToolCall.RawInput,
+		req.ToolCall.Args,
+		firstLocationPath(req.ToolCall.Locations),
+	)
 	if req.ToolCall.Title != "" && req.ToolCall.Title != toolName && input["title"] == nil && input["description"] == nil && input["command"] == nil {
 		input["description"] = req.ToolCall.Title
 	}
@@ -1773,19 +1776,7 @@ func (b *ACPBackend) onRequest(id json.RawMessage, method string, params json.Ra
 }
 
 func (b *ACPBackend) handleToolCall(raw json.RawMessage) {
-	var tc struct {
-		ToolCallID string          `json:"toolCallId"`
-		Title      string          `json:"title"`
-		Kind       string          `json:"kind"`
-		Status     string          `json:"status"`
-		RawInput   json.RawMessage `json:"rawInput"`
-		RawOutput  json.RawMessage `json:"rawOutput"`
-		Locations  []struct {
-			Path string `json:"path"`
-			Line int    `json:"line,omitempty"`
-		} `json:"locations"`
-		Content []json.RawMessage `json:"content"`
-	}
+	var tc acpToolCallPayload
 	if json.Unmarshal(raw, &tc) != nil || tc.ToolCallID == "" {
 		return
 	}
@@ -1796,9 +1787,9 @@ func (b *ACPBackend) handleToolCall(raw json.RawMessage) {
 	b.mu.Unlock()
 	b.flushText()
 
-	toolName, input := mapACPToolCall(tc.Kind, tc.Title, tc.RawInput, firstLocationPath(tc.Locations))
+	toolName, input := mapACPToolCallWithMeta(tc.Kind, tc.Name, tc.Title, tc.RawInput, tc.Args, firstLocationPath(tc.Locations))
 	parts := formatACPToolContent(tc.Content)
-	hasRawInput := hasNonEmptyJSONObject(tc.RawInput)
+	hasRawInput := hasNonEmptyJSONObject(tc.RawInput) || hasNonEmptyJSONObject(tc.Args)
 	isFinal := tc.Status == "completed" || tc.Status == "failed"
 	isSched := isACPScheduleCall(toolName, tc.Title, input)
 	isKill := isACPManageTaskKill(toolName, tc.Title, input)
@@ -1859,19 +1850,7 @@ func (b *ACPBackend) handleToolCall(raw json.RawMessage) {
 }
 
 func (b *ACPBackend) handleToolCallUpdate(raw json.RawMessage) {
-	var upd struct {
-		ToolCallID string          `json:"toolCallId"`
-		Title      string          `json:"title"`
-		Kind       string          `json:"kind"`
-		Status     string          `json:"status"`
-		RawInput   json.RawMessage `json:"rawInput"`
-		RawOutput  json.RawMessage `json:"rawOutput"`
-		Locations  []struct {
-			Path string `json:"path"`
-			Line int    `json:"line,omitempty"`
-		} `json:"locations"`
-		Content []json.RawMessage `json:"content"`
-	}
+	var upd acpToolCallPayload
 	if json.Unmarshal(raw, &upd) != nil || upd.ToolCallID == "" {
 		return
 	}
@@ -1893,8 +1872,9 @@ func (b *ACPBackend) handleToolCallUpdate(raw json.RawMessage) {
 	sid, model = b.sessionID, b.curModel
 	st := b.tools[upd.ToolCallID]
 	locPath := firstLocationPath(upd.Locations)
+	hasInput := hasNonEmptyJSONObject(upd.RawInput) || hasNonEmptyJSONObject(upd.Args)
 	if st == nil {
-		name, input := mapACPToolCall(upd.Kind, upd.Title, upd.RawInput, locPath)
+		name, input := mapACPToolCallWithMeta(upd.Kind, upd.Name, upd.Title, upd.RawInput, upd.Args, locPath)
 		st = &acpToolState{
 			id:           upd.ToolCallID,
 			name:         name,
@@ -1905,7 +1885,7 @@ func (b *ACPBackend) handleToolCallUpdate(raw json.RawMessage) {
 			isManageKill: isACPManageTaskKill(name, upd.Title, input),
 		}
 		b.tools[upd.ToolCallID] = st
-	} else if hasNonEmptyJSONObject(upd.RawInput) {
+	} else if hasInput {
 		kind := upd.Kind
 		if kind == "" {
 			kind = st.kind
@@ -1914,7 +1894,7 @@ func (b *ACPBackend) handleToolCallUpdate(raw json.RawMessage) {
 		if title == "" {
 			title = st.title
 		}
-		name, input := mapACPToolCall(kind, title, upd.RawInput, locPath)
+		name, input := mapACPToolCallWithMeta(kind, upd.Name, title, upd.RawInput, upd.Args, locPath)
 		st.name = name
 		st.input = input
 		st.isSchedule = isACPScheduleCall(name, title, input)
@@ -2509,10 +2489,25 @@ func parseUserPromptBlocks(line []byte) []map[string]any {
 	return out
 }
 
-func firstLocationPath(locs []struct {
+type acpToolLocation struct {
 	Path string `json:"path"`
 	Line int    `json:"line,omitempty"`
-}) string {
+}
+
+type acpToolCallPayload struct {
+	ToolCallID string            `json:"toolCallId"`
+	Name       string            `json:"name"`
+	Title      string            `json:"title"`
+	Kind       string            `json:"kind"`
+	Status     string            `json:"status"`
+	RawInput   json.RawMessage   `json:"rawInput"`
+	Args       json.RawMessage   `json:"args"`
+	RawOutput  json.RawMessage   `json:"rawOutput"`
+	Locations  []acpToolLocation `json:"locations"`
+	Content    []json.RawMessage `json:"content"`
+}
+
+func firstLocationPath(locs []acpToolLocation) string {
 	for _, l := range locs {
 		if l.Path != "" {
 			return l.Path
@@ -2527,15 +2522,23 @@ func hasNonEmptyJSONObject(raw json.RawMessage) bool {
 }
 
 func mapACPToolCall(kind, title string, rawInput json.RawMessage, locPath string) (string, map[string]any) {
-	name := acpKindToToolName(kind, title)
+	return mapACPToolCallWithMeta(kind, "", title, rawInput, nil, locPath)
+}
+
+func mapACPToolCallWithMeta(kind, nameHint, title string, rawInput, args json.RawMessage, locPath string) (string, map[string]any) {
+	name := acpKindToToolNameWithHint(kind, nameHint, title)
+	raw := rawInput
+	if !hasNonEmptyJSONObject(raw) && hasNonEmptyJSONObject(args) {
+		raw = args
+	}
 	input := map[string]any{}
-	if len(rawInput) > 0 && string(rawInput) != "null" {
+	if len(raw) > 0 && string(raw) != "null" {
 		var obj map[string]any
-		if json.Unmarshal(rawInput, &obj) == nil && obj != nil {
+		if json.Unmarshal(raw, &obj) == nil && obj != nil {
 			input = obj
 		} else {
 			var anyVal any
-			if json.Unmarshal(rawInput, &anyVal) == nil && anyVal != nil {
+			if json.Unmarshal(raw, &anyVal) == nil && anyVal != nil {
 				input["input"] = anyVal
 			}
 		}
@@ -2548,9 +2551,12 @@ func mapACPToolCall(kind, title string, rawInput json.RawMessage, locPath string
 	// clean Bash rows and permission cards without duplicated/noisy ACP fields.
 	if name == "Bash" || input["CommandLine"] != nil {
 		name = "Bash"
-		if cmd, ok := input["CommandLine"].(string); ok && cmd != "" {
-			if existing, _ := input["command"].(string); existing == "" {
-				input["command"] = cmd
+		if existing, _ := input["command"].(string); existing == "" {
+			for _, k := range []string{"CommandLine", "cmd", "Command", "command_line"} {
+				if cmd, ok := input[k].(string); ok && cmd != "" {
+					input["command"] = cmd
+					break
+				}
 			}
 		}
 		if summary, ok := input["toolSummary"].(string); ok && summary != "" {
@@ -2570,6 +2576,15 @@ func mapACPToolCall(kind, title string, rawInput json.RawMessage, locPath string
 			input["bypass_sandbox"] = true
 		}
 		return name, input
+	}
+
+	if (name == "Read" || name == "Edit") && input["file_path"] == nil && input["notebook_path"] == nil && input["path"] == nil {
+		for _, k := range []string{"Path", "TargetFile", "AbsolutePath", "filePath"} {
+			if p, ok := input[k].(string); ok && strings.TrimSpace(p) != "" {
+				input["file_path"] = p
+				break
+			}
+		}
 	}
 
 	// Normalize schedule tool calls so the collapsed row shows a readable
@@ -2662,6 +2677,10 @@ func formatACPScheduleSummary(input map[string]any) string {
 }
 
 func acpKindToToolName(kind, title string) string {
+	return acpKindToToolNameWithHint(kind, "", title)
+}
+
+func acpKindToToolNameWithHint(kind, nameHint, title string) string {
 	switch strings.ToLower(kind) {
 	case "read":
 		return "Read"
@@ -2677,6 +2696,31 @@ func acpKindToToolName(kind, title string) string {
 		return "Think"
 	case "move":
 		return "Move"
+	}
+	if n := strings.TrimSpace(plainName(nameHint)); n != "" {
+		switch strings.ToLower(n) {
+		case "run_command", "bash":
+			return "Bash"
+		case "read_file", "view_file", "view_file_outline", "view_code_item":
+			return "Read"
+		case "edit_file", "write_file", "write_to_file", "replace_file_content", "multi_replace_file_content":
+			return "Edit"
+		case "grep_search":
+			return "Grep"
+		case "find_by_name", "list_dir":
+			return "Glob"
+		case "read_url_content":
+			return "WebFetch"
+		case "search_web":
+			return "WebSearch"
+		}
+		if toolNameRe.MatchString(n) {
+			return n
+		}
+		if len(n) > 48 {
+			n = n[:48]
+		}
+		return n
 	}
 	if t := strings.TrimSpace(plainName(title)); t != "" {
 		if len(t) > 48 {

@@ -784,66 +784,77 @@ func handlePrompt(id json.RawMessage, params json.RawMessage) {
 
 	case strings.HasPrefix(text, "ASK_CMD "):
 		cmdStr := strings.TrimSpace(strings.TrimPrefix(text, "ASK_CMD "))
-		reqNum := serverReqN.Add(1)
-		strID := strconv.FormatInt(reqNum, 10)
-		rawID := json.RawMessage(`"` + strID + `"`)
-		waitCh := make(chan json.RawMessage, 1)
-		respMu.Lock()
-		permWaiters[string(rawID)] = waitCh
-		respMu.Unlock()
+		runFakeACPPermTurn(id, sid, st, text, map[string]any{
+			"toolCallId": "call_cmd_" + nextReqNum(),
+			"title":      "Run " + cmdStr,
+			"kind":       "execute",
+			"rawInput":   map[string]any{"command": cmdStr},
+		}, []map[string]any{
+			{"optionId": "allow_once", "name": "Allow once", "kind": "allow_once"},
+			{"optionId": "reject_once", "name": "Reject", "kind": "reject_once"},
+		}, "CMD_ALLOWED", "CMD_DENIED", cmdStr, cch)
+		return
 
-		writeJSON(struct {
-			JSONRPC string          `json:"jsonrpc"`
-			ID      json.RawMessage `json:"id"`
-			Method  string          `json:"method"`
-			Params  any             `json:"params"`
-		}{
-			JSONRPC: "2.0",
-			ID:      rawID,
-			Method:  "session/request_permission",
-			Params: map[string]any{
-				"sessionId": sid,
-				"toolCall": map[string]any{
-					"toolCallId": "call_cmd_" + strID,
-					"title":      "Run " + cmdStr,
-					"kind":       "execute",
-					"rawInput":   map[string]any{"command": cmdStr},
-				},
-				"options": []map[string]any{
-					{"optionId": "allow_once", "name": "Allow once", "kind": "allow_once"},
-					{"optionId": "reject_once", "name": "Reject", "kind": "reject_once"},
-				},
-			},
-		})
-
-		select {
-		case resRaw := <-waitCh:
-			var res struct {
-				Outcome struct {
-					Outcome  string `json:"outcome"`
-					OptionID string `json:"optionId"`
-				} `json:"outcome"`
-			}
-			_ = json.Unmarshal(resRaw, &res)
-			if res.Outcome.Outcome == "cancelled" {
-				sendResult(id, map[string]any{"stopReason": "cancelled"})
-				return
-			}
-			reply := "CMD_DENIED (" + res.Outcome.OptionID + "): " + cmdStr
-			if strings.HasPrefix(res.Outcome.OptionID, "allow") {
-				reply = "CMD_ALLOWED (" + res.Outcome.OptionID + "): " + cmdStr
-			}
-			sendSessionUpdate(sid, map[string]any{
-				"sessionUpdate": "agent_message_chunk",
-				"content":       map[string]any{"type": "text", "text": reply},
-			})
-			recordTurn(st, text, reply)
-			sendResult(id, map[string]any{"stopReason": "end_turn"})
-			return
-		case <-cch:
-			sendResult(id, map[string]any{"stopReason": "cancelled"})
-			return
+	case strings.HasPrefix(text, "ASK_REAL_RUNCMD "):
+		cmdStr := strings.TrimSpace(strings.TrimPrefix(text, "ASK_REAL_RUNCMD "))
+		rawIn := map[string]any{
+			"CommandLine":       cmdStr,
+			"WaitMsBeforeAsync": 5000,
+			"toolSummary":       "Run shell command",
 		}
+		runFakeACPPermTurn(id, sid, st, text, map[string]any{
+			"sessionUpdate": "tool_call",
+			"toolCallId":    "call_real_cmd_" + nextReqNum(),
+			"name":          "run_command",
+			"args":          rawIn,
+			"status":        "pending",
+			"kind":          "execute",
+			"title":         cmdStr,
+			"rawInput":      rawIn,
+		}, []map[string]any{
+			{"optionId": "allow", "name": "Allow", "kind": "allow_once"},
+			{"optionId": "deny", "name": "Deny", "kind": "reject_once"},
+		}, "REAL_CMD_ALLOWED", "REAL_CMD_DENIED", cmdStr, cch)
+		return
+
+	case strings.HasPrefix(text, "ASK_MCP "):
+		mcpName := strings.TrimSpace(strings.TrimPrefix(text, "ASK_MCP "))
+		runFakeACPPermTurn(id, sid, st, text, map[string]any{
+			"sessionUpdate": "tool_call",
+			"toolCallId":    "call_mcp_" + nextReqNum(),
+			"name":          mcpName,
+			"args":          map[string]any{"repo": "wren"},
+			"status":        "pending",
+			"kind":          "other",
+			"title":         "Call " + mcpName,
+			"rawInput":      map[string]any{},
+		}, []map[string]any{
+			{"optionId": "allow", "name": "Allow", "kind": "allow_once"},
+			{"optionId": "deny", "name": "Deny", "kind": "reject_once"},
+		}, "MCP_ALLOWED", "MCP_DENIED", mcpName, cch)
+		return
+
+	case strings.HasPrefix(text, "ASK_EDIT_PATH "):
+		filePath := strings.TrimSpace(strings.TrimPrefix(text, "ASK_EDIT_PATH "))
+		rawIn := map[string]any{
+			"Path":        filePath,
+			"Target":      "old",
+			"Replacement": "new",
+		}
+		runFakeACPPermTurn(id, sid, st, text, map[string]any{
+			"sessionUpdate": "tool_call",
+			"toolCallId":    "call_edit_" + nextReqNum(),
+			"name":          "edit_file",
+			"args":          rawIn,
+			"status":        "pending",
+			"kind":          "edit",
+			"title":         "Edit " + filePath,
+			"rawInput":      rawIn,
+		}, []map[string]any{
+			{"optionId": "allow", "name": "Allow", "kind": "allow_once"},
+			{"optionId": "deny", "name": "Deny", "kind": "reject_once"},
+		}, "EDIT_ALLOWED", "EDIT_DENIED", filePath, cch)
+		return
 
 	case strings.Contains(text, "RUN_SCHEDULE"):
 		sendSessionUpdate(sid, map[string]any{
@@ -1076,6 +1087,71 @@ func cancelAll() {
 		}
 	}
 	cancelMu.Unlock()
+}
+
+func nextReqNum() string {
+	return strconv.FormatInt(serverReqN.Add(1), 10)
+}
+
+func runFakeACPPermTurn(
+	id json.RawMessage,
+	sid string,
+	st *sessionState,
+	text string,
+	toolCall map[string]any,
+	options []map[string]any,
+	allowPrefix, denyPrefix, subject string,
+	cch <-chan struct{},
+) {
+	strID := nextReqNum()
+	rawID := json.RawMessage(`"` + strID + `"`)
+	waitCh := make(chan json.RawMessage, 1)
+	respMu.Lock()
+	permWaiters[string(rawID)] = waitCh
+	respMu.Unlock()
+
+	writeJSON(struct {
+		JSONRPC string          `json:"jsonrpc"`
+		ID      json.RawMessage `json:"id"`
+		Method  string          `json:"method"`
+		Params  any             `json:"params"`
+	}{
+		JSONRPC: "2.0",
+		ID:      rawID,
+		Method:  "session/request_permission",
+		Params: map[string]any{
+			"sessionId": sid,
+			"toolCall":  toolCall,
+			"options":   options,
+		},
+	})
+
+	select {
+	case resRaw := <-waitCh:
+		var res struct {
+			Outcome struct {
+				Outcome  string `json:"outcome"`
+				OptionID string `json:"optionId"`
+			} `json:"outcome"`
+		}
+		_ = json.Unmarshal(resRaw, &res)
+		if res.Outcome.Outcome == "cancelled" {
+			sendResult(id, map[string]any{"stopReason": "cancelled"})
+			return
+		}
+		reply := denyPrefix + " (" + res.Outcome.OptionID + "): " + subject
+		if strings.HasPrefix(res.Outcome.OptionID, "allow") {
+			reply = allowPrefix + " (" + res.Outcome.OptionID + "): " + subject
+		}
+		sendSessionUpdate(sid, map[string]any{
+			"sessionUpdate": "agent_message_chunk",
+			"content":       map[string]any{"type": "text", "text": reply},
+		})
+		recordTurn(st, text, reply)
+		sendResult(id, map[string]any{"stopReason": "end_turn"})
+	case <-cch:
+		sendResult(id, map[string]any{"stopReason": "cancelled"})
+	}
 }
 
 func nextSessionID() string {

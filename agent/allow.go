@@ -171,8 +171,9 @@ func (s *server) allowRules(c *client, rid string, raw json.RawMessage) {
 			return
 		}
 	}
-	// A claude asleep or gone takes them as it starts.
-	if !s.childAlive || s.asOld {
+	// A claude asleep or gone takes them as it starts. Non-Claude backends
+	// (such as agy/ACP and HTTP) check rules.json and local settings dynamically.
+	if !s.childAlive || s.asOld || !isClaudeBackend(s.backendIDLocked()) {
 		s.sayKeptLocked(ask, "")
 		s.mu.Unlock()
 		return
