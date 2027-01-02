@@ -55,6 +55,7 @@ import 'agent_composer.dart';
 import 'agent_composer_extras.dart';
 import 'quote_reply.dart';
 import 'agent_dialogs.dart' show confirmStop;
+import 'agent_switch_dialog.dart' show showAgentSwitchDialog;
 import 'prompt_pin.dart';
 import 'sub_agent_view.dart' show hasSubAgent, shortSpan;
 import 'permission_card.dart';
@@ -1537,8 +1538,9 @@ class _AgentTabViewState extends State<AgentTabView>
     return yes && mounted;
   }
 
-  /// Switches the running agent's backend mid-conversation, confirming first
-  /// when subagents or background jobs are running.
+  /// Switches the running agent's backend mid-conversation, showing the
+  /// hands-off popup when in-process subagents are running (#1424) or confirming
+  /// when other background jobs are active.
   Future<void> _switchBackend(String target, {bool force = false}) async {
     final chat = _chat;
     if (chat == null || _confirmingSwitch) return;
@@ -1547,6 +1549,25 @@ class _AgentTabViewState extends State<AgentTabView>
         chat.working ||
         _oldestAsk != null ||
         chat.switchingBackend) {
+      return;
+    }
+    if (!force && chat.runningSubAgents.isNotEmpty) {
+      _confirmingSwitch = true;
+      final limit = chat.limit;
+      final limitWaiting = limit?.waiting == true;
+      final limitReason = limitWaiting
+          ? 'Rate limit active${limit!.window.isNotEmpty ? ' (${limit.window})' : ''} — outgoing backend cannot spend tokens to wrap up.'
+          : null;
+      await showAgentSwitchDialog(
+        context,
+        fromBackend: chat.backend,
+        toBackend: target,
+        runningSubAgents: chat.runningSubAgents,
+        limitWaiting: limitWaiting,
+        limitReason: limitReason,
+        chat: chat,
+      );
+      _confirmingSwitch = false;
       return;
     }
     var useForce = force;
@@ -3498,6 +3519,8 @@ class _AgentTabViewState extends State<AgentTabView>
         ? 'Not attached to the agent.'
         : !chat.supportsSwitchBackend
         ? 'Update jeansh-agent on this host to switch backends mid-conversation.'
+        : chat.drainingForSwitch
+        ? 'Draining subagents for switch…'
         : chat.switchingBackend
         ? 'Switching backend…'
         : waitingPermission

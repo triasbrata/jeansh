@@ -828,3 +828,226 @@ func TestBackendsCommandAndOwnershipFixes(t *testing.T) {
 		t.Fatalf("expected allSessionIDs to contain both parked and active sessions, got %v", allIDs)
 	}
 }
+
+func setMockRunningSubAgents(s *server, tasks []map[string]any) {
+	raw, _ := json.Marshal(tasks)
+	s.mu.Lock()
+	s.setBackgroundLocked(raw)
+	s.mu.Unlock()
+}
+
+func TestSwitchDrainGracefulHandBack(t *testing.T) {
+	// Default bounded timeout must be 45s.
+	t.Setenv("JEANSH_AGENT_SWITCH_DRAIN_TIMEOUT", "")
+	if got := switchDrainTimeout(); got != 45*time.Second {
+		t.Fatalf("default switchDrainTimeout() = %v, want 45s", got)
+	}
+
+	s, initBe := newSwitchTestServer(t, BackendClaude, "aaaa1111-1111-4111-8111-111111111111", "auto")
+	s.preflightBackendFn = func(target string) error { return nil }
+	s.newBackendFn = func(backendID string, srv *server, kept *meta, extra []string, onEvent BackendEventHandler) (Backend, error) {
+		return newMockSwitchBackend(backendID, srv, onEvent), nil
+	}
+
+	setMockRunningSubAgents(s, []map[string]any{
+		{"task_id": "sub-1", "task_type": "local_agent", "subagent_type": "research", "description": "Audit auth"},
+		{"task_id": "sub-2", "task_type": "local_agent", "subagent_type": "code", "description": "Refactor parser"},
+		{"task_id": "sh-1", "task_type": "local_bash", "description": "go test"},
+	})
+
+	// When outgoing backend receives wrap-up request, simulate a subagent hand-back
+	// followed by background_tasks_changed clearing all local_agent tasks.
+	initBe.onSendUser = func(b *mockSwitchBackend, line []byte) {
+		go func() {
+			time.Sleep(15 * time.Millisecond)
+			s.onClaudeLine([]byte(`{"type":"assistant","message":{"role":"assistant","content":[{"type":"text","text":"Hand-back summary: auth audited, parser tests green."}]}}`))
+			s.onClaudeLine([]byte(`{"type":"system","subtype":"background_tasks_changed","tasks":[{"task_id":"sh-1","task_type":"local_bash","description":"go test"}]}`))
+		}()
+	}
+
+	c := attachFakeClient(s, "tester")
+	start := time.Now()
+	s.handleInput(c, []byte(`{"type":"jeansh_switch_backend","request_id":"drain-1","backend":"agy","mode":"drain"}`))
+
+	drainEv, _ := waitRelayEvent(t, c, "draining_for_switch", 2*time.Second)
+	if drainEv.Ev["timeout_seconds"] != float64(45) {
+		t.Fatalf("expected timeout_seconds=45, got %v", drainEv.Ev["timeout_seconds"])
+	}
+	if drainEv.Ev["count"] != float64(2) {
+		t.Fatalf("expected count=2 running subagents, got %v", drainEv.Ev["count"])
+	}
+
+	swEv, _ := waitRelayEvent(t, c, "backend_switched", 3*time.Second)
+	elapsed := time.Since(start)
+	if elapsed > 5*time.Second {
+		t.Fatalf("expected graceful drain to complete quickly, took %v", elapsed)
+	}
+	if swEv.Ev["to"] != BackendAgy || swEv.Ev["handover_mode"] != "drained" {
+		t.Fatalf("unexpected backend_switched payload: %+v", swEv.Ev)
+	}
+
+	_, _, _, sent := initBe.stats()
+	if len(sent) != 1 || !strings.Contains(string(sent[0]), "wrap up") {
+		t.Fatalf("expected wrap-up prompt sent to outgoing backend, got %q", sent)
+	}
+
+	entries, err := readLedgerAfter(s.dir, 0)
+	if err != nil {
+		t.Fatalf("readLedgerAfter: %v", err)
+	}
+	var sawReq, sawHandBack, sawDone, sawSwitched bool
+	for _, e := range entries {
+		switch {
+		case e.Subtype == LedgerSubtypeDrainRequested:
+			sawReq = true
+		case e.Type == "assistant" && e.Message != nil && strings.Contains(string(e.Message.Content), "Hand-back summary"):
+			sawHandBack = true
+		case e.Subtype == LedgerSubtypeDrainCompleted:
+			sawDone = true
+		case e.Subtype == LedgerSubtypeBackendSwitched && e.Reason == "drained":
+			sawSwitched = true
+		}
+	}
+	if !sawReq || !sawHandBack || !sawDone || !sawSwitched {
+		t.Fatalf("missing expected ledger entries: req=%v handBack=%v done=%v switched=%v", sawReq, sawHandBack, sawDone, sawSwitched)
+	}
+}
+
+func TestSwitchDrainTimeoutFallbackToHarvest(t *testing.T) {
+	t.Setenv("JEANSH_AGENT_SWITCH_DRAIN_TIMEOUT", "80ms")
+
+	s, initBe := newSwitchTestServer(t, BackendClaude, "bbbb2222-2222-4222-8222-222222222222", "auto")
+	s.preflightBackendFn = func(target string) error { return nil }
+	s.newBackendFn = func(backendID string, srv *server, kept *meta, extra []string, onEvent BackendEventHandler) (Backend, error) {
+		return newMockSwitchBackend(backendID, srv, onEvent), nil
+	}
+
+	setMockRunningSubAgents(s, []map[string]any{
+		{"task_id": "sub-stuck", "task_type": "local_agent", "description": "Stuck subagent"},
+	})
+
+	c := attachFakeClient(s, "tester")
+	s.handleInput(c, []byte(`{"type":"jeansh_switch_backend","request_id":"drain-to-1","backend":"agy","mode":"drain"}`))
+
+	_, _ = waitRelayEvent(t, c, "draining_for_switch", 2*time.Second)
+	swEv, _ := waitRelayEvent(t, c, "backend_switched", 3*time.Second)
+
+	if swEv.Ev["handover_mode"] != "harvested_timeout" {
+		t.Fatalf("expected handover_mode=harvested_timeout, got %+v", swEv.Ev)
+	}
+	if swEv.Ev["handover_tokens"] != float64(0) {
+		t.Fatalf("expected handover_tokens=0, got %+v", swEv.Ev)
+	}
+	mdPath, _ := swEv.Ev["handover_path"].(string)
+	if mdPath == "" {
+		t.Fatalf("expected handover_path to be populated on timeout harvest, got %+v", swEv.Ev)
+	}
+	if _, err := os.Stat(mdPath); err != nil {
+		t.Fatalf("expected harvested markdown file at %s: %v", mdPath, err)
+	}
+
+	_, _, _, sent := initBe.stats()
+	if len(sent) != 1 {
+		t.Fatalf("expected 1 wrap-up prompt before timeout, got %d", len(sent))
+	}
+
+	entries, err := readLedgerAfter(s.dir, 0)
+	if err != nil {
+		t.Fatalf("readLedgerAfter: %v", err)
+	}
+	var sawHarvest bool
+	for _, e := range entries {
+		if e.Subtype == LedgerSubtypeHandoverHarvest && e.Reason == "switch_timeout" {
+			sawHarvest = true
+			if !strings.Contains(string(e.ToolUseResult), `"tokens_used":0`) {
+				t.Fatalf("expected tokens_used:0 in harvest marker, got %s", string(e.ToolUseResult))
+			}
+		}
+	}
+	if !sawHarvest {
+		t.Fatal("expected handover_harvest ledger entry with reason=switch_timeout")
+	}
+}
+
+func TestSwitchDrainRateLimitedImmediateHarvest(t *testing.T) {
+	t.Setenv("JEANSH_AGENT_SWITCH_DRAIN_TIMEOUT", "5s")
+
+	s, initBe := newSwitchTestServer(t, BackendClaude, "cccc3333-3333-4333-8333-333333333333", "auto")
+	s.preflightBackendFn = func(target string) error { return nil }
+	s.newBackendFn = func(backendID string, srv *server, kept *meta, extra []string, onEvent BackendEventHandler) (Backend, error) {
+		return newMockSwitchBackend(backendID, srv, onEvent), nil
+	}
+
+	setMockRunningSubAgents(s, []map[string]any{
+		{"task_id": "sub-rl", "task_type": "local_agent", "description": "Paused on limit"},
+	})
+	s.mu.Lock()
+	s.limit = heldLimit{
+		Session: s.meta.SessionID,
+		Backend: BackendClaude,
+		Waiting: true,
+		Window:  "five_hour",
+		Due:     time.Now().Add(time.Hour).UnixMilli(),
+	}
+	s.mu.Unlock()
+
+	c := attachFakeClient(s, "tester")
+	s.handleInput(c, []byte(`{"type":"jeansh_switch_backend","request_id":"drain-rl-1","backend":"agy","mode":"drain"}`))
+
+	swEv, seen := waitRelayEvent(t, c, "backend_switched", 3*time.Second)
+	for _, ev := range seen {
+		if ev.Ev["relay"] == "draining_for_switch" {
+			t.Fatalf("rate-limited backend must skip draining_for_switch, got %+v", ev.Ev)
+		}
+	}
+	if swEv.Ev["handover_mode"] != "harvested_rate_limited" {
+		t.Fatalf("expected handover_mode=harvested_rate_limited, got %+v", swEv.Ev)
+	}
+	if swEv.Ev["handover_tokens"] != float64(0) {
+		t.Fatalf("expected handover_tokens=0, got %+v", swEv.Ev)
+	}
+
+	_, _, _, sent := initBe.stats()
+	if len(sent) != 0 {
+		t.Fatalf("rate-limited backend must NOT receive LLM wrap-up prompt, got %d sent", len(sent))
+	}
+
+	entries, err := readLedgerAfter(s.dir, 0)
+	if err != nil {
+		t.Fatalf("readLedgerAfter: %v", err)
+	}
+	var sawHarvest bool
+	for _, e := range entries {
+		if e.Subtype == LedgerSubtypeHandoverHarvest && e.Reason == "rate_limited" {
+			sawHarvest = true
+		}
+	}
+	if !sawHarvest {
+		t.Fatal("expected handover_harvest ledger entry with reason=rate_limited")
+	}
+}
+
+func TestSwitchDrainCancelToHarvest(t *testing.T) {
+	t.Setenv("JEANSH_AGENT_SWITCH_DRAIN_TIMEOUT", "10s")
+
+	s, _ := newSwitchTestServer(t, BackendClaude, "dddd4444-4444-4444-8444-444444444444", "auto")
+	s.preflightBackendFn = func(target string) error { return nil }
+	s.newBackendFn = func(backendID string, srv *server, kept *meta, extra []string, onEvent BackendEventHandler) (Backend, error) {
+		return newMockSwitchBackend(backendID, srv, onEvent), nil
+	}
+
+	setMockRunningSubAgents(s, []map[string]any{
+		{"task_id": "sub-cancel", "task_type": "local_agent", "description": "Long task"},
+	})
+
+	c := attachFakeClient(s, "tester")
+	s.handleInput(c, []byte(`{"type":"jeansh_switch_backend","request_id":"drain-c1","backend":"agy","mode":"drain"}`))
+	_, _ = waitRelayEvent(t, c, "draining_for_switch", 2*time.Second)
+
+	// User chooses immediate zero-token harvest mid-countdown.
+	s.handleInput(c, []byte(`{"type":"jeansh_switch_backend","request_id":"drain-c2","backend":"agy","mode":"harvest"}`))
+	swEv, _ := waitRelayEvent(t, c, "backend_switched", 2*time.Second)
+	if swEv.Ev["handover_mode"] != "harvested" {
+		t.Fatalf("expected handover_mode=harvested after cancelling drain, got %+v", swEv.Ev)
+	}
+}

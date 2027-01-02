@@ -176,9 +176,11 @@ type server struct {
 	inFlightUserSeq int64 // ledger seq of the in-flight user message
 	turnDelivered   bool  // whether the active backend visibly accepted the current turn
 
-	// Backend switching & auto-reseed state (#1421), all under mu.
+	// Backend switching & auto-reseed state (#1421, #1424), all under mu.
 	switching          bool
 	switchReq          bool
+	drainDoneCh        chan struct{}
+	drainCancelCh      chan struct{}
 	inFlightUser       *inFlightUserState
 	resumedBeforeInit  bool
 	reseedAttempted    bool
@@ -821,6 +823,7 @@ func (s *server) onBackendEvent(ev BackendEvent) {
 		// Its tasks and scheduled jobs go with the process, but the commands
 		// under a supervisor, and the wakeup the relay keeps.
 		s.bgRunning, s.bgRaw, s.bgShells = 0, nil, nil
+		s.checkDrainCompleteLocked()
 		if !s.stopping.Load() {
 			s.adoptJobsLocked()
 			s.saveJobsLocked()
@@ -1139,9 +1142,11 @@ func (s *server) setBackgroundLocked(raw json.RawMessage) {
 	}
 	if len(list) == 0 {
 		s.bgRaw = nil
+		s.checkDrainCompleteLocked()
 		return
 	}
 	s.bgRaw = append(json.RawMessage(nil), raw...)
+	s.checkDrainCompleteLocked()
 }
 
 // ---- event log -------------------------------------------------------------
@@ -1804,6 +1809,7 @@ func (s *server) handleInput(c *client, line []byte) {
 		Item           string            `json:"item"`
 		Action         string            `json:"action"`
 		Backend        string            `json:"backend"`
+		Mode           string            `json:"mode"`
 		Force          bool              `json:"force"`
 		Refresh        bool              `json:"refresh"`
 		ID             string            `json:"id"`
@@ -1918,7 +1924,7 @@ func (s *server) handleInput(c *client, line []byte) {
 		fallthrough
 	case "jeansh_switch_backend":
 		if !s.asOld {
-			s.switchBackend(c, p.RequestID, p.Backend, p.Force)
+			s.switchBackendWithMode(c, p.RequestID, p.Backend, p.Force, p.Mode)
 			return
 		}
 		fallthrough

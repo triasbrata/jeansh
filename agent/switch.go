@@ -1,11 +1,117 @@
 package main
 
 import (
+	"encoding/json"
 	"fmt"
+	"os"
 	"slices"
 	"strings"
 	"time"
 )
+
+const (
+	// defaultSwitchDrainTimeout bounds how long draining_for_switch waits for
+	// active in-process subagents to wrap up before falling back to zero-token
+	// harvest (#1424).
+	defaultSwitchDrainTimeout = 45 * time.Second
+
+	switchModeStrict  = ""
+	switchModeDrain   = "drain"
+	switchModeHarvest = "harvest"
+
+	switchDrainPrompt = "[jeansh] A backend switch has been requested. Please ask all active subagents to wrap up immediately and hand over a concise summary of progress, changed files, findings, and remaining steps. Do not start new work."
+)
+
+// switchDrainTimeout returns the bounded drain countdown duration. Tests can
+// override it via JEANSH_AGENT_SWITCH_DRAIN_TIMEOUT (e.g. "120ms").
+func switchDrainTimeout() time.Duration {
+	if raw := strings.TrimSpace(os.Getenv("JEANSH_AGENT_SWITCH_DRAIN_TIMEOUT")); raw != "" {
+		if d, err := time.ParseDuration(raw); err == nil && d > 0 {
+			return d
+		}
+	}
+	return defaultSwitchDrainTimeout
+}
+
+func normalizeSwitchMode(raw string, force bool) (string, error) {
+	switch strings.ToLower(strings.TrimSpace(raw)) {
+	case "":
+		return switchModeStrict, nil
+	case "drain":
+		return switchModeDrain, nil
+	case "harvest":
+		return switchModeHarvest, nil
+	case "strict":
+		return switchModeStrict, nil
+	case "force":
+		return switchModeStrict, nil
+	default:
+		return "", fmt.Errorf("unknown switch mode %q", raw)
+	}
+}
+
+// runningSubAgentsLocked returns snapshots of currently running in-process
+// subagents (`task_type == "local_agent"`) from s.bgRaw. Caller must hold s.mu.
+func (s *server) runningSubAgentsLocked() []map[string]any {
+	if len(s.bgRaw) == 0 {
+		return nil
+	}
+	var list []struct {
+		TaskID       string `json:"task_id"`
+		ID           string `json:"id"`
+		TaskType     string `json:"task_type"`
+		SubagentType string `json:"subagent_type"`
+		Description  string `json:"description"`
+	}
+	if json.Unmarshal(s.bgRaw, &list) != nil {
+		return nil
+	}
+	var out []map[string]any
+	for _, t := range list {
+		if t.TaskType != "local_agent" {
+			continue
+		}
+		id := t.TaskID
+		if id == "" {
+			id = t.ID
+		}
+		item := map[string]any{
+			"task_id":   id,
+			"task_type": t.TaskType,
+		}
+		if t.SubagentType != "" {
+			item["subagent_type"] = t.SubagentType
+		}
+		if t.Description != "" {
+			item["description"] = t.Description
+		}
+		out = append(out, item)
+	}
+	return out
+}
+
+// checkDrainCompleteLocked signals drainDoneCh if draining_for_switch is active
+// and no in-process subagents remain running. Caller must hold s.mu.
+func (s *server) checkDrainCompleteLocked() {
+	if s.drainDoneCh == nil {
+		return
+	}
+	if len(s.runningSubAgentsLocked()) == 0 {
+		close(s.drainDoneCh)
+		s.drainDoneCh = nil
+	}
+}
+
+// cancelDrainLocked cancels an in-progress drain countdown so the switch falls
+// back immediately to zero-token harvest. Caller must hold s.mu.
+func (s *server) cancelDrainLocked() bool {
+	if s.drainCancelCh == nil {
+		return false
+	}
+	close(s.drainCancelCh)
+	s.drainCancelCh = nil
+	return true
+}
 
 // preflightBackend verifies that the target backend binary is installed and
 // discoverable on this host BEFORE stopping the currently running backend.
@@ -66,6 +172,12 @@ func downgradePermModeForCaps(mode string, caps BackendCapabilities) (string, st
 
 // switchBackend implements the atomic 2-phase gate for jeansh_switch_backend (#1421).
 func (s *server) switchBackend(c *client, rid, targetRaw string, force bool) {
+	s.switchBackendWithMode(c, rid, targetRaw, force, switchModeStrict)
+}
+
+// switchBackendWithMode extends switchBackend with bounded subagent drain
+// ("drain") and immediate zero-token harvest ("harvest") modes (#1424).
+func (s *server) switchBackendWithMode(c *client, rid, targetRaw string, force bool, modeRaw string) {
 	reject := func(reason string) {
 		ev := map[string]any{"relay": "rejected", "reason": reason}
 		if rid != "" {
@@ -85,9 +197,21 @@ func (s *server) switchBackend(c *client, rid, targetRaw string, force bool) {
 		reject(err.Error())
 		return
 	}
+	mode, err := normalizeSwitchMode(modeRaw, force)
+	if err != nil {
+		reject(err.Error())
+		return
+	}
 
 	s.mu.Lock()
+	// If already draining_for_switch and the user requests immediate zero-token
+	// harvest (or force), cancel the remaining countdown right away.
+	if s.state == "draining_for_switch" && (mode == switchModeHarvest || force) && s.cancelDrainLocked() {
+		s.mu.Unlock()
+		return
+	}
 	prevBackend := s.backendIDLocked()
+	hasRunning := s.bgRunning > 0 || s.sched.active(s.timeNow()) > 0
 	switch {
 	case target == prevBackend:
 		s.mu.Unlock()
@@ -130,7 +254,7 @@ func (s *server) switchBackend(c *client, rid, targetRaw string, force bool) {
 		s.mu.Unlock()
 		reject("reload restore is in progress")
 		return
-	case !force && (s.bgRunning > 0 || s.sched.active(s.timeNow()) > 0):
+	case !force && mode == switchModeStrict && hasRunning:
 		s.mu.Unlock()
 		reject("subagents or background jobs are still running")
 		return
@@ -145,10 +269,14 @@ func (s *server) switchBackend(c *client, rid, targetRaw string, force bool) {
 	}
 	s.mu.Unlock()
 
-	go s.executeSwitchBackend(rid, prevBackend, target, by, wasRunning)
+	go s.executeSwitchBackendWithMode(rid, prevBackend, target, by, wasRunning, mode)
 }
 
 func (s *server) executeSwitchBackend(rid, prevBackend, target, by string, wasRunning bool) {
+	s.executeSwitchBackendWithMode(rid, prevBackend, target, by, wasRunning, switchModeStrict)
+}
+
+func (s *server) executeSwitchBackendWithMode(rid, prevBackend, target, by string, wasRunning bool, mode string) {
 	emitFailedLocked := func(reason string) {
 		ev := map[string]any{
 			"relay":  "switch_failed",
@@ -162,7 +290,7 @@ func (s *server) executeSwitchBackend(rid, prevBackend, target, by string, wasRu
 		s.emitRelayLocked(ev)
 	}
 
-	// Phase 0: Preflight target backend BEFORE touching the active backend.
+	// Phase 0: Preflight target backend BEFORE touching or draining the active backend.
 	preflight := preflightBackend
 	if s.preflightBackendFn != nil {
 		preflight = s.preflightBackendFn
@@ -175,12 +303,136 @@ func (s *server) executeSwitchBackend(rid, prevBackend, target, by string, wasRu
 		return
 	}
 
+	// Phase 0.5: Bounded subagent drain or zero-token harvest (#1424).
+	var handoverMode string
+	var handoverPath string
+	var handoverTokens *int
+
+	s.mu.Lock()
+	limitWaiting := s.limit.Waiting
+	subagents := s.runningSubAgentsLocked()
+	oldBe := s.backend
+	s.mu.Unlock()
+
+	switch {
+	case (mode == switchModeDrain && limitWaiting) || mode == switchModeHarvest:
+		// Outgoing backend is rate-limited (limit.Waiting == true) or the user
+		// chose immediate zero-token harvest: skip LLM wrap-up completely.
+		reason := "switch_harvest"
+		handoverMode = "harvested"
+		if limitWaiting {
+			reason = "rate_limited"
+			handoverMode = "harvested_rate_limited"
+		}
+		if pkt, err := s.harvestHandoverForSwitch(prevBackend, target, reason); err == nil && pkt != nil {
+			handoverPath = pkt.MarkdownPath
+		}
+		zero := 0
+		handoverTokens = &zero
+
+	case mode == switchModeDrain && !limitWaiting && wasRunning && oldBe != nil && len(subagents) > 0:
+		timeout := switchDrainTimeout()
+		deadline := s.timeNow().Add(timeout)
+		drainDone := make(chan struct{})
+		drainCancel := make(chan struct{})
+
+		s.mu.Lock()
+		s.drainDoneCh = drainDone
+		s.drainCancelCh = drainCancel
+		s.setStateLocked("draining_for_switch")
+		reqMeta, _ := json.Marshal(map[string]any{
+			"subagents":       subagents,
+			"count":           len(subagents),
+			"timeout_ms":      timeout.Milliseconds(),
+			"deadline_ms":     deadline.UnixMilli(),
+			"timeout_seconds": int(timeout.Seconds()),
+		})
+		s.appendLedgerDrainMarkerLocked(LedgerSubtypeDrainRequested, prevBackend, target, "drain", reqMeta)
+		drainEv := map[string]any{
+			"relay":           "draining_for_switch",
+			"from":            prevBackend,
+			"to":              target,
+			"subagents":       subagents,
+			"count":           len(subagents),
+			"timeout_seconds": int(timeout.Seconds()),
+			"timeout_ms":      timeout.Milliseconds(),
+			"deadline_ms":     deadline.UnixMilli(),
+		}
+		if rid != "" {
+			drainEv["request_id"] = rid
+		}
+		s.emitRelayLocked(drainEv)
+		s.mu.Unlock()
+
+		// Broadcast wrap-up request to outgoing backend so active subagents
+		// can wrap up and commit their hand-backs to ledger.jsonl.
+		wrapLine, _ := json.Marshal(map[string]any{
+			"type": "user",
+			"message": map[string]any{
+				"role":    "user",
+				"content": switchDrainPrompt,
+			},
+		})
+		_ = oldBe.SendUser(wrapLine)
+
+		timer := time.NewTimer(timeout)
+		var drained bool
+		var cancelled bool
+		var timedOut bool
+		oldDone := oldBe.Done()
+		select {
+		case <-drainDone:
+			drained = true
+		case <-drainCancel:
+			cancelled = true
+		case <-timer.C:
+			timedOut = true
+		case <-oldDone:
+			// Outgoing backend exited during drain; fall back to zero-token harvest.
+			timedOut = true
+		}
+		if !timer.Stop() {
+			select {
+			case <-timer.C:
+			default:
+			}
+		}
+
+		s.mu.Lock()
+		s.drainDoneCh = nil
+		s.drainCancelCh = nil
+		s.turnActive = false
+		s.setStateLocked("running")
+		s.mu.Unlock()
+
+		if drained {
+			handoverMode = "drained"
+			s.mu.Lock()
+			doneMeta, _ := json.Marshal(map[string]any{"outcome": "drained"})
+			s.appendLedgerDrainMarkerLocked(LedgerSubtypeDrainCompleted, prevBackend, target, "drained", doneMeta)
+			s.mu.Unlock()
+		} else {
+			reason := "switch_timeout"
+			handoverMode = "harvested_timeout"
+			if cancelled {
+				reason = "switch_harvest"
+				handoverMode = "harvested"
+			}
+			if pkt, err := s.harvestHandoverForSwitch(prevBackend, target, reason); err == nil && pkt != nil {
+				handoverPath = pkt.MarkdownPath
+			}
+			zero := 0
+			handoverTokens = &zero
+			_ = timedOut
+		}
+	}
+
 	// Phase 1: Graceful stop of outgoing backend.
 	s.mu.Lock()
 	s.cancelLimitForSwitchLocked()
 	prevPerm := s.meta.PermMode
 	s.meta.syncActiveBackendState()
-	oldBe := s.backend
+	oldBe = s.backend
 	oldClaude := s.claude
 	var oldDone <-chan struct{}
 	if wasRunning && oldBe != nil {
@@ -305,6 +557,15 @@ func (s *server) executeSwitchBackend(rid, prevBackend, target, by string, wasRu
 	if notice != "" {
 		ev["notice"] = notice
 	}
+	if handoverMode != "" {
+		ev["handover_mode"] = handoverMode
+	}
+	if handoverPath != "" {
+		ev["handover_path"] = handoverPath
+	}
+	if handoverTokens != nil {
+		ev["handover_tokens"] = *handoverTokens
+	}
 	s.appendLedgerLocked(LedgerEntry{
 		Seq:         int64(s.seq + 1),
 		Backend:     normalizeBackend(target),
@@ -312,6 +573,7 @@ func (s *server) executeSwitchBackend(rid, prevBackend, target, by string, wasRu
 		Subtype:     LedgerSubtypeBackendSwitched,
 		FromBackend: normalizeBackend(prevBackend),
 		ToBackend:   normalizeBackend(target),
+		Reason:      handoverMode,
 	})
 	s.emitRelayLocked(ev)
 	if len(s.meta.SlashCommands) > 0 {
