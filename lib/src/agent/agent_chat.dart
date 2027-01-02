@@ -9,6 +9,7 @@ import 'package:fixnum/fixnum.dart';
 import 'package:flutter/foundation.dart';
 
 import '../chat/claude_chat.dart';
+import '../db/ai/db_result.dart';
 import '../telemetry/app_log.dart';
 import '../session/terminal_session.dart' show CommandChannel;
 import 'agent_attach.dart';
@@ -4214,7 +4215,8 @@ class AgentChat extends ChangeNotifier {
         case 'tool_result':
           final id = block['tool_use_id'];
           if (id is! String) continue;
-          final result = _resultText(block['content']);
+          final raw = toolResultRawText(block['content']);
+          final result = truncateToolResult(raw);
           final run = _tools[id];
           if (run != null) {
             final first = !run.done;
@@ -4225,7 +4227,13 @@ class AgentChat extends ChangeNotifier {
             run
               ..rawResult = result
               ..result = outcome.text
-              ..skipped = outcome.skipped;
+              ..skipped = outcome.skipped
+              ..dbResult = parseDbToolResult(
+                run.name,
+                raw,
+                failed: outcome.failed,
+                skipped: outcome.skipped,
+              );
             run.failed = outcome.failed;
             run.denied =
                 run.failed &&
@@ -4343,8 +4351,6 @@ class AgentChat extends ChangeNotifier {
     }
     return false;
   }
-
-  static String _resultText(Object? content) => toolResultText(content);
 
   void _controlRequest(Map<String, dynamic> ev, {bool past = false}) {
     final id = ev['request_id'];

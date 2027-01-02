@@ -348,8 +348,8 @@ Widget? adeDbResult(
   required AdeDatabases? databases,
   OpenInDatabase? onOpen,
 }) {
-  if (run.name != 'mcp__jeansh-db__query' || run.failed) return null;
-  final result = DbAiResult.parse(run.result ?? '');
+  if (run.name != dbQueryTool || run.failed) return null;
+  final result = run.dbResult ?? DbAiResult.parse(run.result ?? '');
   if (result == null) return null;
   final device = databases?.bridge?.device ?? '';
   VoidCallback opener(BuildContext context) => _opener(

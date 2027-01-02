@@ -7,6 +7,7 @@ import 'package:sshbox/src/agent/agent_attach.dart';
 import 'package:sshbox/src/agent/agent_chat.dart';
 import 'package:sshbox/src/telemetry/app_log.dart';
 import 'package:sshbox/src/chat/claude_chat.dart';
+import 'package:sshbox/src/db/ai/db_result.dart';
 import 'package:sshbox/src/session/terminal_session.dart';
 import 'package:sshbox/src/ui/agent/prompt_pin.dart';
 
@@ -1876,6 +1877,142 @@ void main() {
       await attach.flush();
       expect(notes(chat), ['Claude would not stop: no.']);
       chat.dispose();
+    });
+  });
+
+  group('large database query results', () {
+    String bigDbPayload(int count, int got, {bool truncated = false}) =>
+        jsonEncode({
+          'name': 'orders',
+          'engine': 'postgres',
+          'statement': 'SELECT id, note FROM orders',
+          'class': 'read',
+          'columns': [
+            {'name': 'id', 'type': 'int4'},
+            {'name': 'note', 'type': 'text'},
+          ],
+          'rows': [
+            for (var i = 0; i < got; i++) [i, 'note_${i}_${'a' * 40}'],
+          ],
+          'row_count': count,
+          'truncated': truncated,
+          'ms': 42,
+        });
+
+    test('live and history replay parse DbAiResult before truncating raw text, '
+        'cap rows to 50, and keep refusal text plain', () async {
+      final raw120 = bigDbPayload(120, 120);
+      final raw200 = bigDbPayload(4812, 200, truncated: true);
+      expect(raw120.length, greaterThan(4000));
+      expect(raw200.length, greaterThan(4000));
+
+      final (chat, attach, _) = await _open();
+      for (final (id, content) in [
+        ('q120', raw120),
+        ('q200', raw200),
+        ('qref', 'Wren refused: orders is read-only'),
+      ]) {
+        attach.ev({
+          'type': 'assistant',
+          'message': {
+            'role': 'assistant',
+            'content': [
+              {
+                'type': 'tool_use',
+                'id': id,
+                'name': dbQueryTool,
+                'input': {'query': 'SELECT 1'},
+              },
+            ],
+          },
+        });
+        attach.ev({
+          'type': 'user',
+          'message': {
+            'role': 'user',
+            'content': [
+              {
+                'type': 'tool_result',
+                'tool_use_id': id,
+                'content': [
+                  {'type': 'text', 'text': content},
+                ],
+              },
+            ],
+          },
+        });
+      }
+      await attach.flush();
+
+      final runs = chat.entries.whereType<ChatToolRun>().toList();
+      expect(runs, hasLength(3));
+
+      expect(runs[0].dbResult, isNotNull);
+      expect(runs[0].dbResult!.rows, hasLength(dbCardMaxRows));
+      expect(runs[0].dbResult!.rowCount, 120);
+      expect(runs[0].dbResult!.got, 120);
+      expect(runs[0].result!.length, lessThanOrEqualTo(4001));
+      expect(runs[0].result, endsWith('…'));
+
+      expect(runs[1].dbResult, isNotNull);
+      expect(runs[1].dbResult!.rows, hasLength(dbCardMaxRows));
+      expect(runs[1].dbResult!.rowCount, 4812);
+      expect(runs[1].dbResult!.got, 200);
+      expect(runs[1].dbResult!.truncated, isTrue);
+      expect(runs[1].result, endsWith('…'));
+
+      expect(runs[2].dbResult, isNull);
+      expect(runs[2].result, 'Wren refused: orders is read-only');
+      chat.dispose();
+
+      // Replaying from transcript history produces the exact same bounded result.
+      final replayed = AgentChat(
+        open: (_) => Completer<Never>().future,
+        ws: 'w',
+        tab: 't',
+        device: 'mac',
+        sessionId: 's',
+        history: (_) async => [
+          jsonEncode({
+            'type': 'assistant',
+            'uuid': 'a1',
+            'message': {
+              'role': 'assistant',
+              'content': [
+                {
+                  'type': 'tool_use',
+                  'id': 'qh1',
+                  'name': dbQueryTool,
+                  'input': {'query': 'SELECT 1'},
+                },
+              ],
+            },
+          }),
+          jsonEncode({
+            'type': 'user',
+            'uuid': 'u1',
+            'message': {
+              'role': 'user',
+              'content': [
+                {
+                  'type': 'tool_result',
+                  'tool_use_id': 'qh1',
+                  'content': raw200,
+                },
+              ],
+            },
+          }),
+        ],
+      );
+      expect(await replayed.reveal('a1'), isTrue);
+      final hRun = replayed.entries.whereType<ChatToolRun>().single;
+      expect(hRun.dbResult, isNotNull);
+      expect(hRun.dbResult!.rows, hasLength(dbCardMaxRows));
+      expect(hRun.dbResult!.rowCount, 4812);
+      expect(hRun.dbResult!.got, 200);
+      expect(hRun.dbResult!.truncated, isTrue);
+      expect(hRun.result, endsWith('…'));
+      replayed.dispose();
     });
   });
 }
