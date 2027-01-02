@@ -142,6 +142,7 @@ type ACPBackend struct {
 	bgIdle           bool
 	bgIdleTimer      *time.Timer
 	lastManageKillAt time.Time
+	subAgents        acpSubAgentTracker
 
 	promptCh     chan acpPromptItem
 	promptClosed bool
@@ -181,6 +182,7 @@ func newAgyBackend(s *server, kept *meta, extra []string, onEvent BackendEventHa
 		modelEfforts: map[string][]string{},
 		tools:        map[string]*acpToolState{},
 		pendingPerms: map[string]acpPendingPerm{},
+		subAgents:    newACPSubAgentTracker(),
 		promptClosed: true,
 	}, nil
 }
@@ -295,6 +297,7 @@ func (b *ACPBackend) Start(resume bool) error {
 	b.bgIdle = false
 	b.cancelBgIdleTimerLocked()
 	b.lastManageKillAt = time.Time{}
+	b.resetSubAgentsLocked()
 	b.mu.Unlock()
 
 	client := newACPClient(stdin, stdout, b.onNotification, b.onRequest)
@@ -1395,6 +1398,7 @@ func (b *ACPBackend) WriteRaw(line []byte) bool {
 			Subtype  string         `json:"subtype"`
 			Model    string         `json:"model"`
 			Mode     string         `json:"mode"`
+			TaskID   string         `json:"task_id"`
 			Settings map[string]any `json:"settings"`
 		} `json:"request"`
 	}
@@ -1434,6 +1438,8 @@ func (b *ACPBackend) WriteRaw(line []byte) bool {
 			go b.emitControlResponse(rid, "error", "this setting is not supported by agy", nil)
 		}
 		return true
+	case "stop_task":
+		return b.stopSubAgentTask(rid, msg.Request.TaskID)
 	default:
 		if rid != "" {
 			go b.emitControlResponse(rid, "error", "control request "+msg.Request.Subtype+" is not supported by agy", nil)
@@ -1798,6 +1804,9 @@ func (b *ACPBackend) handleToolCall(raw json.RawMessage) {
 	var emitStart bool
 	var emitResult bool
 	var resultText string
+	var resultRaw json.RawMessage
+	var resultName string
+	var resultInput map[string]any
 	var isErr bool
 	var sid, model string
 
@@ -1836,6 +1845,9 @@ func (b *ACPBackend) handleToolCall(raw json.RawMessage) {
 		emitResult = true
 		isErr = tc.Status == "failed"
 		resultText = finalizeToolResult(st)
+		resultRaw = append(json.RawMessage(nil), st.rawOutput...)
+		resultName = st.name
+		resultInput = st.input
 		if st.isManageKill && !isErr {
 			b.lastManageKillAt = b.timeNow()
 		}
@@ -1844,9 +1856,11 @@ func (b *ACPBackend) handleToolCall(raw json.RawMessage) {
 
 	if emitStart {
 		b.emitToolUse(sid, model, tc.ToolCallID, toolName, input)
+		b.observeSubAgentToolStart(toolName, input)
 	}
 	if emitResult {
 		b.emitToolResult(sid, tc.ToolCallID, resultText, isErr)
+		b.observeSubAgentToolResult(sid, tc.ToolCallID, resultName, resultInput, resultText, resultRaw, isErr)
 	}
 }
 
@@ -1863,6 +1877,9 @@ func (b *ACPBackend) handleToolCallUpdate(raw json.RawMessage) {
 	var startInput map[string]any
 	var emitResult bool
 	var resultText string
+	var resultRaw json.RawMessage
+	var resultName string
+	var resultInput map[string]any
 	var isErr bool
 	var completeSched bool
 	var completeSchedCancelled bool
@@ -1919,6 +1936,9 @@ func (b *ACPBackend) handleToolCallUpdate(raw json.RawMessage) {
 			st.emittedResult = true
 			emitResult = true
 			resultText = finalizeToolResult(st)
+			resultRaw = append(json.RawMessage(nil), st.rawOutput...)
+			resultName = st.name
+			resultInput = st.input
 			if st.isManageKill && !isErr {
 				b.lastManageKillAt = b.timeNow()
 			}
@@ -1935,9 +1955,11 @@ func (b *ACPBackend) handleToolCallUpdate(raw json.RawMessage) {
 	if emitStart {
 		b.flushText()
 		b.emitToolUse(sid, model, upd.ToolCallID, startName, startInput)
+		b.observeSubAgentToolStart(startName, startInput)
 	}
 	if emitResult {
 		b.emitToolResult(sid, upd.ToolCallID, resultText, isErr)
+		b.observeSubAgentToolResult(sid, upd.ToolCallID, resultName, resultInput, resultText, resultRaw, isErr)
 	}
 	if completeSched && b.s != nil {
 		b.s.completeACPSchedule(upd.ToolCallID, completeSchedCancelled)
@@ -2646,6 +2668,14 @@ func mapACPToolCallWithMeta(kind, nameHint, title string, rawInput, args json.Ra
 				input["description"] = desc
 			}
 		}
+		return name, input
+	}
+
+	// Normalize official `agy` sub-agent / workflow tool inputs while keeping
+	// original fields (TypeName, Role, Prompt, Model, Workspace, Recipient, ...).
+	if canonical := isACPSubAgentToolName(name); canonical != "" {
+		name = canonical
+		normalizeACPSubAgentInput(canonical, input)
 		return name, input
 	}
 

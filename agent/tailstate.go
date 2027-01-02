@@ -170,6 +170,7 @@ var (
 	wordsMark = []byte(`"ev":{"type":"assistant",`)
 	moreMarks = [][]byte{ // what makes such a line say more
 		[]byte(`"parent_tool_use_id":"`), []byte(`"name":"Agent"`), []byte(`"name":"Task"`),
+		[]byte(`"name":"invoke_subagent"`),
 		[]byte(`authentication_failed`), []byte(`<synthetic>`),
 	}
 )
@@ -582,7 +583,7 @@ func (t *tailState) assistant(ev json.RawMessage) {
 	}
 	json.Unmarshal(e.Message.Content, &blocks)
 	for _, b := range blocks {
-		if b.Type == "tool_use" && (b.Name == "Agent" || b.Name == "Task") {
+		if b.Type == "tool_use" && (b.Name == "Agent" || b.Name == "Task" || b.Name == "invoke_subagent") {
 			t.calls[b.ID] = ev
 		}
 	}

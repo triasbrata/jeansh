@@ -1064,6 +1064,12 @@ class AgentChat extends ChangeNotifier {
   /// as Chat mode finds them. What only the live events have stays
   /// ([mergeSubHistory]). True when the transcript was taken.
   Future<bool> loadSubAgentHistory(String toolUseId) async {
+    // Antigravity (`agy`) sub-agents have no Claude internal `.jsonl`
+    // transcript; their state comes from official ACP tool payloads and events.
+    if (_backendInfo.backend == AgentBackend.agy ||
+        _subRuns[toolUseId]?.call?.name == 'invoke_subagent') {
+      return false;
+    }
     final session = sessionId;
     final list = subAgents;
     final lines = subAgentLines;
@@ -4617,9 +4623,10 @@ class AgentChat extends ChangeNotifier {
   /// was passed on; its transcript says later where it was read. A page of the
   /// transcript is out of that order.
   void _toldSubAgent(ChatToolRun run) {
-    final message = run.input['message'];
-    final to = run.input['to'];
-    if (run.name != 'SendMessage' ||
+    final isAgy = run.name == 'send_message';
+    final to = isAgy ? run.input['Recipient'] : run.input['to'];
+    final message = isAgy ? run.input['Message'] : run.input['message'];
+    if ((!isAgy && run.name != 'SendMessage') ||
         to is! String ||
         message is! String ||
         run.failed ||
