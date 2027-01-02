@@ -901,6 +901,10 @@ func joinedLen(parts []string, sepLen int) int {
 const (
 	handoverFenceFile = "handover-fence.json"
 
+	LedgerSubtypeDrainRequested  = "switch_drain_requested"
+	LedgerSubtypeDrainCompleted  = "switch_drain_completed"
+	LedgerSubtypeHandoverHarvest = "handover_harvest"
+
 	defaultHandoverDiffMaxBytes      = 12_000
 	defaultHandoverStatusMaxBytes    = 8_000
 	defaultHandoverLogMaxBytes       = 2_000
@@ -1159,6 +1163,82 @@ func (s *server) freezeForHandoverLocked(reason, toBackend string) HandoverFence
 	}
 	_ = writeHandoverFence(s.dir, fence)
 	return fence
+}
+
+// appendLedgerDrainMarkerLocked records a switch drain/harvest lifecycle marker
+// in ledger.jsonl while holding s.mu (#1424).
+func (s *server) appendLedgerDrainMarkerLocked(subtype, fromBackend, toBackend, reason string, payload json.RawMessage) {
+	s.appendLedgerLocked(LedgerEntry{
+		Seq:           s.nextLedgerSeqLocked(s.seq),
+		Backend:       normalizeBackend(fromBackend),
+		Type:          "system",
+		Subtype:       subtype,
+		FromBackend:   normalizeBackend(fromBackend),
+		ToBackend:     normalizeBackend(toBackend),
+		Reason:        reason,
+		ToolUseResult: payload,
+	})
+}
+
+// harvestHandoverForSwitch runs the zero-token BuildHandover harvest during an
+// in-process backend switch (without stopping the relay daemon) and commits a
+// compact handover_harvest marker to ledger.jsonl (#1424).
+func (s *server) harvestHandoverForSwitch(prevBackend, target, reason string) (*HandoverPacket, error) {
+	s.mu.Lock()
+	dir := s.dir
+	var ws, tab, sid, cwd string
+	var extraSessions []string
+	if s.meta != nil {
+		ws = s.meta.Ws
+		tab = s.meta.Tab
+		sid = s.meta.SessionID
+		cwd = s.meta.Cwd
+		extraSessions = append(extraSessions, s.meta.allSessionIDs()...)
+	}
+	clock := s.timeNow
+	s.mu.Unlock()
+
+	pkt, err := BuildHandover(HandoverRequest{
+		Ws:            ws,
+		Tab:           tab,
+		TabDir:        dir,
+		SessionID:     sid,
+		Cwd:           cwd,
+		FromBackend:   prevBackend,
+		ToBackend:     target,
+		Reason:        reason,
+		Freeze:        false,
+		Clock:         clock,
+		ExtraSessions: extraSessions,
+	})
+
+	meta := map[string]any{
+		"tokens_used": 0,
+		"reason":      reason,
+		"from":        normalizeBackend(prevBackend),
+		"to":          normalizeBackend(target),
+	}
+	if pkt != nil {
+		meta["subagents"] = len(pkt.Conversation.Subagents)
+		meta["changed_files"] = len(pkt.Conversation.ChangedFiles)
+		meta["jobs"] = len(pkt.Jobs)
+		if pkt.MarkdownPath != "" {
+			meta["handover_file"] = filepath.Base(pkt.MarkdownPath)
+		}
+		if pkt.Conversation.SourcePath != "" {
+			meta["source_kind"] = pkt.Conversation.SourceKind
+		}
+	}
+	if err != nil {
+		meta["error"] = err.Error()
+	}
+	rawMeta, _ := json.Marshal(meta)
+
+	s.mu.Lock()
+	s.appendLedgerDrainMarkerLocked(LedgerSubtypeHandoverHarvest, prevBackend, target, reason, rawMeta)
+	s.mu.Unlock()
+
+	return pkt, err
 }
 
 // BuildHandover deterministically builds a zero-token handover packet from
