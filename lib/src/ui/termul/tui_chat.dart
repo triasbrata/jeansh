@@ -149,6 +149,7 @@ class TuiChatAnswer extends StatelessWidget {
     this.text,
     this.child,
     this.streaming = false,
+    this.agent,
   }) : assert(text != null || child != null);
 
   final String? text;
@@ -157,15 +158,61 @@ class TuiChatAnswer extends StatelessWidget {
   /// Shows a trailing caret while tokens stream in.
   final bool streaming;
 
+  /// Agent's name shown above the reply with the agent mark; null or blank
+  /// hides the header.
+  final String? agent;
+
   @override
   Widget build(BuildContext context) {
     final p = TermulThemeData.of(context).palette;
+    final agentName = agent?.trim();
+    final hasAgent = agentName != null && agentName.isNotEmpty;
     return SelectionArea(
       child: Padding(
         padding: const EdgeInsets.symmetric(vertical: 8),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
+            if (hasAgent) ...[
+              SelectionContainer.disabled(
+                child: Row(
+                  key: const ValueKey('answer-header'),
+                  children: [
+                    ExcludeSemantics(
+                      child: Container(
+                        width: 22,
+                        height: 22,
+                        decoration: BoxDecoration(
+                          shape: BoxShape.circle,
+                          color: p.selection,
+                        ),
+                        child: Icon(
+                          Icons.auto_awesome,
+                          size: 13,
+                          color: p.accent,
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    Flexible(
+                      child: Text(
+                        agentName,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          fontFamily: TermulFonts.ui,
+                          fontSize: 13,
+                          fontWeight: FontWeight.w700,
+                          height: 1.35,
+                          color: p.text,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(height: 6),
+            ],
             if (child != null)
               child!
             else
