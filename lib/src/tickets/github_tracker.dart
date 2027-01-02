@@ -132,12 +132,16 @@ class GitHubTracker implements Tracker {
     )) {
       // A suspended installation refuses every request.
       if (installation['suspended_at'] != null) continue;
-      await for (final repo in _pages(
-        'user/installations/${installation['id'] as int}/repositories',
-        'repositories',
-      )) {
-        final name = repo['full_name'] as String;
-        places[name] = Place(id: name, name: name);
+      try {
+        await for (final repo in _pages(
+          'user/installations/${installation['id'] as int}/repositories',
+          'repositories',
+        )) {
+          final name = repo['full_name'] as String;
+          places[name] = Place(id: name, name: name);
+        }
+      } on TrackerNoAccess {
+        // One account that refuses (single sign-on, say) leaves the others.
       }
     }
     return [...places.values];
