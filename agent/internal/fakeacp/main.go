@@ -44,6 +44,8 @@ type sessionState struct {
 	Effort     string          `json:"effort"`
 	Mode       string          `json:"mode"`
 	Title      string          `json:"title,omitempty"`
+	UpdatedAt  string          `json:"updatedAt,omitempty"`
+	Status     string          `json:"status,omitempty"`
 	MCPServers []mcpServerSpec `json:"mcp_servers,omitempty"`
 	History    []savedTurn     `json:"history,omitempty"`
 }
@@ -65,6 +67,11 @@ var (
 )
 
 func main() {
+	stateDir = os.Getenv("FAKE_ACP_STATE")
+	if len(os.Args) >= 3 && os.Args[1] == "conversations" && os.Args[2] == "list" {
+		runConversationsList()
+		return
+	}
 	for _, a := range os.Args[1:] {
 		if a == "--version" {
 			fmt.Println("agy 1.6.7")
@@ -74,7 +81,6 @@ func main() {
 			launchedBypass = true
 		}
 	}
-	stateDir = os.Getenv("FAKE_ACP_STATE")
 	if stateDir != "" {
 		_ = os.MkdirAll(filepath.Join(stateDir, "sessions"), 0o700)
 		appendLog("args.log", map[string]any{"args": os.Args[1:]})
@@ -282,11 +288,25 @@ func handleLine(line []byte) {
 			"protocolVersion": 1,
 			"agentCapabilities": map[string]any{
 				"loadSession": true,
+				"sessionCapabilities": map[string]any{
+					"list": map[string]any{},
+					"load": map[string]any{},
+				},
 			},
 			"agentInfo": map[string]any{
 				"name":    "antigravity",
 				"version": "1.6.7",
 			},
+		})
+
+	case "session/list":
+		var p struct {
+			Cwd string `json:"cwd"`
+		}
+		_ = json.Unmarshal(env.Params, &p)
+		list := listSavedSessions(p.Cwd)
+		sendResult(env.ID, map[string]any{
+			"sessions": list,
 		})
 
 	case "session/new":
@@ -1180,4 +1200,75 @@ func callACPMCP(servers []mcpServerSpec, rest string) string {
 	first, _ := content[0].(map[string]any)
 	txt, _ := first["text"].(string)
 	return txt
+}
+
+func loadAllSavedSessions() []*sessionState {
+	if stateDir == "" {
+		return nil
+	}
+	entries, err := os.ReadDir(filepath.Join(stateDir, "sessions"))
+	if err != nil {
+		return nil
+	}
+	var out []*sessionState
+	for _, e := range entries {
+		if e.IsDir() || !strings.HasSuffix(e.Name(), ".json") {
+			continue
+		}
+		b, err := os.ReadFile(filepath.Join(stateDir, "sessions", e.Name()))
+		if err != nil {
+			continue
+		}
+		var st sessionState
+		if json.Unmarshal(b, &st) == nil && st.ID != "" {
+			out = append(out, &st)
+		}
+	}
+	return out
+}
+
+func listSavedSessions(cwdFilter string) []map[string]any {
+	var out []map[string]any
+	for _, st := range loadAllSavedSessions() {
+		if st.Cwd == "" {
+			continue
+		}
+		if cwdFilter != "" && st.Cwd != cwdFilter {
+			continue
+		}
+		updatedAt := st.UpdatedAt
+		if updatedAt == "" {
+			updatedAt = time.Now().UTC().Format(time.RFC3339)
+		}
+		out = append(out, map[string]any{
+			"sessionId": st.ID,
+			"cwd":       st.Cwd,
+			"title":     st.Title,
+			"updatedAt": updatedAt,
+		})
+	}
+	return out
+}
+
+func runConversationsList() {
+	sessions := loadAllSavedSessions()
+	fmt.Printf("Saved conversations: %d (total 1.0 MB)\n\n", len(sessions))
+	fmt.Println("ID                                    SIZE      MODIFIED          STATUS  TITLE")
+	for _, st := range sessions {
+		status := st.Status
+		if status == "" {
+			status = "idle"
+		}
+		title := st.Title
+		if title == "" {
+			title = "(untitled)"
+		}
+		mod := time.Now().Format("2006-01-02 15:04")
+		if st.UpdatedAt != "" {
+			if t, err := time.Parse(time.RFC3339Nano, st.UpdatedAt); err == nil {
+				mod = t.Local().Format("2006-01-02 15:04")
+			}
+		}
+		fmt.Printf("%-36s  544.0 KB  %s  %-6s  %s\n", st.ID, mod, status, title)
+	}
 }

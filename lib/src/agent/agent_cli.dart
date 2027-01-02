@@ -503,9 +503,10 @@ class AgentCommands {
       '$program subagent --session ${agentQuote(session)}'
       ' --file ${agentQuote(file)}';
 
-  /// Whether a Claude session is still alive on the host.
-  static String importStatus(String session) =>
-      '$program import status --session ${agentQuote(session)}';
+  /// Whether a Claude or Antigravity session is still alive on the host.
+  static String importStatus(String session, {String? backend}) =>
+      '$program import status --session ${agentQuote(session)}'
+      '${backend == null || backend.isEmpty ? '' : ' --backend ${agentQuote(backend)}'}';
 
   /// Search of the conversations of this host's agents; [query] after `--`
   /// so a query that starts with a dash is a query.
@@ -553,12 +554,14 @@ class AgentCommands {
     required String session,
     required String ws,
     required String tab,
+    String? backend,
     String? name,
     bool stop = false,
     bool force = false,
   }) =>
       '$program import adopt --session ${agentQuote(session)}'
       ' --ws ${agentQuote(ws)} --tab ${agentQuote(tab)}'
+      '${backend == null || backend.isEmpty ? '' : ' --backend ${agentQuote(backend)}'}'
       '${name == null || name.isEmpty ? '' : ' --name ${agentQuote(name)}'}'
       '${stop ? ' --stop' : ''}${force ? ' --force' : ''}';
 
@@ -1109,6 +1112,7 @@ class AgentCli {
     required String session,
     required String ws,
     required String tab,
+    String? backend,
     String? name,
     bool stop = false,
     bool force = false,
@@ -1119,6 +1123,7 @@ class AgentCli {
           session: session,
           ws: ws,
           tab: tab,
+          backend: backend,
           name: name,
           stop: stop,
           force: force,
@@ -1131,10 +1136,14 @@ class AgentCli {
     );
   }
 
-  /// Whether the Claude session is still alive on the host (never throws for
-  /// a session `claude agents` does not know: it is simply not alive).
-  Future<ClaudeSessionStatus> sessionStatus(String session) async {
-    final v = _json(await _run(AgentCommands.importStatus(session)));
+  /// Whether the Claude or Antigravity session is still alive on the host.
+  Future<ClaudeSessionStatus> sessionStatus(
+    String session, {
+    String? backend,
+  }) async {
+    final v = _json(
+      await _run(AgentCommands.importStatus(session, backend: backend)),
+    );
     return ClaudeSessionStatus(
       found: v['found'] == true,
       live: v['live'] == true,
