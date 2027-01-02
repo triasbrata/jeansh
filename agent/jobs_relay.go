@@ -131,16 +131,18 @@ func (s *server) adoptJobsLocked() {
 	if !jobsOn() {
 		return
 	}
-	for _, dir := range sessionJobDirs(s.meta.SessionID) {
-		id := filepath.Base(dir)
-		if r := s.jobByID(id); r != nil {
-			if !r.wrapped {
-				r.Dir, r.wrapped, r.running = dir, true, jobHeld(dir)
+	for _, sid := range s.meta.allSessionIDs() {
+		for _, dir := range sessionJobDirs(sid) {
+			id := filepath.Base(dir)
+			if r := s.jobByID(id); r != nil {
+				if !r.wrapped {
+					r.Dir, r.wrapped, r.running = dir, true, jobHeld(dir)
+				}
+				continue
 			}
-			continue
-		}
-		if _, ok := readJob(dir); ok {
-			s.jobs = append(s.jobs, &jobRef{ID: id, Dir: dir, Claude: -1, wrapped: true, running: jobHeld(dir)})
+			if _, ok := readJob(dir); ok {
+				s.jobs = append(s.jobs, &jobRef{ID: id, Dir: dir, Claude: -1, wrapped: true, running: jobHeld(dir)})
+			}
 		}
 	}
 }
@@ -161,10 +163,12 @@ func (s *server) adoptRunningLocked() {
 	if !jobsOn() {
 		return
 	}
-	for _, dir := range sessionJobDirs(s.meta.SessionID) {
-		id := filepath.Base(dir)
-		if s.jobByID(id) == nil && jobHeld(dir) {
-			s.jobs = append(s.jobs, &jobRef{ID: id, Dir: dir, Claude: s.meta.ClaudePid, wrapped: true, running: true})
+	for _, sid := range s.meta.allSessionIDs() {
+		for _, dir := range sessionJobDirs(sid) {
+			id := filepath.Base(dir)
+			if s.jobByID(id) == nil && jobHeld(dir) {
+				s.jobs = append(s.jobs, &jobRef{ID: id, Dir: dir, Claude: s.meta.ClaudePid, wrapped: true, running: true})
+			}
 		}
 	}
 }
@@ -223,7 +227,14 @@ func (s *server) jobsSyncLocked() (write []byte) {
 			continue // claude took its result, or stopped it
 		}
 		r.running = j.Running
-		ours := strings.Contains(filepath.ToSlash(r.Dir), "/"+s.meta.SessionID+"/")
+		ours := false
+		slashed := filepath.ToSlash(r.Dir)
+		for _, sid := range s.meta.allSessionIDs() {
+			if strings.Contains(slashed, "/"+sid+"/") {
+				ours = true
+				break
+			}
+		}
 		switch {
 		case j.Running,
 			// The claude that started it says so itself.
@@ -361,7 +372,7 @@ func (s *server) owesLocked() bool {
 			return true
 		}
 	}
-	return s.held != nil || s.limitOwedLocked()
+	return (s.held != nil && s.wakeupMatchesBackendLocked(s.held)) || s.limitOwedLocked() || s.outboxOwedLocked()
 }
 
 // injectLocked gives claude a message of the relay's own, as a device's is
@@ -371,6 +382,7 @@ func (s *server) injectLocked(text string) []byte {
 	line, _ := json.Marshal(map[string]any{"type": "user",
 		"message": map[string]any{"role": "user", "content": text}})
 	s.emitRelayLocked(map[string]any{"relay": "user", "by": "jeansh", "message": json.RawMessage(line)})
+	s.recordLedgerUserLocked(s.seq, line)
 	s.lastActive = time.Now()
 	switch s.state {
 	case "running":
@@ -396,6 +408,14 @@ type heldWakeup struct {
 	Due     int64  `json:"due"` // unix ms
 	Created int64  `json:"created"`
 	Prompt  string `json:"prompt"`
+	Backend string `json:"backend,omitempty"`
+}
+
+func (s *server) wakeupMatchesBackendLocked(w *heldWakeup) bool {
+	if w == nil {
+		return false
+	}
+	return normalizeBackend(w.Backend) == s.backendIDLocked()
 }
 
 // liveWakeupLocked is the latest wakeup the running claude has pending.
@@ -408,7 +428,7 @@ func (s *server) liveWakeupLocked() (w *heldWakeup, j *schedJob) {
 	if j == nil {
 		return nil, nil
 	}
-	return &heldWakeup{Due: j.next.UnixMilli(), Created: j.created.UnixMilli(), Prompt: j.full}, j
+	return &heldWakeup{Due: j.next.UnixMilli(), Created: j.created.UnixMilli(), Prompt: j.full, Backend: s.backendIDLocked()}, j
 }
 
 // holdWakeupLocked keeps the pending wakeup of a claude that has exited. To be
@@ -430,8 +450,8 @@ func (s *server) wakeupSyncLocked() (write []byte) {
 	if s.held != nil && (live != nil || s.sched.wakeStopped > s.held.Created) {
 		s.held = nil
 	}
-	if w := s.held; w != nil && time.Now().UnixMilli() >= w.Due && !s.stopping.Load() &&
-		s.state != "exited" && !(s.state == "sleeping" && s.childAlive) {
+	if w := s.held; w != nil && s.wakeupMatchesBackendLocked(w) && time.Now().UnixMilli() >= w.Due && !s.stopping.Load() &&
+		!s.switching && s.state != "exited" && !(s.state == "sleeping" && s.childAlive) {
 		s.held = nil
 		text := w.Prompt
 		switch {
@@ -482,10 +502,13 @@ func versionEvery() time.Duration {
 // noteStarted records the version of the claude just started, which may not be
 // the one the relay began with.
 func (s *server) noteStarted(pid int) {
+	if s.claude == "" {
+		return
+	}
 	v := claudeVersion(s.claude)
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if v == "" || !s.childAlive || s.meta.ClaudePid != pid {
+	if !isClaudeBackend(s.backendIDLocked()) || s.meta == nil || v == "" || !s.childAlive || s.meta.ClaudePid != pid {
 		return
 	}
 	prev := s.lastClaude
@@ -505,10 +528,13 @@ func (s *server) noteStarted(pid int) {
 // checkVersion notes when the installed claude is no longer the running one,
 // and says so; claude_reload.go takes it up once the agent is idle.
 func (s *server) checkVersion() {
+	if s.claude == "" {
+		return
+	}
 	v := claudeVersion(s.claude)
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if v == "" || s.state != "running" || s.meta.ClaudeVersion == "" {
+	if !isClaudeBackend(s.backendIDLocked()) || s.meta == nil || v == "" || s.state != "running" || s.meta.ClaudeVersion == "" {
 		return
 	}
 	installed := v

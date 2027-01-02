@@ -5,16 +5,20 @@ import 'dart:convert';
 import 'dart:math' as math;
 import 'dart:math' show Random;
 
+import 'package:fixnum/fixnum.dart';
 import 'package:flutter/foundation.dart';
 
 import '../chat/claude_chat.dart';
+import '../db/ai/db_result.dart';
 import '../telemetry/app_log.dart';
 import '../session/terminal_session.dart' show CommandChannel;
 import 'agent_attach.dart';
 import 'agent_background.dart';
+import 'agent_grpc_client.dart';
 import 'sub_message.dart';
 import 'agent_jobs.dart';
 import 'agent_limit.dart';
+import 'agent_outbox.dart';
 import 'agent_peers.dart';
 import 'agent_schedules.dart';
 import 'agent_cli.dart';
@@ -23,6 +27,8 @@ import 'agent_login.dart';
 import 'agent_permission_rules.dart';
 import 'message_time.dart';
 import 'picture_cache.dart';
+import 'proto/wren_agent.pb.dart' as pb;
+import 'workspace.dart' show AgentBackend;
 
 /// How far an allowed retry reaches, as its message says it.
 const _retryReach = {
@@ -186,12 +192,126 @@ typedef _PastRow = ({
   bool exit,
 });
 
+/// Capabilities reported by the relay's `backend_info` seq-0 banner, with
+/// Claude Code defaults when absent (older helpers).
+class BackendInfo {
+  const BackendInfo({
+    this.backend = AgentBackend.defaultId,
+    this.rawModes = const [
+      'default',
+      'acceptEdits',
+      'plan',
+      'auto',
+      'bypassPermissions',
+    ],
+    this.supportsBypass = true,
+    this.supportsUltracode = true,
+    this.supportsEffort = true,
+  });
+
+  /// Defaults for a Claude Code agent or an older relay with no `backend_info`.
+  static const claudeDefaults = BackendInfo();
+
+  /// Defaults for an Antigravity (`agy`) agent before `backend_info` arrives.
+  static const agyDefaults = BackendInfo(
+    backend: AgentBackend.agy,
+    rawModes: ['default', 'accept-edits', 'auto', 'plan', 'bypassPermissions'],
+    supportsBypass: true,
+    supportsUltracode: false,
+    supportsEffort: true,
+  );
+
+  /// Sensible defaults for [backend] before the relay sends `backend_info`.
+  static BackendInfo defaultsFor(String backend) {
+    if (backend == AgentBackend.agy) return agyDefaults;
+    if (AgentBackend.isClaudeApi(backend)) {
+      return BackendInfo(backend: backend);
+    }
+    if (AgentBackend.isOpenAIHttp(backend)) {
+      return BackendInfo(
+        backend: backend,
+        rawModes: const [
+          'default',
+          'accept-edits',
+          'auto',
+          'plan',
+          'bypassPermissions',
+        ],
+        supportsBypass: true,
+        supportsUltracode: false,
+        supportsEffort: false,
+      );
+    }
+    return claudeDefaults;
+  }
+
+  final String backend;
+
+  /// Mode wire values accepted by this backend (e.g. `accept-edits` on `agy`,
+  /// `acceptEdits` on `claude`).
+  final List<String> rawModes;
+
+  final bool supportsBypass;
+  final bool supportsUltracode;
+  final bool supportsEffort;
+
+  /// Parsed [ChatPermission] modes supported by this backend, in canonical
+  /// composer order, respecting [supportsBypass].
+  List<ChatPermission> get modes {
+    final parsed = {for (final raw in rawModes) ?ChatPermission.reported(raw)};
+    return [
+      for (final m in ChatPermission.values)
+        if (parsed.contains(m) &&
+            (m != ChatPermission.bypass || supportsBypass))
+          m,
+    ];
+  }
+
+  /// Wire value to send back to this backend for [mode].
+  String wireMode(ChatPermission mode) {
+    for (final raw in rawModes) {
+      if (ChatPermission.reported(raw) == mode) return raw;
+    }
+    if (backend == AgentBackend.agy && mode == ChatPermission.acceptEdits) {
+      return 'accept-edits';
+    }
+    return mode.flag;
+  }
+
+  static BackendInfo parse(Map<String, dynamic> ev) {
+    final backend = AgentBackend.normalize(ev['backend']);
+    final fallback = defaultsFor(backend);
+    final raw = ev['modes'];
+    final modes = raw is List
+        ? [
+            for (final m in raw)
+              if (m is String && m.isNotEmpty) m,
+          ]
+        : fallback.rawModes;
+    return BackendInfo(
+      backend: backend,
+      rawModes: modes.isEmpty ? fallback.rawModes : modes,
+      supportsBypass: ev['supports_bypass'] is bool
+          ? ev['supports_bypass'] as bool
+          : fallback.supportsBypass,
+      supportsUltracode: ev['supports_ultracode'] is bool
+          ? ev['supports_ultracode'] as bool
+          : fallback.supportsUltracode,
+      supportsEffort: ev['supports_effort'] is bool
+          ? ev['supports_effort'] as bool
+          : fallback.supportsEffort,
+    );
+  }
+}
+
 class AgentChat extends ChangeNotifier {
   AgentChat({
     required this.open,
     required this.ws,
     required this.tab,
     required this.device,
+    this.grpc,
+    this.cli,
     this.history,
     this.pages,
     this.tailBytes = agentTailBytes,
@@ -202,14 +322,33 @@ class AgentChat extends ChangeNotifier {
     this.subAgentLines,
     this.sessionId,
     this.hostKey,
+    String backend = AgentBackend.defaultId,
     this.reconnectDelay = const Duration(seconds: 2),
     this.canReconnect,
     this.hold,
     this.holdPoll = const Duration(seconds: 5),
     int lastSeq = 0,
     PictureCache? pictureCache,
-  }) : _lastSeq = lastSeq,
+  }) : _initialBackend = AgentBackend.normalize(backend),
+       _backendInfo = BackendInfo.defaultsFor(AgentBackend.normalize(backend)),
+       _lastSeq = lastSeq,
        pictureCache = pictureCache ?? hostPictures;
+
+  /// Optional shared per-host gRPC client. When set (directly or via [cli])
+  /// and the host advertises `"daemon_grpc"`, [connect] attaches via
+  /// [GrpcAgentClient.attachTab] instead of spawning `jeansh-agent attach`.
+  final GrpcAgentClient? grpc;
+
+  /// Optional host [AgentCli] whose probed [AgentCli.grpc] client is reused.
+  final AgentCli? cli;
+
+  /// Whether this chat is currently attached over a [GrpcTabStream].
+  bool get usingGrpc => _grpcStream != null;
+
+  GrpcTabStream? _grpcStream;
+  StreamSubscription<pb.AttachServerMessage>? _grpcSub;
+  StreamSubscription<GrpcConnectionState>? _grpcStateSub;
+  bool? _directGrpcCapable;
 
   /// Set when the session runs in the background elsewhere: no attach is
   /// opened, the transcript is read, and re-read as it grows.
@@ -524,6 +663,13 @@ class AgentChat extends ChangeNotifier {
       if (t.isSubAgent && !t.foreground) t,
   ];
 
+  /// All active in-process sub-agents (foreground or background) that would be
+  /// affected by switching backends mid-flight (#1424).
+  List<BackgroundTask> get runningSubAgents => [
+    for (final t in _bg.running)
+      if (t.isSubAgent) t,
+  ];
+
   /// Stops the turn that is running, as Esc does in Claude Code's terminal.
   /// False when there is no turn or no live attach.
   bool interrupt() {
@@ -577,6 +723,7 @@ class AgentChat extends ChangeNotifier {
   /// Whether a queued message can be taken back: jeansh-agent passes it on
   /// (`attached`) and Claude says what becomes of a message (`init`).
   bool _relayTakeBack = false, _claudeTakeBack = false;
+  bool _relayRetryOf = false;
 
   /// The take-back that waits for Claude's answer: a second one waits for it.
   _TakeBackAsk? _asked;
@@ -734,6 +881,55 @@ class AgentChat extends ChangeNotifier {
     if (!_write({'type': 'jeansh_limit', 'action': action})) return false;
     _limitAsked = action == 'now';
     return true;
+  }
+
+  /// Persistent queued prompts held on the host in `outbox.json` (#1402).
+  List<OutboxItem> get outbox => List.unmodifiable(_outbox);
+  List<OutboxItem> _outbox = const [];
+
+  /// ID of the outbox item currently being delivered to the backend, if any.
+  String? get outboxSendingId => _outboxSendingId;
+  String? _outboxSendingId;
+
+  /// Whether this relay supports the persistent prompt outbox.
+  bool get supportsOutbox => _relayOutbox;
+  bool _relayOutbox = false;
+
+  /// Explicitly queues [text] into the host-side persistent outbox.
+  bool addOutbox(String text, {List<Object?> attachments = const []}) {
+    final clean = text.trim();
+    if (clean.isEmpty && attachments.isEmpty) return false;
+    return _write({
+      'type': 'jeansh_outbox_add',
+      'text': clean,
+      if (attachments.isNotEmpty) 'attachments': attachments,
+    });
+  }
+
+  /// Updates the text of queued outbox item [id].
+  bool editOutbox(String id, String text) {
+    final clean = text.trim();
+    if (id.isEmpty || clean.isEmpty) return false;
+    return _write({'type': 'jeansh_outbox_edit', 'id': id, 'text': clean});
+  }
+
+  /// Deletes queued outbox item [id].
+  bool removeOutbox(String id) {
+    if (id.isEmpty) return false;
+    return _write({'type': 'jeansh_outbox_remove', 'id': id});
+  }
+
+  /// Immediately delivers queued outbox item [id] (or the head item if null)
+  /// and drains remaining items sequentially.
+  bool sendOutboxNow([String? id]) => _write({
+    'type': 'jeansh_outbox_send_now',
+    if (id != null && id.isNotEmpty) 'id': id,
+  });
+
+  void _applyOutbox(Map<String, dynamic> ev) {
+    _outbox = OutboxItem.parseList(ev['items']);
+    final sending = ev['sending'];
+    _outboxSendingId = sending is String && sending.isNotEmpty ? sending : null;
   }
 
   /// `sleeping` or `waking` while the relay says so, else null.
@@ -970,6 +1166,12 @@ class AgentChat extends ChangeNotifier {
   /// as Chat mode finds them. What only the live events have stays
   /// ([mergeSubHistory]). True when the transcript was taken.
   Future<bool> loadSubAgentHistory(String toolUseId) async {
+    // Antigravity (`agy`) sub-agents have no Claude internal `.jsonl`
+    // transcript; their state comes from official ACP tool payloads and events.
+    if (_backendInfo.backend == AgentBackend.agy ||
+        _subRuns[toolUseId]?.call?.name == 'invoke_subagent') {
+      return false;
+    }
     final session = sessionId;
     final list = subAgents;
     final lines = subAgentLines;
@@ -1051,6 +1253,47 @@ class AgentChat extends ChangeNotifier {
 
   /// The database questions shown, by the log's `db-<id>`.
   final Map<String, ChatDbRequest> _dbAsks = {};
+  final Map<String, ChatBusAsk> _busAsks = {};
+  final Set<String> _busMsgIds = {};
+  bool _busPaused = false;
+  String? _busPauseBanner;
+  String? _busPauseReason;
+
+  /// Whether the workspace Worker Bus is currently paused (manual or circuit breaker).
+  bool get busPaused => _busPaused;
+
+  /// Banner message displayed when the Worker Bus is paused.
+  String? get busPauseBanner => _busPauseBanner;
+
+  /// Reason the Worker Bus was paused, when known.
+  String? get busPauseReason => _busPauseReason;
+
+  /// Number of held peer messages waiting for human Deliver / Deny approval.
+  int get pendingBusAsks => _busAsks.values.where((a) => !a.answered).length;
+
+  /// Pauses all Worker Bus message exchanges in this workspace.
+  bool pauseBus({String reason = ''}) => _write({
+    'type': 'jeansh_bus_pause',
+    if (reason.isNotEmpty) 'text': reason,
+  });
+
+  /// Resumes Worker Bus message exchanges in this workspace and resets counters.
+  bool resumeBus() => _write({'type': 'jeansh_bus_resume'});
+
+  /// Stops all live bus-spawned worker tabs in this workspace.
+  bool stopAllBusWorkers() => _write({'type': 'jeansh_bus_stop_all'});
+
+  /// Resolves a held `relay:bus_ask` message with Deliver ([deliver] true) or
+  /// Deny ([deliver] false). Strictly human-initiated.
+  bool resolveBusAsk(ChatBusAsk ask, {required bool deliver}) {
+    if (ask.answered) return false;
+    return _write({
+      'type': 'jeansh_bus_resolve',
+      'id': ask.msgId,
+      'action': deliver ? 'deliver' : 'deny',
+    });
+  }
+
   final Map<ChatAsk, String> _askHints = {};
 
   static final _random = Random.secure();
@@ -1236,6 +1479,106 @@ class AgentChat extends ChangeNotifier {
   bool get caughtUp => !_replaying;
   bool _historyDone = true;
 
+  Future<GrpcAgentClient?> _resolveGrpc() async {
+    final hostCli = cli;
+    if (hostCli != null) {
+      final resolved = await hostCli.resolveGrpc();
+      if (resolved != null) return resolved;
+    }
+    final client = grpc;
+    if (client == null || client.isClosed) return null;
+    final cached = _directGrpcCapable;
+    if (cached != null) return cached ? client : null;
+    try {
+      final ver = await client.version();
+      final capable = ver.features.contains('daemon_grpc');
+      _directGrpcCapable = capable;
+      return capable && !client.isClosed ? client : null;
+    } catch (_) {
+      _directGrpcCapable = false;
+      return null;
+    }
+  }
+
+  void _handleGrpcMessage(pb.AttachServerMessage msg) {
+    Map<String, dynamic>? ev;
+    switch (msg.whichPayload()) {
+      case pb.AttachServerMessage_Payload.rawJson:
+        if (msg.rawJson.isEmpty) return;
+        final Object? decoded;
+        try {
+          decoded = jsonDecode(utf8.decode(msg.rawJson, allowMalformed: true));
+        } on FormatException {
+          return;
+        }
+        if (decoded is Map<String, dynamic>) {
+          if (decoded.containsKey('ev') &&
+              decoded['ev'] is Map<String, dynamic>) {
+            handleLine(jsonEncode(decoded));
+            return;
+          }
+          ev = decoded;
+        }
+      case pb.AttachServerMessage_Payload.relayEvent:
+        final re = msg.relayEvent;
+        if (re.detailJson.isNotEmpty) {
+          try {
+            final decoded = jsonDecode(
+              utf8.decode(re.detailJson, allowMalformed: true),
+            );
+            if (decoded is Map<String, dynamic>) {
+              ev = decoded;
+            }
+          } on FormatException {
+            // Fall through to structured fields below.
+          }
+        }
+        ev ??= <String, dynamic>{
+          'relay': re.relayType,
+          if (re.backend.isNotEmpty) 'backend': re.backend,
+          if (re.reason.isNotEmpty) 'reason': re.reason,
+          if (re.requestId.isNotEmpty) 'request_id': re.requestId,
+          if (re.hasCapabilities()) ...{
+            'modes': re.capabilities.modes,
+            'supports_bypass': re.capabilities.supportsBypass,
+            'supports_ultracode': re.capabilities.supportsUltracode,
+            'supports_effort': re.capabilities.supportsEffort,
+          },
+        };
+      case pb.AttachServerMessage_Payload.pong:
+      case pb.AttachServerMessage_Payload.notSet:
+        return;
+    }
+    if (ev == null) return;
+    final envelope = <String, Object?>{
+      'seq': msg.seq.toInt(),
+      if (msg.timestampMs > Int64.ZERO)
+        'ts': DateTime.fromMillisecondsSinceEpoch(
+          msg.timestampMs.toInt(),
+          isUtc: true,
+        ).toIso8601String(),
+      'ev': ev,
+    };
+    handleLine(jsonEncode(envelope));
+  }
+
+  void _onGrpcDone() {
+    appLog.add('agent chat $tab: grpc attach ended');
+    final stream = _grpcStream;
+    _grpcStream = null;
+    unawaited(_grpcSub?.cancel());
+    _grpcSub = null;
+    unawaited(_grpcStateSub?.cancel());
+    _grpcStateSub = null;
+    if (stream != null) unawaited(stream.close());
+    if (_disposed) return;
+    if (_quiet) {
+      _quiet = false;
+      notifyListeners();
+    }
+    if (_link != AgentLink.closed) _scheduleRetry();
+  }
+
   /// Opens the attach, from just after the last seq seen.
   Future<void> connect() async {
     if (hold != null) {
@@ -1243,7 +1586,7 @@ class AgentChat extends ChangeNotifier {
       _holdTimer ??= Timer.periodic(holdPoll, (_) => unawaited(_loadHeld()));
       return;
     }
-    if (_disposed || _channel != null) return;
+    if (_disposed || _channel != null || _grpcStream != null) return;
     _retry?.cancel();
     _link = AgentLink.connecting;
     _replaying = true;
@@ -1255,6 +1598,39 @@ class AgentChat extends ChangeNotifier {
       if (_lastSeq == 0 && !_noTail && pages != null) {
         if (await pages!.supported()) tail = tailBytes;
         if (_disposed || generation != _generation) return;
+      }
+      final grpcClient = (cli?.grpc != null || grpc != null)
+          ? await _resolveGrpc()
+          : null;
+      if (_disposed || generation != _generation) return;
+      if (grpcClient != null) {
+        final stream = grpcClient.attachTab(
+          ws: ws,
+          tab: tab,
+          sinceSeq: Int64(_lastSeq),
+          tailBytes: tail > 0 ? Int64(tail) : null,
+          deviceLabel: device,
+        );
+        if (_disposed || generation != _generation) {
+          unawaited(stream.close());
+          return;
+        }
+        _grpcStream = stream;
+        appLog.add('agent chat $tab: grpc attached from $_lastSeq');
+        _grpcStateSub = grpcClient.connectionStateStream.listen((state) {
+          if (_disposed || _grpcStream != stream) return;
+          if (state == GrpcConnectionState.reconnecting &&
+              _link != AgentLink.closed) {
+            _link = AgentLink.reconnecting;
+            notifyListeners();
+          }
+        });
+        _grpcSub = stream.events.listen(
+          _handleGrpcMessage,
+          onDone: _onGrpcDone,
+          onError: (_) => _onGrpcDone(),
+        );
+        return;
       }
       final channel = await open(
         AgentCommands.attach(
@@ -1319,10 +1695,18 @@ class AgentChat extends ChangeNotifier {
     unawaited(_lines?.cancel());
     _lines = null;
     if (_disposed) return;
+    var changed = false;
+    if (_wakeAsk != null || _commandsLoading) {
+      _wakeAsk = null;
+      _commandsLoading = false;
+      _slashCommandsError = 'Disconnected while reading commands.';
+      changed = true;
+    }
     if (_quiet) {
       _quiet = false;
-      notifyListeners();
+      changed = true;
     }
+    if (changed) notifyListeners();
     if (_link != AgentLink.closed) _scheduleRetry();
   }
 
@@ -1346,6 +1730,13 @@ class AgentChat extends ChangeNotifier {
     _lines = null;
     _channel?.close();
     _channel = null;
+    unawaited(_grpcSub?.cancel());
+    _grpcSub = null;
+    unawaited(_grpcStateSub?.cancel());
+    _grpcStateSub = null;
+    final grpcStream = _grpcStream;
+    _grpcStream = null;
+    if (grpcStream != null) unawaited(grpcStream.close());
     _link = AgentLink.reconnecting;
     _quiet = false;
     notifyListeners();
@@ -1371,6 +1762,13 @@ class AgentChat extends ChangeNotifier {
     unawaited(_lines?.cancel());
     _channel?.close();
     _channel = null;
+    unawaited(_grpcSub?.cancel());
+    _grpcSub = null;
+    unawaited(_grpcStateSub?.cancel());
+    _grpcStateSub = null;
+    final grpcStream = _grpcStream;
+    _grpcStream = null;
+    if (grpcStream != null) unawaited(grpcStream.close());
     super.dispose();
   }
 
@@ -1379,6 +1777,16 @@ class AgentChat extends ChangeNotifier {
   bool _write(Map<String, Object?> line) {
     // A message's name: Claude says by it when it takes one up.
     if (line['type'] == 'user') line = {'uuid': _newUuid(), ...line};
+    final grpcStream = _grpcStream;
+    if (grpcStream != null) {
+      if (_link != AgentLink.live || grpcStream.isClosed) {
+        appLog.add('agent chat $tab: grpc write refused, link ${_link.name}');
+        return false;
+      }
+      appLog.add('agent chat $tab: grpc wrote ${line['type']}');
+      grpcStream.sendRawJson(utf8.encode(jsonEncode(line)));
+      return true;
+    }
     final channel = _channel;
     if (channel == null || _link != AgentLink.live) {
       appLog.add('agent chat $tab: write refused, link ${_link.name}');
@@ -1401,21 +1809,156 @@ class AgentChat extends ChangeNotifier {
 
   static String _modeWord(Object? mode) => switch (mode) {
     'bypassPermissions' => 'Bypass',
-    'acceptEdits' => 'Accept edits',
+    'acceptEdits' || 'accept-edits' => 'Accept edits',
     'plan' => 'Plan',
     'auto' => 'Auto',
     'default' => 'Manual',
     _ => 'the new mode',
   };
 
+  final String _initialBackend;
+
+  /// Active backend capabilities reported by the relay's `backend_info` banner,
+  /// or defaults for the configured backend when absent.
+  BackendInfo get backendInfo => _backendInfo;
+  BackendInfo _backendInfo;
+
+  /// Active backend id (`claude` or `agy`).
+  String get backend => _backendInfo.backend;
+
+  /// Whether the relay advertises live mid-conversation backend switching
+  /// (`attached` banner `"switch_backend": true`).
+  bool get supportsSwitchBackend => _supportsSwitchBackend;
+  bool _supportsSwitchBackend = false;
+
+  /// Request id and target of an in-flight `jeansh_switch_backend` request.
+  String? _switchAsk;
+  String? _switchTarget;
+  bool _drainingForSwitch = false;
+  DateTime? _switchDrainDeadline;
+  int _switchDrainTimeoutSeconds = 45;
+  List<Map<String, dynamic>> _drainingSubAgents = const [];
+
+  /// True while a mid-conversation backend switch is in flight.
+  bool get switchingBackend => _switchAsk != null;
+
+  /// Target backend of the in-flight switch, if any.
+  String? get switchTarget => _switchTarget;
+
+  /// True while the relay is in `draining_for_switch`, waiting for active
+  /// in-process subagents to wrap up before switching (#1424).
+  bool get drainingForSwitch => _drainingForSwitch;
+
+  /// Bounded deadline for the active `draining_for_switch` countdown, if any.
+  DateTime? get switchDrainDeadline => _switchDrainDeadline;
+
+  /// Total bounded drain timeout in seconds reported by the relay.
+  int get switchDrainTimeoutSeconds => _switchDrainTimeoutSeconds;
+
+  /// Snapshot of subagents included in the active `draining_for_switch` event.
+  List<Map<String, dynamic>> get drainingSubAgents => _drainingSubAgents;
+
+  void _clearSwitchDrainState() {
+    _drainingForSwitch = false;
+    _switchDrainDeadline = null;
+    _switchDrainTimeoutSeconds = 45;
+    _drainingSubAgents = const [];
+  }
+
+  /// Last backend switch error reported by the relay, if any.
+  String? get switchError => _switchError;
+  String? _switchError;
+
+  /// Pending force-switch confirmation when the relay rejected a switch due to
+  /// running subagents or background jobs.
+  String? _switchNeedsForceTarget;
+  String? _switchNeedsForceReason;
+
+  /// Whether any permission request is currently awaiting an answer.
+  bool get hasPendingAsk => _permissions.values.any((p) => p.pending);
+
+  /// Consumes a pending force-switch prompt requested after the relay rejected
+  /// a switch due to running subagents or background jobs.
+  ({String target, String reason})? takeSwitchForcePrompt() {
+    final target = _switchNeedsForceTarget;
+    if (target == null) return null;
+    final reason =
+        _switchNeedsForceReason ??
+        'Subagents or background jobs are still running.';
+    _switchNeedsForceTarget = null;
+    _switchNeedsForceReason = null;
+    return (target: target, reason: reason);
+  }
+
+  /// Clears [switchError] once surfaced to the user.
+  void clearSwitchError() {
+    if (_switchError == null) return;
+    _switchError = null;
+    notifyListeners();
+  }
+
+  /// Requests a live mid-conversation backend switch to [targetBackend] via
+  /// `jeansh_switch_backend`. Refuses client-side while [working], while a
+  /// permission request is pending ([hasPendingAsk]), while another switch is
+  /// in flight ([switchingBackend]) — except when [mode] is `'harvest'` to
+  /// cut short an active `draining_for_switch` countdown — or when the relay
+  /// does not support live switching ([supportsSwitchBackend]).
+  Future<void> switchBackend(
+    String targetBackend, {
+    bool force = false,
+    String? mode,
+  }) async {
+    final target = AgentBackend.maybeParse(targetBackend);
+    if (target == null || target == backend) return;
+    final cancelDrain = mode == 'harvest' && _drainingForSwitch;
+    if (!canChange ||
+        !_supportsSwitchBackend ||
+        (!cancelDrain && (_working || hasPendingAsk || switchingBackend))) {
+      return;
+    }
+    final rid = 'jeansh-$device-switch-${++_changeCount}';
+    _switchError = null;
+    _switchNeedsForceTarget = null;
+    _switchNeedsForceReason = null;
+    final payload = <String, dynamic>{
+      'type': 'jeansh_switch_backend',
+      'request_id': rid,
+      'backend': target,
+      'force': force,
+    };
+    if (mode != null && mode.isNotEmpty) {
+      payload['mode'] = mode;
+    }
+    final sent = _write(payload);
+    if (!sent) {
+      _switchError = 'Not attached to the agent.';
+      notifyListeners();
+      return;
+    }
+    if (!cancelDrain) {
+      _switchAsk = rid;
+      _switchTarget = target;
+    }
+    notifyListeners();
+  }
+
+  static bool _isRunningBgReason(String reason) {
+    final lower = reason.toLowerCase();
+    return lower.contains('subagent') || lower.contains('background job');
+  }
+
   String? get modelAlias => _modelAlias;
   String? _modelAlias;
   String? get effort => _effort;
   String? _effort;
 
-  /// What the relay says this agent's Claude listed (`claude_models`), else
-  /// the built-in table: an older relay never says.
-  ModelCatalog get catalog => _catalog ?? ModelCatalog.fallback;
+  /// What the relay says this agent listed (`claude_models`), else the
+  /// built-in Claude table (or an empty catalog for other backends).
+  ModelCatalog get catalog =>
+      _catalog ??
+      (_backendInfo.backend == AgentBackend.defaultId
+          ? ModelCatalog.fallback
+          : ModelCatalog.empty);
   ModelCatalog? _catalog;
 
   /// The model picked, null for the account's default.
@@ -1430,9 +1973,9 @@ class AgentChat extends ChangeNotifier {
   String? get recommendedEffort => _recommendedEffort;
   String? _recommendedEffort;
 
-  /// Whether Ultracode is in effect, as Claude reports it; null where it is
+  /// Whether Ultracode is in effect, as reported; null where unsupported or
   /// not offered.
-  bool? get ultracode => _ultracode;
+  bool? get ultracode => _backendInfo.supportsUltracode ? _ultracode : null;
   bool? _ultracode;
 
   /// This device's last Ultracode change, until it is read back.
@@ -1457,24 +2000,33 @@ class AgentChat extends ChangeNotifier {
     return sent;
   }
 
-  /// Switches Claude's mode for every device: live through
-  /// `set_permission_mode`, or, for Bypass, which Claude only takes in a
-  /// process started with it, through the relay's own restart with --resume.
+  /// Switches the agent's permission mode for every device: live through
+  /// `set_permission_mode` (using the backend's wire spelling), or, for Bypass
+  /// when supported (and when leaving Bypass on `agy`, where Bypass is a
+  /// process-level flag), through the relay's own restart with --resume.
   bool setPermission(ChatPermission mode) {
     if (mode == ChatPermission.bypass) {
+      if (!_backendInfo.supportsBypass) return false;
       return _write({
         'type': 'jeansh_restart',
         'permission_mode': ChatPermission.bypass.flag,
       });
     }
+    if (_backendInfo.backend == AgentBackend.agy &&
+        permission == ChatPermission.bypass) {
+      return _write({
+        'type': 'jeansh_restart',
+        'permission_mode': _backendInfo.wireMode(mode),
+      });
+    }
     return _change('mode', {
       'subtype': 'set_permission_mode',
-      'mode': mode.flag,
+      'mode': _backendInfo.wireMode(mode),
     });
   }
 
   bool setModel(String alias) {
-    final known = ChatModel.sendable(alias);
+    final known = ChatModel.sendable(alias, backend: _backendInfo.backend);
     if (known == null) return false;
     // What an Ultracode ask reads back is no longer only its own doing.
     _ultracodeAsk = null;
@@ -1495,7 +2047,9 @@ class AgentChat extends ChangeNotifier {
 
   /// Turns Ultracode on or off for this agent; whether it was asked.
   bool setUltracode(bool on) {
-    if (_ultracode == null || !canChange) return false;
+    if (!_backendInfo.supportsUltracode || _ultracode == null || !canChange) {
+      return false;
+    }
     final sent = _change('Ultracode setting', {
       'subtype': 'apply_flag_settings',
       'settings': {'ultracode': on},
@@ -1599,6 +2153,10 @@ class AgentChat extends ChangeNotifier {
   /// The refused calls a retry was asked for, by the call's id.
   final _retried = <String, Retried>{};
 
+  /// The refused call each retry message in the conversation names, when the
+  /// sending device tagged it with `jeansh_retry_of`.
+  final Map<ChatEntry, String> _retryCalls = {};
+
   /// The rules asked to be saved, the call by the request's id.
   final _ruleAsks = <String, ChatToolRun>{};
 
@@ -1655,8 +2213,11 @@ class AgentChat extends ChangeNotifier {
     for (final e in _entries.skip(at + 1).followedBy(queued)) {
       if (e is! ChatSaid || !e.mine) continue;
       if (e.delivery == Delivery.failed || _lost.contains(_uuids[e])) continue;
+      final target = _retryCalls[e];
+      if (target != null && target != run.id) continue;
       for (final scope in AllowScope.values) {
         if (e.text != retryMessage(what, scope)) continue;
+        if (target == null && _ambiguousRetryBefore(e, run, what)) continue;
         return Retried(
           scope,
           rule: scope == AllowScope.once ? RuleSave.none : RuleSave.kept,
@@ -1664,6 +2225,23 @@ class AgentChat extends ChangeNotifier {
       }
     }
     return null;
+  }
+
+  /// Whether another refused call before [said] shares the same short text
+  /// [what], making an untagged retry message ambiguous.
+  bool _ambiguousRetryBefore(ChatSaid said, ChatToolRun run, String what) {
+    final stop = _entries.indexOf(said);
+    final limit = stop < 0 ? _entries.length : stop;
+    for (var i = 0; i < limit; i++) {
+      final e = _entries[i];
+      if (e is ChatToolRun &&
+          e.denied &&
+          !identical(e, run) &&
+          _shown(e) == what) {
+        return true;
+      }
+    }
+    return false;
   }
 
   /// The same call, the same tool and input in the same folder, went through
@@ -1745,6 +2323,7 @@ class AgentChat extends ChangeNotifier {
     if (!_write({
       'type': 'user',
       'uuid': uuid,
+      if (_relayRetryOf && run.id.isNotEmpty) 'jeansh_retry_of': run.id,
       'message': {'role': 'user', 'content': retryMessage(_shown(run), said)},
     })) {
       if (before == null) {
@@ -1774,6 +2353,7 @@ class AgentChat extends ChangeNotifier {
     )..ask = ask as String;
     if (r.ask != ask) return;
     r.rule = ev['live'] == false ? RuleSave.notLive : RuleSave.kept;
+    r.why = ev['reason'] is String ? ev['reason'] as String : '';
     if (!_replaying) _tell(run, r);
   }
 
@@ -1819,6 +2399,10 @@ class AgentChat extends ChangeNotifier {
   /// Calls this device denied on their cards: their failed result is a
   /// refusal whatever words Claude gives it.
   final Set<String> _deniedCalls = {};
+
+  /// Calls the CLI or relay explicitly reported as refused (via
+  /// `system/permission_denied` or `result.permission_denials`).
+  final Set<String> _cliDeniedCalls = {};
 
   /// Answers an AskUserQuestion with [answers] by question text. False when it
   /// cannot be answered now.
@@ -1888,20 +2472,45 @@ class AgentChat extends ChangeNotifier {
     final ev = decoded['ev'];
     if (ev is! Map<String, dynamic>) return;
     final before = _entries.length;
+    final at = parseStamp(decoded['ts']) ?? parseStamp(ev['ts']);
+    _eventAt = at;
+    _insertedReload = false;
     if (ev['relay'] is String) {
       _relay(ev['relay'] as String, ev);
     } else {
       _content(ev);
     }
-    _stamp(before, parseStamp(decoded['ts']) ?? parseStamp(ev['ts']));
-    _trackTurn(decoded['ts']);
-    for (var i = before; i < _entries.length; i++) {
-      _ids[_entries[i]] ??= 's:$_eventSeq:${i - before}';
+    _eventAt = null;
+    if (!_insertedReload) {
+      if (_entries.length > before &&
+          ev['relay'] != 'claude_reloaded' &&
+          ev['relay'] != 'restore') {
+        _reloadNote = null;
+      }
+      _stamp(before, at);
+      for (var i = before; i < _entries.length; i++) {
+        _ids[_entries[i]] ??= 's:$_eventSeq:${i - before}';
+      }
     }
+    _trackTurn(decoded['ts']);
     notifyListeners();
   }
 
   int _eventSeq = 0;
+  DateTime? _eventAt;
+  bool _insertedReload = false;
+
+  /// A reload note just added, awaiting a restore card from the same reload.
+  ChatNotice? _reloadNote;
+
+  /// Restore cards that arrived before their reload note, waiting in order
+  /// for `claude_reloaded` to be inserted right above each.
+  final List<ChatRestore> _restoreWaiting = [];
+
+  /// Standalone reload notes / restore cards placed from `state.rows` that
+  /// are still awaiting their partner in `_placeRows`.
+  final Set<ChatNotice> _pastReloadNotes = {};
+  final Set<ChatRestore> _pastRestoreWaiting = {};
 
   /// What was said by the event just read is said at [at].
   void _stamp(int from, DateTime? at) {
@@ -1955,6 +2564,8 @@ class AgentChat extends ChangeNotifier {
             _onAnswered(ev);
           } else if (relay == 'db_ask') {
             _relay('db_ask', ev);
+          } else if (relay == 'bus_ask' || relay == 'bus_message') {
+            _relay(relay as String, ev);
           } else if (relay == 'restore') {
             _restore(ev, past: true);
           } else if (relay == 'rules_kept') {
@@ -1976,6 +2587,28 @@ class AgentChat extends ChangeNotifier {
     _rows.add((at: at, entries: made, task: task, exit: exit));
   }
 
+  static bool _isReloadNoteRow(_PastRow row) =>
+      row.entries.length == 1 &&
+      row.entries.single is ChatNotice &&
+      (row.entries.single as ChatNotice).reload;
+
+  static bool _isRestoreRow(_PastRow row) =>
+      row.entries.length == 1 && row.entries.single is ChatRestore;
+
+  /// Stably orders `_rows` by timestamp so a restore card that started before
+  /// its `claude_reloaded` note is placed before it in `_placeRows`.
+  void _sortPastRows() {
+    if (_rows.length < 2) return;
+    final indexed = [for (var i = 0; i < _rows.length; i++) (i, _rows[i])];
+    indexed.sort((a, b) {
+      final cmp = a.$2.at.compareTo(b.$2.at);
+      return cmp != 0 ? cmp : a.$1.compareTo(b.$1);
+    });
+    _rows
+      ..clear()
+      ..addAll([for (final item in indexed) item.$2]);
+  }
+
   /// Puts each past row where it happened, once what is around it is loaded.
   void _placeRows() {
     if (_rows.isEmpty) return;
@@ -1986,6 +2619,54 @@ class AgentChat extends ChangeNotifier {
       var i = _entries.indexWhere((e) => _timeOf[e]?.isAfter(row.at) ?? false);
       if (i < 0) i = _entries.length;
       if (i == 0 ? moreBefore : _entries[i - 1] is ChatHole) return false;
+      if (_isRestoreRow(row)) {
+        final card = row.entries.single as ChatRestore;
+        if (i > 0 &&
+            _entries[i - 1] is ChatNotice &&
+            (_pastReloadNotes.remove(_entries[i - 1]) ||
+                _entries[i - 1] == _reloadNote)) {
+          if (_entries[i - 1] == _reloadNote) _reloadNote = null;
+          _entries.insert(i, card);
+          return true;
+        }
+        if (i < _entries.length &&
+            _entries[i] is ChatNotice &&
+            (_pastReloadNotes.remove(_entries[i]) ||
+                _entries[i] == _reloadNote)) {
+          final note = _entries[i] as ChatNotice;
+          if (_reloadNote == note) _reloadNote = null;
+          _timeOf[note] = row.at;
+          _entries.insert(i + 1, card);
+          return true;
+        }
+        _entries.insert(i, card);
+        _pastRestoreWaiting.add(card);
+        return true;
+      }
+      if (_isReloadNoteRow(row)) {
+        final note = row.entries.single as ChatNotice;
+        var k = i - 1;
+        while (k >= 0 && _entries[k] is ChatAsked) {
+          k--;
+        }
+        if (k >= 0 &&
+            _entries[k] is ChatRestore &&
+            (_pastRestoreWaiting.remove(_entries[k]) ||
+                _restoreWaiting.remove(_entries[k]))) {
+          final card = _entries[k] as ChatRestore;
+          _timeOf[note] = _timeOf[card] ?? row.at;
+          _entries.insert(k, note);
+          return true;
+        }
+        _entries.insert(i, note);
+        if (i + 1 < _entries.length &&
+            _entries[i + 1] is ChatRestore &&
+            _restoreWaiting.remove(_entries[i + 1])) {
+          return true;
+        }
+        _pastReloadNotes.add(note);
+        return true;
+      }
       _entries.insertAll(i, row.entries);
       return true;
     });
@@ -2032,10 +2713,19 @@ class AgentChat extends ChangeNotifier {
             : 'Always allowed in ${BackgroundTask.text(ev['project'], 60)}';
         final what = [for (final r in rules) visibleLine('$r')].join(', ');
         final later = ev['live'] == false
-            ? '. The running Claude did not take it; it holds from its next '
-                  'start.'
+            ? ('${ev['reason'] ?? ''}'.contains('did not confirm')
+                  ? '. The running Claude did not confirm it.'
+                  : '. The running Claude did not take it; it holds from its '
+                        'next start.')
             : '';
         return ChatNotice('$where: $what$later');
+      case 'auto_allowed':
+        final rule = visibleLine(BackgroundTask.text(ev['rule'], 200));
+        if (rule.isEmpty) return null;
+        final where = ev['destination'] == 'localSettings'
+            ? 'project rule'
+            : 'agent rule';
+        return ChatNotice('Auto-allowed ($where): $rule');
       case 'restart_deferred':
         return ChatNotice(
           'The restart to ${_modeWord(ev['permission_mode'])} '
@@ -2051,6 +2741,32 @@ class AgentChat extends ChangeNotifier {
               ? 'Reloaded'
               : 'Reloaded for Claude Code $number',
           reload: true,
+        );
+      case 'backend_switched':
+        final from = AgentBackend.label(AgentBackend.normalize(ev['from']));
+        final to = AgentBackend.label(
+          AgentBackend.normalize(ev['to'] ?? ev['backend']),
+        );
+        final notice = ev['notice'] is String
+            ? (ev['notice'] as String).trim()
+            : '';
+        final label = 'Switched backend: $from → $to';
+        return ChatNotice(
+          notice.isEmpty ? label : '$label — $notice',
+          backendSwitch: true,
+        );
+      case 'switch_failed':
+        final target =
+            ev['target'] is String && (ev['target'] as String).isNotEmpty
+            ? ' to ${AgentBackend.label(AgentBackend.normalize(ev['target']))}'
+            : '';
+        final reason =
+            ev['reason'] is String && (ev['reason'] as String).trim().isNotEmpty
+            ? (ev['reason'] as String).trim()
+            : 'unknown error';
+        return ChatNotice(
+          'Could not switch backend$target: $reason',
+          failed: true,
         );
     }
     return null;
@@ -2083,16 +2799,29 @@ class AgentChat extends ChangeNotifier {
         }
       case 'attached':
         _limitRelay = ev['limit'] == true;
+        _relayOutbox = ev['outbox'] == true;
         _limit = null;
         _limitAsked = false;
+        _outbox = const [];
+        _outboxSendingId = null;
         _link = AgentLink.live;
         _replaying = true;
         _quiet = true;
         _quietFrom = _entries.length;
         // A Stop asked over the old attach is not answered on this one.
         _stopAsk = null;
+        _switchAsk = null;
+        _switchTarget = null;
+        final hadWakeAsk = _wakeAsk != null || _commandsLoading;
+        _wakeAsk = null;
+        _commandsLoading = false;
+        if (hadWakeAsk && _slashCommands == null) {
+          _slashCommandsError = 'Connection reset while reading commands.';
+        }
+        _supportsSwitchBackend = ev['switch_backend'] == true;
         _relaySendNow = ev['send_now'] == true;
         _relayTakeBack = ev['take_back'] == true;
+        _relayRetryOf = ev['retry_of'] == true;
         _tail = ev['tail'] == true;
         if (_tail) {
           // The log's end alone follows: the rest is read beside it.
@@ -2156,6 +2885,8 @@ class AgentChat extends ChangeNotifier {
             ChatNotice('Your message was sent instead of continuing by itself'),
           );
         }
+      case 'outbox':
+        _applyOutbox(ev);
       case 'peers':
         _peers = AgentPeer.parseList(ev['peers']);
       case 'schedules':
@@ -2170,6 +2901,7 @@ class AgentChat extends ChangeNotifier {
         _jobsSaid(ev['jobs']);
       case 'started':
         _dead = false;
+        _reloadNote = null;
         if (_replaying) {
           _entries.removeWhere(_exits.contains);
           _exits.clear();
@@ -2204,9 +2936,12 @@ class AgentChat extends ChangeNotifier {
             _askHints[a] = 'Claude restarted; ask again if it still matters.';
           }
         }
-        _sleep = null;
-        _working = false;
-        _stopAsk = null;
+        final stillWaking = ev['waking'] == true;
+        _sleep = stillWaking ? 'waking' : null;
+        if (!stillWaking) {
+          _working = false;
+          _stopAsk = null;
+        }
       case 'interrupted':
         _endTurn();
         _working = false;
@@ -2229,6 +2964,68 @@ class AgentChat extends ChangeNotifier {
             _dbAsks[request] = ChatDbRequest(request.substring(3), ev),
           );
         }
+      case 'bus_message':
+        final msgId = BackgroundTask.text(ev['msg_id'], 100);
+        if (msgId.isNotEmpty && _busMsgIds.add(msgId)) {
+          final at = ev['at'];
+          _entries.add(
+            ChatBusMessage(
+              msgId: msgId,
+              incoming: ev['direction'] != 'out',
+              fromWs: BackgroundTask.text(ev['from_ws'], 64),
+              fromTab: BackgroundTask.text(ev['from_tab'], 64),
+              fromName: BackgroundTask.text(ev['from_name'], 100),
+              fromBackend: BackgroundTask.text(ev['from_backend'], 32),
+              fromMode: BackgroundTask.text(ev['from_mode'], 32),
+              tainted: ev['tainted'] == true,
+              preview: BackgroundTask.text(ev['preview'], 500),
+              at: at is num && at > 0
+                  ? DateTime.fromMillisecondsSinceEpoch(at.toInt())
+                  : null,
+            ),
+          );
+        }
+      case 'bus_ask':
+        final request = ev['request_id'];
+        if (request is String &&
+            request.startsWith('bus-') &&
+            !_busAsks.containsKey(request)) {
+          final ask = ChatBusAsk(
+            requestId: request,
+            msgId: BackgroundTask.text(ev['msg_id'], 100),
+            fromWs: BackgroundTask.text(ev['from_ws'], 64),
+            fromTab: BackgroundTask.text(ev['from_tab'], 64),
+            fromName: BackgroundTask.text(ev['from_name'], 100),
+            fromBackend: BackgroundTask.text(ev['from_backend'], 32),
+            fromMode: BackgroundTask.text(ev['from_mode'], 32),
+            toWs: BackgroundTask.text(ev['to_ws'], 64),
+            toTab: BackgroundTask.text(ev['to_tab'], 64),
+            toBackend: BackgroundTask.text(ev['to_backend'], 32),
+            toMode: BackgroundTask.text(ev['to_mode'], 32),
+            tainted: ev['tainted'] == true,
+            reason: BackgroundTask.text(ev['reason'], 300),
+            preview: BackgroundTask.text(ev['preview'], 500),
+          );
+          _busAsks[request] = ask;
+          _entries.add(ask);
+        }
+      case 'bus_paused':
+        _busPaused = true;
+        final banner = BackgroundTask.text(ev['banner'], 200);
+        _busPauseBanner = banner.isEmpty
+            ? 'Agent exchange paused — Resume?'
+            : banner;
+        final reason = BackgroundTask.text(ev['reason'], 300);
+        _busPauseReason = reason.isEmpty ? null : reason;
+      case 'bus_resumed':
+        _busPaused = false;
+        _busPauseBanner = null;
+        _busPauseReason = null;
+      case 'bus_workers_stopped':
+        final count = ev['count'] is num ? (ev['count'] as num).toInt() : 0;
+        _entries.add(
+          ChatNotice('Stopped $count worker${count == 1 ? '' : 's'}.'),
+        );
       case 'answered':
         _onAnswered(ev);
       case 'dropped_answer':
@@ -2236,8 +3033,16 @@ class AgentChat extends ChangeNotifier {
       case 'sleeping':
         _sleep = 'sleeping';
         _working = false;
+        if (!_replaying && (_wakeAsk != null || _commandsLoading)) {
+          _wakeAsk = null;
+          _commandsLoading = false;
+          _slashCommandsError ??=
+              'The agent went to sleep without listing commands.';
+        }
       case 'waking':
         _sleep = 'waking';
+      case 'running':
+        _sleep = null;
       case 'wake_failed':
         // What was to wake it is not read.
         _freeRetries((_, retry) => !retry.started);
@@ -2245,9 +3050,23 @@ class AgentChat extends ChangeNotifier {
         _working = false;
         _sleep = null;
         _dead = true;
+        if (_wakeAsk != null || _commandsLoading) {
+          _wakeAsk = null;
+          _commandsLoading = false;
+          final err =
+              ev['error'] is String && (ev['error'] as String).trim().isNotEmpty
+              ? (ev['error'] as String).trim()
+              : 'Could not wake the agent.';
+          _slashCommandsError = err;
+        }
         _entries.add(_relayRow(kind, ev)!);
       case 'exited':
         _dead = true;
+        if (_wakeAsk != null || _commandsLoading) {
+          _wakeAsk = null;
+          _commandsLoading = false;
+          _slashCommandsError = 'The agent has exited.';
+        }
         // Nobody answers a take-back now. An exit read again from the log
         // before the message came is older than the ask.
         if (_asked case final back?
@@ -2262,6 +3081,9 @@ class AgentChat extends ChangeNotifier {
         _freeRetries((_, retry) => !retry.started);
         _working = false;
         _stopAsk = null;
+        _switchAsk = null;
+        _switchTarget = null;
+        _clearSwitchDrainState();
         _sleep = null;
         _restartWaiting = null;
         _bg.endAll();
@@ -2287,6 +3109,46 @@ class AgentChat extends ChangeNotifier {
         if (_stopAsk != null && ev['request_id'] == _stopAsk) {
           _stopAsk = null;
           _stopUnsupported++;
+          break;
+        }
+        // In-flight backend switch rejected (e.g. background subagents/jobs).
+        if (_switchAsk != null && ev['request_id'] == _switchAsk) {
+          final target = _switchTarget;
+          _switchAsk = null;
+          _switchTarget = null;
+          _clearSwitchDrainState();
+          final reason =
+              ev['reason'] is String &&
+                  (ev['reason'] as String).trim().isNotEmpty
+              ? (ev['reason'] as String).trim()
+              : 'Backend switch rejected.';
+          if (target != null && _isRunningBgReason(reason)) {
+            _switchNeedsForceTarget = target;
+            _switchNeedsForceReason = reason;
+          } else {
+            _switchError = reason;
+            _entries.add(
+              ChatNotice('Backend switch failed: $reason', failed: true),
+            );
+          }
+          break;
+        }
+        // On-demand wake / slash-command request rejected.
+        if (_wakeAsk != null &&
+            (ev['request_id'] == _wakeAsk ||
+                (ev['request_id'] == null &&
+                    '${ev['reason']}'.contains('jeansh_wake')))) {
+          _wakeAsk = null;
+          _commandsLoading = false;
+          final reason =
+              ev['reason'] is String &&
+                  (ev['reason'] as String).trim().isNotEmpty
+              ? (ev['reason'] as String).trim()
+              : 'Could not wake the agent.';
+          _slashCommandsError =
+              ev['request_id'] == null && reason.contains('jeansh_wake')
+              ? 'Update jeansh-agent on this host to wake for slash commands.'
+              : reason;
           break;
         }
         // Refused because Claude is gone, which the message was not told of.
@@ -2317,11 +3179,131 @@ class AgentChat extends ChangeNotifier {
         if (level is String) _effort = level.isEmpty ? null : level;
         // Another device's pick, said before this Ultracode ask is read back.
         if (model is String || level is String) _ultracodeAsk = null;
+      case 'backend_info':
+        final prev = _backendInfo.backend;
+        _backendInfo = BackendInfo.parse(ev);
+        if (!_backendInfo.supportsUltracode) {
+          _ultracode = _ultracodeAsk = null;
+        }
+        if (_catalog != null && _backendInfo.backend != prev) {
+          reportModelCatalog(
+            _catalog!,
+            host: hostKey,
+            backend: _backendInfo.backend,
+          );
+        }
+        if (_slashCommands != null && _backendInfo.backend != prev) {
+          _slashCommands = [
+            for (final c in _slashCommands!)
+              SlashCommand(
+                name: c.name,
+                description: c.description,
+                argumentHint: c.argumentHint,
+                aliases: c.aliases,
+                group: c.group,
+                backend: _backendInfo.backend,
+              ),
+          ];
+        }
+      case 'draining_for_switch':
+        _drainingForSwitch = true;
+        final timeoutSec = ev['timeout_seconds'] is num
+            ? (ev['timeout_seconds'] as num).toInt()
+            : 45;
+        _switchDrainTimeoutSeconds = timeoutSec > 0 ? timeoutSec : 45;
+        final deadlineMs = ev['deadline_ms'];
+        if (deadlineMs is num && deadlineMs > 0) {
+          _switchDrainDeadline = DateTime.fromMillisecondsSinceEpoch(
+            deadlineMs.toInt(),
+          );
+        } else {
+          final timeoutMs = ev['timeout_ms'] is num
+              ? (ev['timeout_ms'] as num).toInt()
+              : _switchDrainTimeoutSeconds * 1000;
+          _switchDrainDeadline = DateTime.now().add(
+            Duration(milliseconds: timeoutMs),
+          );
+        }
+        final rawSubs = ev['subagents'];
+        if (rawSubs is List) {
+          _drainingSubAgents = [
+            for (final item in rawSubs)
+              if (item is Map) Map<String, dynamic>.from(item),
+          ];
+        } else {
+          _drainingSubAgents = const [];
+        }
+        if (ev['to'] case final String toId when toId.isNotEmpty) {
+          _switchTarget = AgentBackend.normalize(toId);
+        }
+      case 'backend_switched':
+        final prevBackend = _backendInfo.backend;
+        final fromId = ev['from'] is String && (ev['from'] as String).isNotEmpty
+            ? AgentBackend.normalize(ev['from'])
+            : prevBackend;
+        final capMap = ev['capabilities'] is Map<String, dynamic>
+            ? ev['capabilities'] as Map<String, dynamic>
+            : ev['capabilities'] is Map
+            ? Map<String, dynamic>.from(ev['capabilities'] as Map)
+            : ev;
+        final info = BackendInfo.parse({
+          ...capMap,
+          if (capMap['backend'] == null && ev['to'] is String)
+            'backend': ev['to'],
+        });
+        _resetBackendState(info);
+        _switchAsk = null;
+        _switchTarget = null;
+        _switchError = null;
+        _switchNeedsForceTarget = null;
+        _switchNeedsForceReason = null;
+        _clearSwitchDrainState();
+        if (ev['session_id'] case final String sid when sid.isNotEmpty) {
+          sessionId = sid;
+        }
+        if (ev['model'] case final String m when m.isNotEmpty) {
+          _modelId = m;
+          _modelAlias =
+              ChatModel.sendable(m, backend: info.backend) ?? _modelAlias;
+        }
+        if (ev['permission_mode'] case final String pm when pm.isNotEmpty) {
+          _permission = ChatPermission.reported(pm) ?? _permission;
+        }
+        if (ev['effort'] case final String ef when ef.isNotEmpty) {
+          _effort = ef;
+          _appliedEffort = ChatEffort.known(ef);
+        }
+        if (_relayRow(kind, {...ev, 'from': fromId, 'to': info.backend})
+            case final note?) {
+          _entries.add(note);
+        }
+      case 'switch_failed':
+        final reqId = ev['request_id'];
+        if (_switchAsk != null && (reqId == null || reqId == _switchAsk)) {
+          _switchAsk = null;
+          _switchTarget = null;
+          _clearSwitchDrainState();
+        }
+        final reason =
+            ev['reason'] is String && (ev['reason'] as String).trim().isNotEmpty
+            ? (ev['reason'] as String).trim()
+            : 'Backend switch failed.';
+        _switchError = reason;
+        if (_relayRow(kind, ev) case final note?) _entries.add(note);
+      case 'available_commands':
+        _applyAvailableCommands(ev['commands']);
       case 'claude_models':
-        final found = ModelCatalog.parse(ev['models']);
+        final found = ModelCatalog.parse(
+          ev['models'],
+          backend: _backendInfo.backend,
+        );
         if (found != null) {
           _catalog = found;
-          reportModelCatalog(found, host: hostKey);
+          reportModelCatalog(
+            found,
+            host: hostKey,
+            backend: _backendInfo.backend,
+          );
         }
       case 'claude_applied':
         _onApplied(ev);
@@ -2338,12 +3320,40 @@ class AgentChat extends ChangeNotifier {
         final note = _relayRow(kind, ev);
         if (note == null) break;
         _claudeVersion = BackgroundTask.text(ev['version'], 60);
-        _entries.add(note);
+        _placeReloadNote(note);
       case 'restore':
         _restore(ev);
       case 'rules_kept':
         if (_relayRow(kind, ev) case final note?) _entries.add(note);
         _ruleKept(ev);
+      case 'auto_allowed':
+        if (_relayRow(kind, ev) case final note?) _entries.add(note);
+    }
+  }
+
+  /// Clears backend-specific runtime state when the active backend changes
+  /// mid-conversation (#1399) and applies [next].
+  void _resetBackendState(BackendInfo next) {
+    _backendInfo = next;
+    _catalog = null;
+    _modelId = null;
+    _modelAlias = null;
+    _effort = null;
+    _appliedEffort = null;
+    _recommendedEffort = null;
+    _ultracode = null;
+    _ultracodeAsk = null;
+    _quota = null;
+    _context = null;
+    _slashCommands = null;
+    _wakeAsk = null;
+    _commandsLoading = false;
+    _slashCommandsError = null;
+    _limit = null;
+    _limitAsked = false;
+    _restartWaiting = null;
+    if (_permission != null && !next.modes.contains(_permission)) {
+      _permission = next.modes.isNotEmpty ? next.modes.first : null;
     }
   }
 
@@ -2353,7 +3363,10 @@ class AgentChat extends ChangeNotifier {
     final level = ev['recommended'];
     _recommendedEffort = ChatEffort.known(level is String ? level : null);
     final on = ev['ultracode'] == true;
-    _ultracode = ev['ultracode_available'] == true ? on : null;
+    _ultracode =
+        _backendInfo.supportsUltracode && ev['ultracode_available'] == true
+        ? on
+        : null;
     final asked = _ultracodeAsk;
     if (asked == null || ev['request_id'] != asked.$1) return;
     _ultracodeAsk = null;
@@ -2392,6 +3405,11 @@ class AgentChat extends ChangeNotifier {
     _dbAsks[id]
       ?..answered = true
       ..cancelled = cancelled;
+    final busAsk = _busAsks[id];
+    if (busAsk != null && !busAsk.answered) {
+      busAsk.answered = true;
+      busAsk.delivered = ev['allow'] == true && !cancelled;
+    }
     final p = _permissions[id];
     if (p != null && p.pending) {
       p.state = cancelled
@@ -2539,7 +3557,8 @@ class AgentChat extends ChangeNotifier {
     (e) =>
         e is ChatPermissionRequest && e.pending ||
         e is ChatQuestion && e.ask.open && e.ask.requestId != null ||
-        e is ChatDbRequest && !e.answered,
+        e is ChatDbRequest && !e.answered ||
+        e is ChatBusAsk && !e.answered,
   );
 
   /// What still waits for an answer.
@@ -2645,6 +3664,7 @@ class AgentChat extends ChangeNotifier {
     _historyUuids.addAll([for (final l in page.lines) _lineUuid(l)]);
     _historyUuids.remove('');
     _placeRows();
+    _pruneReloadWaiters();
     if (moreBefore) unawaited(_loadEarlier());
   }
 
@@ -2760,19 +3780,41 @@ class AgentChat extends ChangeNotifier {
     }
   }
 
-  final Set<ChatHole> _filling = {};
+  final Map<ChatHole, Future<bool>> _filling = {};
 
   /// Reads into [hole] the page after what is above it ([down]), or before
-  /// what is below it.
-  Future<void> fillHole(ChatHole hole, {required bool down}) async {
+  /// what is below it; one already being read is waited for. False where it
+  /// could not be read, or the chat is gone.
+  Future<bool> fillHole(ChatHole hole, {required bool down}) {
+    if (_disposed) return Future.value(false);
+    if (_filling[hole] case final reading?) return reading;
     final read = pages;
     final sid = sessionId;
-    if (read == null || sid == null || !_filling.add(hole)) return;
+    if (read == null || sid == null) return Future.value(false);
+    if (!_entries.contains(hole)) return Future.value(true);
+    final reading = _filling[hole] = _readHole(
+      read,
+      sid,
+      hole,
+      down: down,
+    ).whenComplete(() {
+      _filling.remove(hole);
+    });
+    return reading;
+  }
+
+  Future<bool> _readHole(
+    AgentHistoryPages read,
+    String sid,
+    ChatHole hole, {
+    required bool down,
+  }) async {
     try {
       final page = down
           ? await read.after(sid, hole.afterId)
           : await read.before(sid, hole.beforeId);
-      if (_disposed || !_entries.contains(hole) || _renumbered(page)) return;
+      if (_disposed) return false;
+      if (!_entries.contains(hole) || _renumbered(page)) return true;
       final from = math.max(page.at, hole.from);
       final to = math.min(page.end, hole.to);
       if (to <= from) {
@@ -2795,10 +3837,10 @@ class AgentChat extends ChangeNotifier {
       }
       _placeRows();
       notifyListeners();
+      return true;
     } catch (e) {
       appLog.add('agent chat $tab: missing turns not read (${e.runtimeType})');
-    } finally {
-      _filling.remove(hole);
+      return false;
     }
   }
 
@@ -2896,6 +3938,7 @@ class AgentChat extends ChangeNotifier {
     _asks.clear();
     _askHints.clear();
     _uuids.clear();
+    _retryCalls.clear();
     _ids.clear();
     _blocks.clear();
     _queued.clear();
@@ -2905,6 +3948,10 @@ class AgentChat extends ChangeNotifier {
     _noticed.clear();
     _noteTasks.clear();
     _rows.clear();
+    _reloadNote = null;
+    _restoreWaiting.clear();
+    _pastReloadNotes.clear();
+    _pastRestoreWaiting.clear();
     _subRuns.clear();
     _dbAsks.clear();
     _stateEntries.clear();
@@ -2918,6 +3965,9 @@ class AgentChat extends ChangeNotifier {
     _limit = _limitStopped = null;
     _limitRelay = _limitAsked = _dead = false;
     _limitTaken = -1;
+    _outbox = const [];
+    _outboxSendingId = null;
+    _relayOutbox = false;
     _historyDone = true;
     _historyEntries = null;
     _historyPage = null;
@@ -2926,6 +3976,7 @@ class AgentChat extends ChangeNotifier {
     _costUsd = null;
     _tokensIn = _tokensOut = null;
     _catalog = null;
+    _backendInfo = BackendInfo.defaultsFor(_initialBackend);
     _appliedEffort = _recommendedEffort = null;
     _ultracode = _ultracodeAsk = null;
     _link = AgentLink.connecting;
@@ -2943,6 +3994,10 @@ class AgentChat extends ChangeNotifier {
   /// What the relay says is still true of the part of its log it left out.
   void _applyState(Map<String, dynamic> ev) {
     _rows.clear();
+    _reloadNote = null;
+    _restoreWaiting.clear();
+    _pastReloadNotes.clear();
+    _pastRestoreWaiting.clear();
     Map<String, dynamic>? map(Object? v) =>
         v is Map<String, dynamic> ? v : null;
     List<Map<String, dynamic>> list(Object? v) => [
@@ -2966,6 +4021,8 @@ class AgentChat extends ChangeNotifier {
     if (status != null) _stats(status);
     final rate = map(ev['rate']);
     if (rate != null) _stats(rate);
+    final outbox = map(ev['outbox']);
+    if (outbox != null) _applyOutbox(outbox);
     // Changes the relay was told of since Claude last said how things stand.
     final settings = map(ev['settings']);
     if (settings != null) {
@@ -2984,7 +4041,7 @@ class AgentChat extends ChangeNotifier {
         'modelUsage': {
           '': {'contextWindow': usage['window']},
         },
-      });
+      }, fromState: true);
     }
     for (final e in list(ev['bg'])) {
       if (e['type'] == 'end_all') {
@@ -3017,7 +4074,10 @@ class AgentChat extends ChangeNotifier {
     final restart = map(ev['restart']);
     if (restart != null) _restartWaiting = _deferred(restart);
     final rows = ev['rows'];
-    if (rows is List) rows.whereType<Map<String, dynamic>>().forEach(_pastRow);
+    if (rows is List) {
+      rows.whereType<Map<String, dynamic>>().forEach(_pastRow);
+      _sortPastRows();
+    }
     // The asks that wait, and the messages said while a turn ran that are not
     // read yet, as they came.
     for (final item in list(ev['open'])) {
@@ -3040,6 +4100,10 @@ class AgentChat extends ChangeNotifier {
       if (item['queued'] == true) {
         _lifecycle({'command_uuid': id, 'state': 'queued'});
       }
+    }
+    final availableCommands = map(ev['available_commands']);
+    if (availableCommands != null) {
+      _applyAvailableCommands(availableCommands['commands']);
     }
     // The message and the init above name a model each: the later of them.
     final model = ev['model'];
@@ -3146,6 +4210,7 @@ class AgentChat extends ChangeNotifier {
     for (final run in runs) {
       if (run.isSubAgentCall) _registerCall(run);
     }
+    _pruneReloadWaiters();
   }
 
   /// The entries of transcript [lines], what is on show left as it is. [onto]
@@ -3241,6 +4306,13 @@ class AgentChat extends ChangeNotifier {
         n++;
       }
     }
+    final retryOf = ev['jeansh_retry_of'];
+    if (retryOf is String && retryOf.isNotEmpty) {
+      for (var i = before; i < _entries.length; i++) {
+        final e = _entries[i];
+        if (e is ChatSaid && e.mine) _retryCalls[e] = retryOf;
+      }
+    }
   }
 
   /// What Claude's own events say of the session, for the composer's chips:
@@ -3252,10 +4324,70 @@ class AgentChat extends ChangeNotifier {
   ChatPermission? get permission => _permission;
   ChatPermission? _permission;
 
-  /// The slash commands this session's own init event listed, for the box's
-  /// menu: null until it has.
+  /// The slash commands this session's own init event or host listing
+  /// provided, for the box's menu: null until known.
   List<SlashCommand>? get slashCommands => _slashCommands;
   List<SlashCommand>? _slashCommands;
+
+  /// Error from the last wake / slash-command fetch, if any.
+  String? get slashCommandsError => _slashCommandsError;
+  String? _slashCommandsError;
+
+  String? _wakeAsk;
+  bool _commandsLoading = false;
+
+  /// Whether slash commands are currently being loaded from the host.
+  bool get loadingSlashCommands => _commandsLoading;
+
+  /// Ensures slash commands are loaded from the host. When [slashCommands] is
+  /// not yet populated (or [refresh] is true), sends `jeansh_wake` so a
+  /// sleeping agent wakes, emits its command list, and sleeps again after
+  /// `--idle` if no prompt is sent.
+  bool requestSlashCommands({bool refresh = false}) {
+    if (!refresh && _slashCommands != null) return true;
+    if (_commandsLoading && _wakeAsk != null) return true;
+    if (_dead) {
+      _commandsLoading = false;
+      _slashCommandsError = 'The agent has exited.';
+      notifyListeners();
+      return false;
+    }
+    if (!canChange) {
+      _commandsLoading = false;
+      _slashCommandsError = 'Not attached to the agent yet.';
+      notifyListeners();
+      return false;
+    }
+    final rid = 'jeansh-$device-wake-${++_changeCount}';
+    final sent = _write({
+      'type': 'jeansh_wake',
+      'request_id': rid,
+      if (refresh) 'refresh': true,
+    });
+    if (!sent) {
+      _commandsLoading = false;
+      _slashCommandsError = 'Not attached to the agent yet.';
+      notifyListeners();
+      return false;
+    }
+    _wakeAsk = rid;
+    _commandsLoading = true;
+    _slashCommandsError = null;
+    notifyListeners();
+    return true;
+  }
+
+  void _applyAvailableCommands(Object? raw) {
+    final parsed = SlashCommand.fromAvailableCommands(
+      raw,
+      backend: _backendInfo.backend,
+    );
+    if (parsed == null) return;
+    _slashCommands = parsed;
+    _wakeAsk = null;
+    _commandsLoading = false;
+    _slashCommandsError = null;
+  }
 
   double? get costUsd => _costUsd;
   double? _costUsd;
@@ -3266,7 +4398,7 @@ class AgentChat extends ChangeNotifier {
   ChatQuota? get quota => _quota;
   ChatQuota? _quota;
 
-  void _stats(Map<String, dynamic> ev) {
+  void _stats(Map<String, dynamic> ev, {bool fromState = false}) {
     switch (ev['type']) {
       case 'system' when ev['subtype'] == 'init' || ev['subtype'] == 'status':
         final cwd = ev['cwd'];
@@ -3276,7 +4408,13 @@ class AgentChat extends ChangeNotifier {
         _permission =
             ChatPermission.reported(ev['permissionMode']) ?? _permission;
         if (ev['subtype'] == 'init') {
-          _slashCommands = SlashCommand.fromInit(ev) ?? _slashCommands;
+          final initCommands = SlashCommand.fromInit(ev);
+          if (initCommands != null) {
+            _slashCommands = SlashCommand.merge(_slashCommands, initCommands);
+            _wakeAsk = null;
+            _commandsLoading = false;
+            _slashCommandsError = null;
+          }
           final can = ev['capabilities'];
           if (can is List) {
             _claudeSendNow = can.contains('interrupt_send_now_v1');
@@ -3347,6 +4485,7 @@ class AgentChat extends ChangeNotifier {
           _costUsd = cost.toDouble();
         }
         final usage = ev['usage'];
+        var resultTokens = 0;
         if (usage is Map) {
           int count(String key) {
             final value = usage[key];
@@ -3358,26 +4497,48 @@ class AgentChat extends ChangeNotifier {
               count('cache_creation_input_tokens') +
               count('cache_read_input_tokens');
           final output = count('output_tokens');
-          if (input + output > 0) {
+          resultTokens = input + output;
+          if (resultTokens > 0) {
             _tokensIn = (_tokensIn ?? 0) + input;
             _tokensOut = (_tokensOut ?? 0) + output;
           }
         }
         final usages = ev['modelUsage'];
-        final window = usages is Map
-            ? usages.values
-                  .whereType<Map>()
-                  .map((u) => u['contextWindow'])
-                  .whereType<int>()
-                  .firstOrNull
-            : null;
+        int? window;
+        String? usageModel;
+        if (usages is Map) {
+          for (final entry in usages.entries) {
+            final u = entry.value;
+            if (u is Map && u['contextWindow'] is int) {
+              final w = u['contextWindow'] as int;
+              if (w > 0) {
+                window = w;
+                if (entry.key is String && (entry.key as String).isNotEmpty) {
+                  usageModel = entry.key as String;
+                }
+                break;
+              }
+            }
+          }
+        }
         final c = _context;
-        if (window != null && window > 0 && c != null) {
-          _context = ChatContext(
-            tokens: c.tokens,
-            model: c.model,
-            reportedWindow: window,
-          );
+        if (c != null) {
+          if (window != null && window > 0) {
+            _context = ChatContext(
+              tokens: c.tokens,
+              model: c.model ?? usageModel ?? _modelId,
+              reportedWindow: window,
+            );
+          }
+        } else if (!fromState && resultTokens > 0) {
+          final model = usageModel ?? _modelId;
+          if (!(model?.startsWith('<') ?? false)) {
+            _context = ChatContext(
+              tokens: resultTokens,
+              model: model,
+              reportedWindow: window,
+            );
+          }
         }
     }
   }
@@ -3411,11 +4572,24 @@ class AgentChat extends ChangeNotifier {
         // Every turn opens with init, also one Claude starts by itself when a
         // background task ends.
         if (!transcript && ev['subtype'] == 'init') _working = true;
+        if (ev['subtype'] == 'permission_denied') {
+          final id = ev['tool_use_id'];
+          if (id is String) {
+            _cliDeniedCalls.add(id);
+            final run = _tools[id];
+            if (run != null && run.failed) {
+              run.denied = true;
+              _justRefused.remove(run);
+              _turnTextDenied.remove(run);
+            }
+          }
+        }
         if (ev['subtype'] == 'task_notification') {
           final id = ev['task_id'];
           if (id is String) _note(_bg.byId(id));
         }
       case 'result':
+        _reconcileDenials(ev);
         // The turn that ran a retry's words is over: one that did not wait
         // for a later turn reached Claude.
         _retries.removeWhere(
@@ -3544,6 +4718,31 @@ class AgentChat extends ChangeNotifier {
     return true;
   }
 
+  void _placeReloadNote(ChatNotice note) {
+    _pruneReloadWaiters();
+    if (_restoreWaiting.isNotEmpty) {
+      final card = _restoreWaiting.removeAt(0);
+      final idx = _entries.indexOf(card);
+      _timeOf[note] ??= _timeOf[card] ?? _eventAt;
+      _ids[note] ??= 's:$_eventSeq:0';
+      _entries.insert(idx, note);
+      _insertedReload = true;
+      _reloadNote = null;
+      return;
+    }
+    _entries.add(note);
+    _reloadNote = note;
+  }
+
+  void _pruneReloadWaiters() {
+    _restoreWaiting.removeWhere((r) => !_entries.contains(r));
+    _pastReloadNotes.removeWhere((n) => !_entries.contains(n));
+    _pastRestoreWaiting.removeWhere((r) => !_entries.contains(r));
+    if (_reloadNote != null && !_entries.contains(_reloadNote)) {
+      _reloadNote = null;
+    }
+  }
+
   /// The card for what a reload stopped, updated in place. A [past] one, read
   /// long after, leaves what claude was asked to the transcript.
   void _restore(Map<String, dynamic> ev, {bool past = false}) {
@@ -3551,7 +4750,16 @@ class AgentChat extends ChangeNotifier {
     if (id is! String || items is! List) return;
     var card = _entries.whereType<ChatRestore>().where((c) => c.id == id);
     final r = card.isEmpty ? ChatRestore(id) : card.first;
-    if (card.isEmpty) _entries.add(r);
+    if (card.isEmpty) {
+      _entries.add(r);
+      if (!past) {
+        if (_reloadNote != null) {
+          _reloadNote = null;
+        } else {
+          _restoreWaiting.add(r);
+        }
+      }
+    }
     final phase = ev['phase'];
     r.phase = phase is String ? phase : 'done';
     final left = ev['left_ms'];
@@ -3687,7 +4895,8 @@ class AgentChat extends ChangeNotifier {
         case 'tool_result':
           final id = block['tool_use_id'];
           if (id is! String) continue;
-          final result = _resultText(block['content']);
+          final raw = toolResultRawText(block['content']);
+          final result = truncateToolResult(raw);
           final run = _tools[id];
           if (run != null) {
             final first = !run.done;
@@ -3699,13 +4908,28 @@ class AgentChat extends ChangeNotifier {
               ..rawResult = result
               ..result = outcome.text
               ..pictures = toolResultPictures(block['content'])
-              ..skipped = outcome.skipped;
+              ..skipped = outcome.skipped
+              ..dbResult = parseDbToolResult(
+                run.name,
+                raw,
+                failed: outcome.failed,
+                skipped: outcome.skipped,
+              );
+            final metaDenied = toolResultMetaDenied(ev, id);
+            final localDenied = _deniedCalls.contains(id);
+            final cliDenied = _cliDeniedCalls.contains(id);
             run.failed = outcome.failed;
             run.denied =
                 run.failed &&
-                (_deniedCalls.contains(id) || looksDenied(result));
-            if (run.denied && !_deniedCalls.contains(id)) {
+                (localDenied ||
+                    cliDenied ||
+                    (metaDenied ?? looksDenied(result)));
+            if (run.denied &&
+                !localDenied &&
+                !cliDenied &&
+                metaDenied != true) {
               _justRefused.add(run);
+              _turnTextDenied.add(run);
             }
             if (first && !transcript) _toldSubAgent(run);
             // The next init says where the shell is now; until then a call
@@ -3739,9 +4963,10 @@ class AgentChat extends ChangeNotifier {
   /// was passed on; its transcript says later where it was read. A page of the
   /// transcript is out of that order.
   void _toldSubAgent(ChatToolRun run) {
-    final message = run.input['message'];
-    final to = run.input['to'];
-    if (run.name != 'SendMessage' ||
+    final isAgy = run.name == 'send_message';
+    final to = isAgy ? run.input['Recipient'] : run.input['to'];
+    final message = isAgy ? run.input['Message'] : run.input['message'];
+    if ((!isAgy && run.name != 'SendMessage') ||
         to is! String ||
         message is! String ||
         run.failed ||
@@ -3777,12 +5002,50 @@ class AgentChat extends ChangeNotifier {
   /// spoke: a stopped turn's results read like a refusal and are none.
   final List<ChatToolRun> _justRefused = [];
 
+  /// Calls in the current turn marked refused by their result's words alone
+  /// (no local deny, no `system/permission_denied`, no `tool_result_meta`
+  /// reject). Reconciled against `result.permission_denials` at turn end so
+  /// older CLIs without `tool_result_meta` cannot turn spoofed command output
+  /// into a refusal row.
+  final List<ChatToolRun> _turnTextDenied = [];
+
+  /// Uses the turn result's authoritative `permission_denials` list (when
+  /// present) to confirm genuine denials and clear false positives guessed
+  /// from tool output text alone.
+  void _reconcileDenials(Map<String, dynamic> ev) {
+    final raw = ev['permission_denials'];
+    if (raw is List) {
+      final deniedIds = <String>{
+        for (final item in raw)
+          if (item is Map && item['tool_use_id'] is String)
+            item['tool_use_id'] as String,
+      };
+      for (final id in deniedIds) {
+        _cliDeniedCalls.add(id);
+        final run = _tools[id];
+        if (run != null && run.failed && !run.denied) {
+          run.denied = true;
+          _justRefused.remove(run);
+        }
+      }
+      for (final run in _turnTextDenied) {
+        if (!deniedIds.contains(run.id) &&
+            !_deniedCalls.contains(run.id) &&
+            !_cliDeniedCalls.contains(run.id)) {
+          run.denied = false;
+        }
+      }
+    }
+    _turnTextDenied.clear();
+  }
+
   /// Claude Code's line after a stopped turn's results: nothing there was
   /// refused, so nothing there is offered a retry.
   void _notRefused(String text) {
     if (!text.startsWith(_interruptMark)) return;
     for (final run in _justRefused) {
       run.denied = false;
+      _turnTextDenied.remove(run);
     }
     _justRefused.clear();
   }
@@ -3818,8 +5081,6 @@ class AgentChat extends ChangeNotifier {
     return false;
   }
 
-  static String _resultText(Object? content) => toolResultText(content);
-
   void _controlRequest(Map<String, dynamic> ev, {bool past = false}) {
     final id = ev['request_id'];
     final request = ev['request'];
@@ -3847,7 +5108,12 @@ class AgentChat extends ChangeNotifier {
         return;
       }
     }
-    if (_permissions.containsKey(id)) return;
+    final existing = _permissions[id];
+    if (existing != null &&
+        existing.pending &&
+        (callId == null || existing.toolUseId == callId)) {
+      return;
+    }
     final name = tool is String && tool.isNotEmpty ? _clean(tool) : 'a tool';
     final card = ChatPermissionRequest(
       requestId: id,

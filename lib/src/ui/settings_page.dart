@@ -46,6 +46,7 @@ import 'settings_hooks.dart';
 import 'settings_limit.dart';
 import 'settings_index.dart';
 import 'settings_profiles.dart';
+import 'settings_providers.dart';
 import 'settings_rows.dart';
 import 'dictation_ui.dart';
 import 'termul/tui_layout_card.dart';
@@ -59,6 +60,7 @@ import 'text_size.dart';
 import 'tmux_panes.dart';
 import 'toast.dart';
 import 'tui.dart';
+import 'v2/daemon_settings.dart';
 
 /// Where a Nerd Font glyph comes from, whichever font is picked.
 ///
@@ -3738,8 +3740,13 @@ class _NewAgentsSection extends StatelessWidget {
             ),
           ),
           const SettingAnchor(id: 'agents.limit', child: LimitPerHost()),
+          const SettingAnchor(
+            id: 'agents.providers',
+            child: ProvidersPerHost(),
+          ),
           const SettingAnchor(id: 'agents.notify', child: _NotifyNeedsYouRow()),
           const SettingAnchor(id: 'agents.hooks', child: HooksPerHost()),
+          const SettingAnchor(id: 'agents.daemon', child: DaemonPerHost()),
         ],
       );
     },

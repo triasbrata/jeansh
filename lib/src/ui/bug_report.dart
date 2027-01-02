@@ -237,34 +237,27 @@ class _BugReportDialogState extends State<_BugReportDialog> {
     Navigator.of(context).pop();
   }
 
-  Widget _preview(TermulPalette p, Key key, String heading, String text) =>
-      Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          TuiText(heading, tone: TuiTextTone.muted, size: 11),
-          const SizedBox(height: 6),
-          Container(
-            constraints: const BoxConstraints(maxHeight: 180),
-            padding: const EdgeInsets.all(12),
-            decoration: BoxDecoration(
-              color: p.bg,
-              border: Border.all(color: p.border),
-            ),
-            child: SingleChildScrollView(
-              child: SelectableText(
-                text,
-                key: key,
-                style: TextStyle(
-                  fontFamily: TermulFonts.mono,
-                  fontSize: 11,
-                  color: p.text,
-                  height: 1.4,
-                ),
-              ),
-            ),
-          ),
-        ],
-      );
+  Widget _preview(
+    TermulPalette p,
+    Key? key,
+    String? heading,
+    String text, {
+    double fontSize = 11,
+  }) => TuiBlock(
+    label: heading,
+    color: p.bg,
+    edge: p.border,
+    child: ConstrainedBox(
+      constraints: const BoxConstraints(maxHeight: 156),
+      child: SingleChildScrollView(
+        child: SelectableText(
+          text,
+          key: key,
+          style: TuiText.styleOf(context, size: fontSize, code: true),
+        ),
+      ),
+    ),
+  );
 
   /// What the app did, for the developer: its own switch, the id it will be
   /// found by, and the exact text, which is also what is sent.
@@ -305,35 +298,19 @@ class _BugReportDialogState extends State<_BugReportDialog> {
         size: 11,
       ),
       if (_attach) ...[
-        GestureDetector(
-          onTap: () => setState(() => _showLog = !_showLog),
-          child: TuiText(
-            _showLog ? "Hide what's attached" : "Show what's attached",
-            tone: TuiTextTone.muted,
-            size: 11,
+        Align(
+          alignment: Alignment.centerLeft,
+          child: TuiButton(
+            label: _showLog ? "Hide what's attached" : "Show what's attached",
+            logName: _showLog ? "Hide what's attached" : "Show what's attached",
+            variant: TuiButtonVariant.link,
+            size: TuiButtonSize.small,
+            onPressed: () => setState(() => _showLog = !_showLog),
           ),
         ),
         if (_showLog) ...[
           const SizedBox(height: 6),
-          Container(
-            constraints: const BoxConstraints(maxHeight: 180),
-            padding: const EdgeInsets.all(12),
-            decoration: BoxDecoration(
-              color: p.bg,
-              border: Border.all(color: p.border),
-            ),
-            child: SingleChildScrollView(
-              child: SelectableText(
-                log.isEmpty ? '(empty)' : log,
-                style: TextStyle(
-                  fontFamily: TermulFonts.mono,
-                  fontSize: 10,
-                  color: p.text,
-                  height: 1.4,
-                ),
-              ),
-            ),
-          ),
+          _preview(p, null, null, log.isEmpty ? '(empty)' : log, fontSize: 10),
         ],
       ],
     ];
@@ -348,12 +325,14 @@ class _BugReportDialogState extends State<_BugReportDialog> {
       maxWidth: 460,
       actions: [
         TuiButton(
-          label: 'Cancel', logName: 'Cancel',
+          label: 'Cancel',
+          logName: 'Cancel',
           variant: TuiButtonVariant.secondary,
           onPressed: _sending ? null : () => Navigator.of(context).pop(),
         ),
         TuiButton(
-          label: 'Under my name', logName: 'Under my name',
+          label: 'Under my name',
+          logName: 'Under my name',
           variant: TuiButtonVariant.secondary,
           onPressed: ready ? _openGitHub : null,
         ),

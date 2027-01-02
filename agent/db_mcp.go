@@ -6,6 +6,7 @@ package main
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -20,7 +21,7 @@ const dbServerName = "jeansh-db"
 const dbInstructions = "Databases the user saved in their " + appName + " app, reached through the app: " +
 	"their credentials never come here. Call list_connections first. Reads may wait for the user's approval, " +
 	"and a write always does. At most 200 rows come back, long values are cut and sensitive columns are masked. " +
-	"Results you read are sent to Anthropic like the rest of the conversation. " +
+	"Results you read are sent to the model like the rest of the conversation. " +
 	"If a tool says " + appName + " is not connected, tell the user to open this workspace in the " + appName + " app."
 
 func dbTools() []map[string]any {
@@ -82,8 +83,14 @@ func (s *mcpServer) handle(line []byte) {
 	if json.Unmarshal(line, &m) != nil || m.Method == "" {
 		return
 	}
+	trimmedID := bytes.TrimSpace(m.ID)
+	hasID := len(trimmedID) > 0 && !bytes.Equal(trimmedID, []byte("null"))
+
 	switch m.Method {
 	case "initialize":
+		if !hasID {
+			return
+		}
 		var p struct {
 			ProtocolVersion string `json:"protocolVersion"`
 		}
@@ -94,10 +101,17 @@ func (s *mcpServer) handle(line []byte) {
 		s.reply(m.ID, map[string]any{"protocolVersion": p.ProtocolVersion, "capabilities": map[string]any{"tools": map[string]any{}},
 			"serverInfo": map[string]any{"name": dbServerName, "version": Version}, "instructions": dbInstructions})
 	case "ping":
-		s.reply(m.ID, map[string]any{})
+		if hasID {
+			s.reply(m.ID, map[string]any{})
+		}
 	case "tools/list":
-		s.reply(m.ID, map[string]any{"tools": dbTools()})
+		if hasID {
+			s.reply(m.ID, map[string]any{"tools": dbTools()})
+		}
 	case "tools/call":
+		if !hasID {
+			return
+		}
 		var p mcpCall
 		if json.Unmarshal(m.Params, &p) != nil {
 			s.send(map[string]any{"id": m.ID, "error": map[string]any{"code": -32602, "message": "bad arguments"}})
@@ -128,8 +142,8 @@ func (s *mcpServer) handle(line []byte) {
 		}
 		s.mu.Unlock()
 	default:
-		if len(m.ID) > 0 {
-			s.send(map[string]any{"id": m.ID, "error": map[string]any{"code": -32601, "message": "unknown method"}})
+		if hasID {
+			s.send(map[string]any{"id": m.ID, "error": map[string]any{"code": -32601, "message": "Method not found"}})
 		}
 	}
 }
@@ -223,4 +237,66 @@ func dbMCPFile(dir, ws, tab string) (string, error) {
 		"type": "stdio", "command": exe, "args": []string{"mcp-db", "--ws", ws, "--tab", tab}}}})
 	path := dir + string(os.PathSeparator) + "mcp.json"
 	return path, writeFileAtomic(path, b)
+}
+
+// agentMCPFile writes the agent's per-tab stdio MCP config (`jeansh-db`,
+// `wren-history`, and `wren-bus`) to dir/mcp.json and returns its path along
+// with the `--allowedTools` entries to pre-allow on ClaudeBackend.
+func agentMCPFile(dir, ws, tab string) (string, []string, error) {
+	exe, ok := selfAgentExe()
+	if !ok {
+		return "", nil, nil
+	}
+	return agentMCPFileForExe(exe, dir, ws, tab)
+}
+
+func agentMCPFileForExe(exe, dir, ws, tab string) (string, []string, error) {
+	if exe == "" || dir == "" || !validID(ws) || !validID(tab) {
+		return "", nil, nil
+	}
+	servers := map[string]any{}
+	var allowed []string
+	if os.Getenv("JEANSH_AGENT_DB") != "off" {
+		servers[dbServerName] = map[string]any{
+			"type":    "stdio",
+			"command": exe,
+			"args":    []string{"mcp-db", "--ws", ws, "--tab", tab},
+		}
+		allowed = append(allowed, "mcp__"+dbServerName)
+	}
+	if os.Getenv("JEANSH_AGENT_HISTORY_MCP") != "off" {
+		servers[historyServerName] = map[string]any{
+			"type":    "stdio",
+			"command": exe,
+			"args":    []string{"mcp-history", "--ws", ws, "--tab", tab},
+		}
+		allowed = append(allowed, "mcp__"+historyServerName)
+	}
+	if os.Getenv("JEANSH_AGENT_BUS_MCP") != "off" {
+		if st, err := ensureBusState(ws, tab); err == nil {
+			env := map[string]string{"WREN_BUS_TOKEN": st.Token}
+			if sock := os.Getenv("JEANSH_BUS_SOCK"); sock != "" {
+				env["JEANSH_BUS_SOCK"] = sock
+			}
+			servers[busServerName] = map[string]any{
+				"type":    "stdio",
+				"command": exe,
+				"args":    []string{"mcp-bus", "--ws", ws, "--tab", tab},
+				"env":     env,
+			}
+			allowed = append(allowed, "mcp__"+busServerName)
+		}
+	}
+	if len(servers) == 0 {
+		return "", nil, nil
+	}
+	b, err := json.Marshal(map[string]any{"mcpServers": servers})
+	if err != nil {
+		return "", nil, err
+	}
+	path := dir + string(os.PathSeparator) + "mcp.json"
+	if err := writeFileAtomic(path, b); err != nil {
+		return "", nil, err
+	}
+	return path, allowed, nil
 }

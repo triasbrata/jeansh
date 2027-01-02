@@ -9,6 +9,7 @@ import 'package:xterm2/xterm.dart' show Terminal;
 
 import '../agent/agent_permission_rules.dart' show AllowScope;
 import '../app_name.dart';
+import '../db/ai/db_result.dart';
 import '../session/terminal_session.dart';
 import '../session/tmux.dart';
 import 'chat_ask.dart';
@@ -180,9 +181,14 @@ class ChatToolRun extends ChatEntry {
   /// was not.
   String? folder;
 
-  /// Whether this call started a sub-agent: Agent, and Task as it was called
-  /// before.
-  bool get isSubAgentCall => name == 'Agent' || name == 'Task';
+  /// Parsed database query result, kept bounded to the card's rows even when
+  /// [result] is truncated for the expanded row.
+  DbAiResult? dbResult;
+
+  /// Whether this call started a sub-agent: Agent, Task (as it was called
+  /// before), or Antigravity's invoke_subagent.
+  bool get isSubAgentCall =>
+      name == 'Agent' || name == 'Task' || name == 'invoke_subagent';
 
   /// False while the tool is still running, which is how the row draws a
   /// spinner rather than a result.
@@ -232,6 +238,35 @@ class ChatToolRun extends ChatEntry {
         final what = _text('summary') ?? _text('message');
         if (to != null || what != null) {
           return [if (to != null) '→ $to', ?what].join(': ');
+        }
+      case 'send_message':
+        final to = _text('Recipient') ?? _text('to');
+        final what = _text('Message') ?? _text('message');
+        if (to != null || what != null) {
+          return [if (to != null) '→ $to', ?what].join(': ');
+        }
+      case 'invoke_subagent':
+        final role = _text('Role') ?? _text('description');
+        final type = _text('TypeName') ?? _text('subagent_type');
+        final prompt = _text('Prompt') ?? _text('prompt');
+        if (role != null || type != null) {
+          return [
+            ?role,
+            if (type != null && type != role) type,
+          ].join(' · ');
+        }
+        if (prompt != null) return prompt;
+      case 'manage_subagents':
+        final action = _text('Action') ?? _text('action');
+        if (action != null) {
+          final rawIds = input['ConversationIds'];
+          final ids = rawIds is List
+              ? rawIds
+                    .whereType<String>()
+                    .where((s) => s.trim().isNotEmpty)
+                    .join(', ')
+              : '';
+          return ids.isEmpty ? action : '$action $ids';
         }
       case 'TaskUpdate':
         final id = _text('taskId');
@@ -283,6 +318,7 @@ class ChatNotice extends ChatEntry {
     this.failed = false,
     this.retry,
     this.reload = false,
+    this.backendSwitch = false,
     this.details,
   });
 
@@ -300,6 +336,9 @@ class ChatNotice extends ChatEntry {
 
   /// It says Claude was reloaded, and is drawn with that mark.
   final bool reload;
+
+  /// It marks a mid-conversation backend switch boundary.
+  final bool backendSwitch;
 }
 
 /// Where the session's conversation was compacted, by `/compact` or by Claude
@@ -555,12 +594,19 @@ class ChatModel {
   /// A value `--model` and `set_model` may be given, else null: an alias this
   /// offers, or a name as plain as the relay's own rule, from the CLI's list.
   /// The only text that ever reaches a command line, where it is quoted too.
-  static String? sendable(String? value) =>
-      value != null && (known(value) != null || _plain.hasMatch(value))
+  /// Non-Claude backends (ACP) allow safe model IDs with `/`, `:`, spaces, or
+  /// parentheses.
+  static String? sendable(String? value, {String backend = 'claude'}) =>
+      value != null &&
+          (known(value) != null ||
+              (backend == 'claude' ? _plain : _plainAcp).hasMatch(value))
       ? value
       : null;
 
   static final _plain = RegExp(r'^[A-Za-z0-9][A-Za-z0-9._\[\]-]{0,63}$');
+  static final _plainAcp = RegExp(
+    r'^[A-Za-z0-9][A-Za-z0-9._\[\]/:() -]{0,127}$',
+  );
 
   /// What the app log says of a model: the id comes from the host, so only a
   /// name this app knows is written, `other` for any other: an alias it
@@ -1018,6 +1064,73 @@ class ChatDbRequest extends ChatEntry {
   bool cancelled = false;
 }
 
+/// An auditable cross-backend Worker Bus peer message (`relay:bus_message`).
+/// Never rendered as a human chat bubble.
+class ChatBusMessage extends ChatEntry {
+  ChatBusMessage({
+    required this.msgId,
+    required this.incoming,
+    required this.fromWs,
+    required this.fromTab,
+    required this.fromName,
+    required this.fromBackend,
+    required this.fromMode,
+    required this.tainted,
+    required this.preview,
+    this.at,
+  });
+
+  final String msgId;
+  final bool incoming;
+  final String fromWs;
+  final String fromTab;
+  final String fromName;
+  final String fromBackend;
+  final String fromMode;
+  final bool tainted;
+  final String preview;
+  final DateTime? at;
+}
+
+/// A held cross-backend Worker Bus message waiting for human Deliver / Deny
+/// approval (`relay:bus_ask`).
+class ChatBusAsk extends ChatEntry {
+  ChatBusAsk({
+    required this.requestId,
+    required this.msgId,
+    required this.fromWs,
+    required this.fromTab,
+    required this.fromName,
+    required this.fromBackend,
+    required this.fromMode,
+    required this.toWs,
+    required this.toTab,
+    required this.toBackend,
+    required this.toMode,
+    required this.tainted,
+    required this.reason,
+    required this.preview,
+  });
+
+  final String requestId;
+  final String msgId;
+  final String fromWs;
+  final String fromTab;
+  final String fromName;
+  final String fromBackend;
+  final String fromMode;
+  final String toWs;
+  final String toTab;
+  final String toBackend;
+  final String toMode;
+  final bool tainted;
+  final String reason;
+  final String preview;
+
+  bool answered = false;
+  bool? delivered;
+}
+
 class ChatPermissionRequest extends ChatEntry {
   ChatPermissionRequest({
     required this.requestId,
@@ -1128,7 +1241,11 @@ enum ChatPermission {
     for (final value in values) {
       if (value.flag == mode) return value;
     }
-    return mode == 'manual' ? manual : null;
+    return switch (mode) {
+      'manual' => manual,
+      'accept-edits' => acceptEdits,
+      _ => null,
+    };
   }
 }
 
@@ -2049,7 +2166,8 @@ class ClaudeChat extends ChangeNotifier {
   /// Tool results read before the part of the transcript holding their
   /// call, by `tool_use_id`: filled in when [loadEarlier] reaches the call,
   /// rather than the call opening to nothing.
-  final Map<String, ({String result, bool failed})> _orphans = {};
+  final Map<String, ({String result, bool failed, DbAiResult? dbResult})>
+  _orphans = {};
 
   /// The questions Claude asked, by the tool call that asked.
   final Map<String, ChatAsk> _asks = {};
@@ -6331,7 +6449,8 @@ class ClaudeChat extends ChangeNotifier {
           if (_orphans.remove(run.id) case final orphan?) {
             run
               ..result = orphan.result
-              ..failed = orphan.failed;
+              ..failed = orphan.failed
+              ..dbResult = run.name == dbQueryTool ? orphan.dbResult : null;
             // Its result was read before it was: a task call takes effect now.
             _noteTaskResult(run.id, orphan.result, orphan.failed);
           } else {
@@ -6357,7 +6476,8 @@ class ClaudeChat extends ChangeNotifier {
       if (block is! Map<String, dynamic>) continue;
       if (block['type'] != 'tool_result') continue;
       final id = block['tool_use_id'];
-      final result = _resultText(block['content']);
+      final raw = _rawResultText(block['content']);
+      final result = _truncateResultText(raw);
       final failed = block['is_error'] == true;
       _noteTaskResult(id, result, failed);
       if (_asks[id] case final ask?) {
@@ -6370,7 +6490,11 @@ class ClaudeChat extends ChangeNotifier {
         // Its call is further back than anything read yet: kept for when
         // [loadEarlier] reaches it.
         if (id is String) {
-          _orphans[id] = (result: result, failed: failed);
+          _orphans[id] = (
+            result: result,
+            failed: failed,
+            dbResult: !failed ? DbAiResult.parse(raw) : null,
+          );
           _orphanAnswers[id] = structured;
         }
         continue;
@@ -6380,7 +6504,13 @@ class ClaudeChat extends ChangeNotifier {
         ..rawResult = result
         ..result = outcome.text
         ..failed = outcome.failed
-        ..skipped = outcome.skipped;
+        ..skipped = outcome.skipped
+        ..dbResult = parseDbToolResult(
+          run.name,
+          raw,
+          failed: outcome.failed,
+          skipped: outcome.skipped,
+        );
       if (run.isSubAgentCall) _wantSubAgents();
       changed = true;
     }
@@ -6947,11 +7077,12 @@ class ClaudeChat extends ChangeNotifier {
   }
 
   /// A result is a string, or the blocks a tool answered with. Either way
-  /// what the row shows is text, cut to [_resultLimit].
-  static String _resultText(Object? content) {
-    final text = switch (content) {
-      final String value => value,
-      final List blocks => blocks
+  /// what the row shows is text, cut to [_resultLimit] after any structured
+  /// database payload is parsed.
+  static String _rawResultText(Object? content) => switch (content) {
+    final String value => value,
+    final List blocks =>
+      blocks
           .whereType<Map<String, dynamic>>()
           .map(
             (block) => switch (block['type']) {
@@ -6961,8 +7092,10 @@ class ClaudeChat extends ChangeNotifier {
             },
           )
           .join('\n'),
-      _ => '',
-    };
+    _ => '',
+  };
+
+  static String _truncateResultText(String text) {
     if (text.length <= _resultLimit) return text;
     final rest = text.length - _resultLimit;
     return '${text.substring(0, _resultLimit)}\n… $rest more characters';

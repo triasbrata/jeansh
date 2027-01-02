@@ -9,6 +9,7 @@ import 'package:sshbox/src/ui/termul/tui_filter_chip.dart';
 import 'package:sshbox/src/ui/termul/tui_menu.dart';
 import 'package:sshbox/src/ui/termul/tui_switch.dart';
 import 'package:sshbox/src/ui/termul/tui_tabs.dart';
+
 import 'log_messages.dart';
 
 /// What the log gained since [mark], without timestamps and levels.
@@ -87,11 +88,19 @@ void main() {
                   selected: false,
                   onSelected: (_) {},
                 ),
-                TuiTabs(tabs: [sessionName, 'Two'], index: 0, onChanged: (_) {}),
+                TuiTabs(
+                  tabs: [sessionName, 'Two'],
+                  index: 0,
+                  onChanged: (_) {},
+                ),
                 TuiMenuButton<int>(
                   entries: const [
                     TuiMenuItem(value: 1, label: hostLabel),
-                    TuiMenuItem(value: 2, label: 'Close tab', logName: 'Close tab'),
+                    TuiMenuItem(
+                      value: 2,
+                      label: 'Close tab',
+                      logName: 'Close tab',
+                    ),
                   ],
                 ),
               ],
@@ -161,6 +170,8 @@ void main() {
         ref: 'refs/heads/$sessionName',
         name: sessionName,
         current: true,
+        committedAt: null,
+        upstream: null,
       ));
       expect(since(mark), [
         'action git stage',

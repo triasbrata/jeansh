@@ -4,6 +4,7 @@ import 'dart:typed_data';
 
 import '../models/os_info.dart';
 import '../session/terminal_session.dart' show CommandChannel;
+import 'workspace.dart';
 
 /// Whether [event], one of Claude's own stream events, says it is not signed
 /// in. Read from the event's structure, never from what the model wrote: an
@@ -41,6 +42,9 @@ const macUnlockCommand =
 
 /// `claude setup-token` prints a long-lived token after the person signs in.
 const tokenCommand = 'claude setup-token';
+
+/// Official interactive Antigravity sign-in command for terminal fallback.
+const agyLoginCommand = 'agy login';
 
 /// Where jeansh-agent reads it from, and the command that stores one: the
 /// token goes in on stdin and is never on a command line. `head -c N` reads
@@ -108,6 +112,30 @@ const macKeychainNote =
 bool startErrorIsClaudeMissing(String reason) =>
     reason.contains('Claude Code is not installed');
 
+/// The relay's reason when it finds no Antigravity (`agy`) on the host.
+bool startErrorIsAgyMissing(String reason) =>
+    reason.contains('Antigravity (agy) is not installed') ||
+    reason.contains('agy is not installed');
+
+/// The relay's reason when the backend CLI is missing on the host.
+bool startErrorIsBackendMissing(
+  String reason, {
+  String backend = AgentBackend.defaultId,
+}) {
+  if (backend == AgentBackend.agy) return startErrorIsAgyMissing(reason);
+  if (AgentBackend.isClaudeFamily(backend)) {
+    return startErrorIsClaudeMissing(reason);
+  }
+  return false;
+}
+
+/// Detects which backend CLI is missing from a relay start error, or null.
+String? missingBackendFromError(String reason) {
+  if (startErrorIsAgyMissing(reason)) return AgentBackend.agy;
+  if (startErrorIsClaudeMissing(reason)) return AgentBackend.claude;
+  return null;
+}
+
 /// The official installers, typed into the project's terminal after a click
 /// that named them: nothing is downloaded or bundled by the app.
 const claudeInstallUnix = 'curl -fsSL https://claude.ai/install.sh | bash';
@@ -136,13 +164,35 @@ String describeClaude(String? path, String? version) {
   return v == null ? '' : 'Claude Code $v';
 }
 
+/// How the card names the backend CLI: path then version, or fallback label.
+String describeBackendCli(
+  String? path,
+  String? version, {
+  String backend = AgentBackend.defaultId,
+}) {
+  if (backend == AgentBackend.agy) {
+    final v = cleanClaudeVersion(version);
+    if (path != null && path.isNotEmpty) return v == null ? path : '$path · $v';
+    return v == null ? '' : 'Antigravity $v';
+  }
+  return describeClaude(path, version);
+}
+
 /// What a login shell of the person's runs `claude --version` as now, over
 /// [open] (an exec channel). Null when it says nothing usable in time.
 Future<String?> currentClaudeVersion(
   Future<CommandChannel> Function(String command) open,
-) async {
+) => currentBackendVersion(open, backend: AgentBackend.claude);
+
+/// What a login shell of the person's runs `<cli> --version` as now, over
+/// [open] (an exec channel). Null when it says nothing usable in time.
+Future<String?> currentBackendVersion(
+  Future<CommandChannel> Function(String command) open, {
+  String backend = AgentBackend.defaultId,
+}) async {
+  final cli = backend == AgentBackend.agy ? 'agy' : 'claude';
   try {
-    final channel = await open('"\$SHELL" -lc \'claude --version\' 2>&1');
+    final channel = await open('"\$SHELL" -lc \'$cli --version\' 2>&1');
     final buffer = StringBuffer();
     final done = Completer<void>();
     final sub = channel.output.listen(

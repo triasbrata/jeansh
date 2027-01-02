@@ -16,9 +16,10 @@ const closedKept = 200
 
 type closedSession struct {
 	Session string `json:"sessionId"`
-	Cwd     string `json:"cwd"`  // the project's folder, as the workspace wrote it
-	Name    string `json:"name"` // the agent's, as it was last called
-	At      int64  `json:"at"`   // unix milliseconds
+	Cwd     string `json:"cwd"`               // the project's folder, as the workspace wrote it
+	Name    string `json:"name"`              // the agent's, as it was last called
+	Backend string `json:"backend,omitempty"` // "claude" or "agy"
+	At      int64  `json:"at"`                // unix milliseconds
 }
 
 func closedPath() string { return filepath.Join(dataRoot(), "closed.json") }
@@ -44,12 +45,12 @@ func noteClosed(old wsDoc, d *wsDoc) error {
 	noted := false
 	for _, p := range old.Projects {
 		for _, t := range p.Tabs {
-			if kept[t.ID] || t.Session == nil || !validSession(*t.Session) {
+			if kept[t.ID] || t.Session == nil || !validAnySession(*t.Session) {
 				continue
 			}
 			sid := *t.Session
 			list = slices.DeleteFunc(list, func(c closedSession) bool { return c.Session == sid })
-			list = append(list, closedSession{sid, p.Path, t.Name, time.Now().UnixMilli()})
+			list = append(list, closedSession{sid, p.Path, t.Name, normalizeBackend(t.Backend), time.Now().UnixMilli()})
 			noted = true
 		}
 	}
@@ -63,7 +64,13 @@ func noteClosed(old wsDoc, d *wsDoc) error {
 // hasTranscript: an agent that was never written to has no conversation to
 // come back to.
 func (c closedSession) hasTranscript() bool {
-	return validSession(c.Session) && findTranscript(searchTab{pPath: c.Cwd, session: c.Session}) != ""
+	if !validAnySession(c.Session) {
+		return false
+	}
+	if findTranscript(searchTab{pPath: c.Cwd, session: c.Session}) != "" {
+		return true
+	}
+	return normalizeBackend(c.Backend) == BackendAgy && findAgyTranscriptBySession(c.Session) != ""
 }
 
 // findClosed is the closed conversation of session, nil with none.

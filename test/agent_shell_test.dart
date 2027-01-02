@@ -655,12 +655,7 @@ void main() {
         utf8.encode(
           '${jsonEncode({
             'seq': 1,
-            'ev': {
-              'type': 'result',
-              'subtype': 'success',
-              'is_error': true,
-              'result': 'Not logged in · Please run /login',
-            },
+            'ev': {'type': 'result', 'subtype': 'success', 'is_error': true, 'result': 'Not logged in · Please run /login'},
           })}\n${jsonEncode({
             'seq': 0,
             'ev': {'relay': 'live', 'upto': 1},
@@ -1460,6 +1455,76 @@ void main() {
       await _end(tester);
     });
 
+    testWidgets('with a sub-agent showing, picking another stopped agent from '
+        'search starts nothing and does not leave the other agent\'s sub-tab', (
+      tester,
+    ) async {
+      final h = _Harness();
+      final sessions = SessionManager();
+      final sub = sessions.openAgent(
+        _host,
+        workspaceId: 'blur',
+        agentTabId: 'media-tests',
+        title: 'tests',
+        chain: ['s1'],
+      );
+      final focus = ValueNotifier<AgentFocus?>(
+        AgentFocus(workspace: 'blur', project: 'media', tab: 'media-tests'),
+      );
+      addTearDown(focus.dispose);
+      final leftSub = <String>[];
+      SharedPreferences.setMockInitialValues({});
+      agentLayout.reset();
+      _size(tester, const Size(1280, 800));
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: jeanshTheme(TermulPalette.paper),
+          home: AgentWorkspaceView(
+            focus: focus,
+            session: h.session,
+            workspaces: h.ws,
+            onClose: () {},
+            recent: h.recent,
+            pollEvery: const Duration(days: 1),
+            subTabs: (open: [sub], shown: sub),
+            onOpenSubTab: (ws, tab, chain, title) {
+              leftSub.add('$ws/$tab');
+              // Mirror AgentCard._follow() waking when a different tab becomes
+              // active via onOpenSubTab before _shown matches it.
+              if (ws != sub.workspaceId || tab != sub.agentTabId) {
+                focus.value = AgentFocus(workspace: ws, tab: tab, wake: true);
+              }
+            },
+            chatFor: (wsId, tab, sid) => h.chats['$wsId/${tab.id}'] = AgentChat(
+              open: (_) => Completer<Never>().future,
+              ws: wsId,
+              tab: tab.id,
+              device: 'test',
+              sessionId: sid,
+              reconnectDelay: const Duration(days: 1),
+            ),
+            tabView: (context, t) => Text(
+              'VIEW ${t.project.name}/${t.tab.name}'
+              '${t.dormant ? ' (not running)' : ''}',
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      final before = h.host.commands.length;
+      final state = tester.state(find.byType(AgentWorkspaceView));
+      (state as dynamic).openAgent('blur', 'media-old', 'u-88');
+      await tester.pumpAndSettle();
+      expect(leftSub, isEmpty);
+      expect(
+        h.host.commands.skip(before).where((c) => c.contains(' start ')),
+        isEmpty,
+      );
+      expect(h.ws.selectedTabId, 'media-old');
+      expect(h.chats.containsKey('blur/media-old'), isFalse);
+      await _end(tester);
+    });
+
     testWidgets('works when nothing inside the window holds the focus, as when '
         'the agent in front stops and its composer goes', (tester) async {
       final h = _Harness();
@@ -1685,6 +1750,7 @@ void main() {
         'SSH terminal',
         'Wake sleeping agents…',
         'Sleep when idle…',
+        'Restart agent',
         'Rename…',
         'Reset to automatic name',
         'Close agent',
@@ -2318,10 +2384,7 @@ void main() {
       h.ws.selectTab('media-tests');
       await settle(tester);
       expect(
-        tester
-            .widget<EditableText>(find.byType(EditableText))
-            .controller
-            .text,
+        tester.widget<EditableText>(find.byType(EditableText)).controller.text,
         'half a thought',
       );
       await end(tester);
@@ -2727,5 +2790,292 @@ void main() {
       expect(find.text("Won't restart"), findsOneWidget);
       await _end(tester);
     });
+  });
+
+  group('restart agent', () {
+    List<Map<String, dynamic>> recordWrites(_Harness h) {
+      final written = <Map<String, dynamic>>[];
+      h.open = (command) async {
+        final out = StreamController<Uint8List>();
+        scheduleMicrotask(() {
+          for (final kind in [
+            {'relay': 'attached', 'protocol': 1},
+            {'relay': 'live', 'upto': 0},
+          ]) {
+            out.add(utf8.encode('${jsonEncode({'seq': 0, 'ev': kind})}\n'));
+          }
+        });
+        return (
+          output: out.stream,
+          write: (Uint8List data) {
+            for (final line in utf8.decode(data).split('\n')) {
+              if (line.isEmpty) continue;
+              written.add(jsonDecode(line) as Map<String, dynamic>);
+            }
+          },
+          close: () {},
+        );
+      };
+      return written;
+    }
+
+    testWidgets('Restart agent appears in the shell menu and tab pill menu and '
+        'sends jeansh_restart for a live running agent', (tester) async {
+      final h = _Harness();
+      h.host.states['blur/media-ui'] = 'running';
+      final written = recordWrites(h);
+      List<(String, VoidCallback)> pillMenu = const [];
+      _size(tester, const Size(400, 900));
+      await tester.pumpWidget(
+        h.app(
+          phoneBar: (pill) {
+            pillMenu = pill.menu;
+            return const SizedBox.shrink();
+          },
+        ),
+      );
+      await tester.pumpAndSettle();
+      h.ws
+        ..selectProject('blur', 'media')
+        ..selectTab('media-ui');
+      await tester.pumpAndSettle();
+
+      expect(
+        pillMenu.map((e) => e.$1),
+        containsAllInOrder(['Rename…', 'Restart agent', 'Reload agent…']),
+      );
+
+      await tester.tap(find.byKey(const ValueKey('agent-header-more')));
+      await tester.pumpAndSettle();
+      final restartItem = find.descendant(
+        of: find.byType(BottomSheet),
+        matching: find.text('Restart agent'),
+      );
+      expect(restartItem, findsOneWidget);
+      expect(
+        tester.getTopLeft(restartItem).dy,
+        greaterThan(
+          tester
+              .getTopLeft(
+                find.descendant(
+                  of: find.byType(BottomSheet),
+                  matching: find.text('Sleep when idle…'),
+                ),
+              )
+              .dy,
+        ),
+      );
+
+      h.host.commands.clear();
+      await tester.tap(restartItem);
+      await tester.pumpAndSettle();
+      expect(written, contains(equals({'type': 'jeansh_restart'})));
+      expect(h.host.commands.where((c) => c.contains(' stop --ws')), isEmpty);
+      await _end(tester);
+    });
+
+    testWidgets('AgentMenuAction.restartAgent restarts a sleeping, stopped, or '
+        'background running agent with --resume across backends', (
+      tester,
+    ) async {
+      final h = _Harness();
+      h.host.files['blur'] = {
+        'v': 2,
+        'id': 'blur',
+        'name': 'blurface',
+        'projects': [
+          {
+            'id': 'svc-auth',
+            'name': 'svc-auth',
+            'path': '/srv/svc-auth',
+            'tabs': [
+              {'id': 'svc-auth-backend', 'name': 'backend', 'session': 'sa'},
+            ],
+          },
+          {
+            'id': 'media',
+            'name': 'media',
+            'path': '/home/me/dev/media',
+            'tabs': [
+              {
+                'id': 'media-ui',
+                'name': 'ui',
+                'session': 'sb',
+                'backend': 'agy',
+              },
+              {
+                'id': 'media-tests',
+                'name': 'tests',
+                'session': 'sc',
+                'backend': 'openai-http:local',
+              },
+              {'id': 'media-old', 'name': 'old', 'session': 'sd'},
+            ],
+          },
+        ],
+        'updated': 'u0',
+        'by': 'x',
+      };
+      h.host.states['blur/media-ui'] = 'sleeping';
+      h.host.states['blur/media-tests'] = 'running';
+      // media-old has no entry in states (stopped / not started).
+      recordWrites(h);
+
+      final focus = ValueNotifier<AgentFocus?>(null);
+      addTearDown(focus.dispose);
+      SharedPreferences.setMockInitialValues({});
+      _size(tester, const Size(1280, 800));
+      await tester.pumpWidget(h.app(focus: focus));
+      await tester.pumpAndSettle();
+
+      // 1. Sleeping agy agent (not currently selected in front).
+      h.host.commands.clear();
+      focus.value = AgentFocus(
+        workspace: 'blur',
+        project: 'media',
+        tab: 'media-ui',
+        action: AgentMenuAction.restartAgent,
+      );
+      await tester.pumpAndSettle();
+      expect(
+        h.host.commands.any(
+          (c) =>
+              c.contains("stop --ws 'blur' --tab 'media-ui'") &&
+              c.contains('--reload'),
+        ),
+        isTrue,
+      );
+      expect(
+        h.host.commands.any(
+          (c) =>
+              c.contains("start --ws 'blur' --tab 'media-ui'") &&
+              c.contains("--resume 'sb'") &&
+              c.contains("--backend 'agy'"),
+        ),
+        isTrue,
+      );
+      expect(h.host.states['blur/media-ui'], 'running');
+
+      // 2. Background running HTTP/API agent (not attached in _chats).
+      h.host.commands.clear();
+      focus.value = AgentFocus(
+        workspace: 'blur',
+        project: 'media',
+        tab: 'media-tests',
+        action: AgentMenuAction.restartAgent,
+      );
+      await tester.pumpAndSettle();
+      expect(
+        h.host.commands.any(
+          (c) =>
+              c.contains("stop --ws 'blur' --tab 'media-tests'") &&
+              c.contains('--reload') &&
+              c.contains('--if-idle'),
+        ),
+        isTrue,
+      );
+      expect(
+        h.host.commands.any(
+          (c) =>
+              c.contains("start --ws 'blur' --tab 'media-tests'") &&
+              c.contains("--resume 'sc'") &&
+              c.contains("--backend 'openai-http:local'"),
+        ),
+        isTrue,
+      );
+
+      // 3. Stopped agent (exited / not started) restarts with --resume.
+      h.host.commands.clear();
+      focus.value = AgentFocus(
+        workspace: 'blur',
+        project: 'media',
+        tab: 'media-old',
+        action: AgentMenuAction.restartAgent,
+      );
+      await tester.pumpAndSettle();
+      expect(
+        h.host.commands.any(
+          (c) =>
+              c.contains("start --ws 'blur' --tab 'media-old'") &&
+              c.contains("--resume 'sd'"),
+        ),
+        isTrue,
+      );
+      expect(h.host.states['blur/media-old'], 'running');
+      await _end(tester);
+    });
+
+    testWidgets(
+      'Restart agent handles disconnected host and restart failure cleanly',
+      (tester) async {
+        // 1. Disconnected host: disabled in menu and shows clear feedback if called.
+        final h = _Harness()..reconnect = () async => true;
+        h.host.states['blur/media-ui'] = 'running';
+        final focus = ValueNotifier<AgentFocus?>(null);
+        addTearDown(focus.dispose);
+        SharedPreferences.setMockInitialValues({});
+        _size(tester, const Size(400, 900));
+        await tester.pumpWidget(h.app(focus: focus));
+        await tester.pumpAndSettle();
+        h.ws
+          ..selectProject('blur', 'media')
+          ..selectTab('media-ui');
+        await tester.pumpAndSettle();
+
+        await tester.tap(find.byKey(const ValueKey('agent-header-more')));
+        await tester.pumpAndSettle();
+        h.host.commands.clear();
+        // Tapping disabled menu item does not dismiss the sheet or restart.
+        await tester.tap(
+          find.descendant(
+            of: find.byType(BottomSheet),
+            matching: find.text('Restart agent'),
+          ),
+        );
+        await tester.pumpAndSettle();
+        expect(find.byType(BottomSheet), findsOneWidget);
+        expect(h.host.commands, isEmpty);
+        await tester.tapAt(const Offset(10, 10));
+        await tester.pumpAndSettle();
+
+        // Triggering via action while disconnected shows clear feedback.
+        focus.value = AgentFocus(
+          workspace: 'blur',
+          project: 'media',
+          tab: 'media-ui',
+          action: AgentMenuAction.restartAgent,
+        );
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 200));
+        expect(
+          find.text('Host is disconnected. Reconnect to restart the agent.'),
+          findsOneWidget,
+        );
+        expect(h.host.commands, isEmpty);
+        await tester.pumpAndSettle(const Duration(seconds: 6));
+        await _end(tester);
+
+        // 2. Restart failure when start fails does not crash or stick the tab.
+        final failing = _Harness();
+        failing.host.states['blur/media-ui'] = 'sleeping';
+        final failFocus = ValueNotifier<AgentFocus?>(null);
+        addTearDown(failFocus.dispose);
+        _size(tester, const Size(1280, 800));
+        await tester.pumpWidget(failing.app(focus: failFocus));
+        await tester.pumpAndSettle();
+        failing.host.failNextStart = 'could not start agent';
+        failFocus.value = AgentFocus(
+          workspace: 'blur',
+          project: 'media',
+          tab: 'media-ui',
+          action: AgentMenuAction.restartAgent,
+        );
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 300));
+        expect(find.text('could not start agent'), findsOneWidget);
+        await tester.pumpAndSettle(const Duration(seconds: 6));
+        await _end(tester);
+      },
+    );
   });
 }

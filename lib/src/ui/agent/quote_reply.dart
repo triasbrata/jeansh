@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 
 import '../../telemetry/tap_log.dart';
 import '../markdown_live.dart';
+import '../selection_separators.dart';
 import '../termul/termul_theme.dart';
 
 /// Quoting a reply: the Markdown of what was selected in it, and the Quote
@@ -14,6 +15,12 @@ final _space = RegExp(r'\s+');
 /// The bullet or number drawn before a list's item, which is copied with it.
 final _drawnMarker = RegExp(
   r'^[ \t]*(?:[•◦▪]|\d{1,9}[.)])[ \t]*',
+  multiLine: true,
+);
+
+/// A partial list marker (for example, just `.` when a drag stops mid-`1.`).
+final _partialDrawnMarker = RegExp(
+  r'^[ \t]*(?:[•◦▪]|\d{1,9}[.)]?|[.)])[ \t]+',
   multiLine: true,
 );
 final _quoteMarkers = RegExp(r'( {0,3}> ?)+');
@@ -92,7 +99,11 @@ String? quoteOf(String source, String selected, {double near = 0}) {
   ]);
   int? found;
   var length = 0;
-  for (final wanted in [selected, selected.replaceAll(_drawnMarker, '')]) {
+  for (final wanted in [
+    selected,
+    selected.replaceAll(_drawnMarker, ''),
+    selected.replaceAll(_partialDrawnMarker, ''),
+  ]) {
     final w = wanted.replaceAll(_space, '');
     if (w.isEmpty) continue;
     double off(int at) => (at / letters.length - near).abs();
@@ -200,8 +211,11 @@ class QuoteTarget extends StatefulWidget {
   State<QuoteTarget> createState() => _QuoteTargetState();
 }
 
+class _QuoteSelectionDelegate extends StaticSelectionContainerDelegate
+    with BackwardsSelectionRects {}
+
 class _QuoteTargetState extends State<QuoteTarget> {
-  final _selection = StaticSelectionContainerDelegate();
+  final _selection = _QuoteSelectionDelegate();
   final _link = LayerLink();
   final _portal = OverlayPortalController();
   ScrollPosition? _scroll;

@@ -76,6 +76,7 @@ class _Index implements AgentHistoryPages {
   String generation = 'g1';
   bool fails = false;
   Completer<void>? hold;
+  String? holdOnly;
   List<AgentPrompt> typed = const [];
   List<String> wrote = const [];
 
@@ -101,7 +102,7 @@ class _Index implements AgentHistoryPages {
 
   Future<AgentHistoryPage> _page(String what, int from, int to) async {
     asked.add(what);
-    await hold?.future;
+    if (holdOnly == null || holdOnly == what) await hold?.future;
     if (fails) throw const FormatException('gone quiet');
     final a = math.max(0, from), b = math.min(total, to);
     return AgentHistoryPage(
@@ -264,6 +265,65 @@ void main() {
       await _until(() => chat.moreBefore && !chat.loading);
       expect(chat.entries.whereType<ChatRestore>(), hasLength(1));
       expect(chat.entries.whereType<ChatAsked>(), hasLength(2));
+      chat.dispose();
+    });
+
+    test('a second device reading from tail + history keeps each Reloaded '
+        'note directly above its restore card', () async {
+      final (chat, wire, index) = await _open(120);
+      index.other[91] = askedLine(91);
+      wire.tail(
+        120,
+        rows: [
+          // Reload 1: nothing to restore -> note alone.
+          {
+            'ts': _ts(85, true),
+            'ev': [
+              {
+                'relay': 'claude_reloaded',
+                'version': '2.1.399',
+                'from': '2.1.398',
+              },
+            ],
+          },
+          // Reload 2: note had a later timestamp than restore start, and
+          // arrived after it in rows.
+          {
+            'ts': _ts(90, true),
+            'ev': [card('done', said: asked)],
+          },
+          {
+            'ts': DateTime.utc(2026, 12, 24, 8, 0, 90, 900).toIso8601String(),
+            'ev': [
+              {
+                'relay': 'claude_reloaded',
+                'version': '2.1.400',
+                'from': '2.1.399',
+              },
+            ],
+          },
+        ],
+      );
+      await _until(() => chat.moreBefore && !chat.loading);
+      final entries = chat.entries;
+      final notes = [
+        for (var i = 0; i < entries.length; i++)
+          if (entries[i] is ChatNotice && (entries[i] as ChatNotice).reload) i,
+      ];
+      expect(notes, hasLength(2));
+      // Reload 1: note alone before msg 86.
+      expect(
+        (entries[notes[0]] as ChatNotice).text,
+        'Reloaded for Claude Code 2.1.399',
+      );
+      expect(entries[notes[0] + 1], isA<ChatSaid>());
+      // Reload 2: note at n, restore card at n+1, asked at n+2.
+      expect(
+        (entries[notes[1]] as ChatNotice).text,
+        'Reloaded for Claude Code 2.1.400',
+      );
+      expect(entries[notes[1] + 1], isA<ChatRestore>());
+      expect(entries[notes[1] + 2], isA<ChatAsked>());
       chat.dispose();
     });
   });
@@ -563,11 +623,7 @@ void main() {
             else
               '${e.runtimeType}',
         ];
-        expect(seen, [
-          ..._range(72, 108),
-          'ChatQuestion',
-          ..._range(109, 122),
-        ]);
+        expect(seen, [..._range(72, 108), 'ChatQuestion', ..._range(109, 122)]);
         expect(
           chat.entries.whereType<ChatQuestion>().single.ask.requestId,
           'r1',
@@ -605,13 +661,25 @@ void main() {
       index.torn = false;
       expect(await chat.reveal('u100'), isTrue);
       final hole = chat.entries.whereType<ChatHole>().single;
+      index.hold = Completer<void>();
+      final beforeCount = index.asked.length;
+      final first = chat.fillHole(hole, down: true);
+      final second = chat.fillHole(hole, down: true);
+      await _tick();
+      expect(index.asked.length, beforeCount + 1);
+      expect(index.asked.last, 'after u125');
+      index.hold!.complete();
+      index.hold = null;
+      expect(await first, isTrue);
+      expect(await second, isTrue);
+
       index.fails = true;
-      await chat.fillHole(hole, down: true);
+      expect(await chat.fillHole(hole, down: true), isFalse);
       expect(chat.entries, contains(hole));
       index
         ..fails = false
         ..dry = true;
-      await chat.fillHole(hole, down: true);
+      expect(await chat.fillHole(hole, down: true), isTrue);
       expect(chat.entries.whereType<ChatHole>(), isEmpty);
       chat.dispose();
     });
@@ -917,17 +985,13 @@ void main() {
         unawaited(host.asked.first.close());
         await tester.pump();
         expect(attached, isEmpty, reason: 'the other ask may still say yes');
-        host.asked.last.add(
-          utf8.encode('{"features":["history","tail"]}\n'),
-        );
+        host.asked.last.add(utf8.encode('{"features":["history","tail"]}\n'));
         unawaited(host.asked.last.close());
       }
       if (late != null) {
         expect(host.asked, hasLength(2));
         expect(host.closed, isEmpty, reason: 'both still listened to');
-        host.asked.first.add(
-          utf8.encode('{"features":["history","tail"]}\n'),
-        );
+        host.asked.first.add(utf8.encode('{"features":["history","tail"]}\n'));
         unawaited(host.asked.first.close());
       }
       await tester.pump(late ?? const Duration(seconds: 10));
@@ -1289,19 +1353,22 @@ void main() {
           tester.sendKeyEvent(LogicalKeyboardKey.pageUp),
     };
     for (final MapEntry(key: how, value: take) in takes.entries) {
-      testWidgets('a reader who $how while a search match\'s page is read is not '
-          'taken to it', (tester) async {
-        final (chat, _, index) = await looking(tester);
-        final before = list(tester).pixels;
-        await take(tester);
-        await frames(tester, 10);
-        final at = list(tester).pixels;
-        expect(at, lessThan(before - 50));
-        await arrive(tester, index);
-        expect(list(tester).pixels, closeTo(at, 1));
-        expect(msg(100), findsNothing);
-        await end(tester, chat);
-      });
+      testWidgets(
+        'a reader who $how while a search match\'s page is read is not '
+        'taken to it',
+        (tester) async {
+          final (chat, _, index) = await looking(tester);
+          final before = list(tester).pixels;
+          await take(tester);
+          await frames(tester, 10);
+          final at = list(tester).pixels;
+          expect(at, lessThan(before - 50));
+          await arrive(tester, index);
+          expect(list(tester).pixels, closeTo(at, 1));
+          expect(msg(100), findsNothing);
+          await end(tester, chat);
+        },
+      );
     }
 
     final sends = <String, Future<void> Function(WidgetTester)>{
@@ -1314,31 +1381,37 @@ void main() {
           tester.tap(find.byKey(const ValueKey('jump-latest'))),
     };
     for (final MapEntry(key: how, value: take) in sends.entries) {
-      testWidgets('a reader who $how while a search match\'s page is read stays '
-          'at the end', (tester) async {
+      testWidgets(
+        'a reader who $how while a search match\'s page is read stays '
+        'at the end',
+        (tester) async {
+          final (chat, wire, index) = await looking(tester);
+          await take(tester);
+          await frames(tester, 10);
+          await arrive(tester, index);
+          expect(msg(100), findsNothing);
+          await more(tester, wire);
+          expect(msg(519).hitTestable(), findsOneWidget);
+          expect(fromEnd(tester), lessThan(1));
+          await end(tester, chat);
+        },
+      );
+    }
+
+    testWidgets(
+      'a press that moves nothing while a search match\'s page is read '
+      'leaves the end followed',
+      (tester) async {
         final (chat, wire, index) = await looking(tester);
-        await take(tester);
-        await frames(tester, 10);
+        await tester.tapAt(tester.getCenter(find.byType(AnchoredScrollView)));
+        await frames(tester);
         await arrive(tester, index);
         expect(msg(100), findsNothing);
         await more(tester, wire);
         expect(msg(519).hitTestable(), findsOneWidget);
-        expect(fromEnd(tester), lessThan(1));
         await end(tester, chat);
-      });
-    }
-
-    testWidgets('a press that moves nothing while a search match\'s page is read '
-        'leaves the end followed', (tester) async {
-      final (chat, wire, index) = await looking(tester);
-      await tester.tapAt(tester.getCenter(find.byType(AnchoredScrollView)));
-      await frames(tester);
-      await arrive(tester, index);
-      expect(msg(100), findsNothing);
-      await more(tester, wire);
-      expect(msg(519).hitTestable(), findsOneWidget);
-      await end(tester, chat);
-    });
+      },
+    );
 
     testWidgets('a chat replaced while a search match\'s page is read opens at '
         'its end', (tester) async {
@@ -1484,5 +1557,209 @@ void main() {
       expect(find.textContaining('2 new'), findsOneWidget);
       await end(tester, chat);
     });
+
+    /// 500 messages with prompts at 90, 200, 300, 400 and 470. Opened at its
+    /// end, jumped to match 100 (leaving a gap 126..450), then back at the
+    /// end.
+    Future<(AgentChat, _Wire, _Index)> gapped(WidgetTester tester) async {
+      big(tester);
+      final (chat, wire, index) = await _open(500);
+      for (final at in [90, 200, 300, 400, 470]) {
+        index.prompt(at, 'prompt $at');
+      }
+      await tester.pumpWidget(view(chat));
+      wire.tail(500);
+      await frames(tester, 20);
+      await tester.pumpWidget(view(chat, reveal: 'u100'));
+      await frames(tester, 40);
+      expect(chat.entries.whereType<ChatHole>(), hasLength(1));
+      await tester.tap(find.byKey(const ValueKey('jump-latest')));
+      await frames(tester, 20);
+      expect(msg(499).hitTestable(), findsOneWidget);
+      expect(enabled(tester), isTrue);
+      return (chat, wire, index);
+    }
+
+    testWidgets(
+      '↑ fills a gap left by a far search jump from below, visiting every '
+      'prompt',
+      (tester) async {
+        final (chat, _, index) = await gapped(tester);
+        index.hold = Completer<void>();
+        await tester.tap(arrow('Previous prompt'));
+        await frames(tester);
+        expect(index.asked.last, 'before u450');
+        expect(enabled(tester), isFalse);
+        expect(find.byTooltip('Loading earlier messages'), findsOneWidget);
+        expect(
+          find.descendant(
+            of: arrow('Previous prompt'),
+            matching: find.byType(TuiSpinner),
+          ),
+          findsOneWidget,
+        );
+
+        index.hold!.complete();
+        index.hold = null;
+        await frames(tester, 60);
+        expect(fromTop(tester, 'prompt 400'), inInclusiveRange(-1, 40));
+        expect(find.byTooltip('Loading earlier messages'), findsNothing);
+
+        for (final want in [300, 200, 90]) {
+          await tester.tap(arrow('Previous prompt'));
+          await frames(tester, 80);
+          expect(fromTop(tester, 'prompt $want'), inInclusiveRange(-1, 40));
+        }
+        expect(chat.entries.whereType<ChatHole>(), isEmpty);
+        await end(tester, chat);
+      },
+    );
+
+    testWidgets('⌥↑ fills a gap left by a far search jump', (tester) async {
+      final (chat, _, index) = await gapped(tester);
+      await tester.sendKeyDownEvent(LogicalKeyboardKey.altLeft);
+      await tester.sendKeyEvent(LogicalKeyboardKey.arrowUp);
+      await tester.sendKeyUpEvent(LogicalKeyboardKey.altLeft);
+      await frames(tester, 60);
+      expect(index.asked, contains('before u450'));
+      expect(fromTop(tester, 'prompt 400'), inInclusiveRange(-1, 40));
+      await end(tester, chat);
+    });
+
+    testWidgets('a gap read ↑ could not read is said, and ↑ tries again', (
+      tester,
+    ) async {
+      final (chat, _, index) = await gapped(tester);
+      index.fails = true;
+      await tester.tap(arrow('Previous prompt'));
+      await frames(tester);
+      expect(
+        shownToasts,
+        contains('Earlier messages were not read. Try ↑ again.'),
+      );
+      expect(enabled(tester), isTrue);
+
+      await tester.pump(const Duration(seconds: 6));
+      await tester.pumpAndSettle();
+      index.fails = false;
+      await tester.tap(arrow('Previous prompt'));
+      await frames(tester, 60);
+      expect(fromTop(tester, 'prompt 400'), inInclusiveRange(-1, 40));
+      await end(tester, chat);
+    });
+
+    testWidgets('a reader who scrolls while ↑ fills a gap is not taken away', (
+      tester,
+    ) async {
+      final (chat, _, index) = await gapped(tester);
+      index.hold = Completer<void>();
+      await tester.tap(arrow('Previous prompt'));
+      await frames(tester);
+      await tester.drag(find.byType(AnchoredScrollView), const Offset(0, 100));
+      await frames(tester);
+      expect(find.byTooltip('Loading earlier messages'), findsNothing);
+      final at = list(tester).pixels;
+      final askedCount = index.asked.length;
+      index.hold!.complete();
+      index.hold = null;
+      await frames(tester, 40);
+      expect(index.asked, hasLength(askedCount));
+      expect(list(tester).pixels, closeTo(at, 1));
+      await end(tester, chat);
+    });
+
+    /// A saved place far back whose page is still being read.
+    Future<(AgentChat, _Wire, _Index)> restoringSaved(
+      WidgetTester tester,
+    ) async {
+      big(tester);
+      SharedPreferences.setMockInitialValues({
+        'sshbox.agent.scroll.b.w.p-main': jsonEncode({
+          'bottom': false,
+          'id': 'u:u100',
+          'offset': 40,
+          'said': 40,
+          'seen': 'u:u499',
+          'sid': _sid,
+        }),
+      });
+      final (chat, wire, index) = await _open(500);
+      index
+        ..holdOnly = 'jump u100'
+        ..hold = Completer<void>();
+      await tester.pumpWidget(view(chat));
+      wire.tail(500);
+      await frames(tester);
+      index.holdOnly = null;
+      expect(index.asked, ['open', 'jump u100']);
+      return (chat, wire, index);
+    }
+
+    final savedTakes = <String, (Future<void> Function(WidgetTester), bool)>{
+      'drags': (
+        (tester) =>
+            tester.drag(find.byType(AnchoredScrollView), const Offset(0, -100)),
+        true,
+      ),
+      'presses Page Down': (
+        (tester) => tester.sendKeyEvent(LogicalKeyboardKey.pageDown),
+        true,
+      ),
+      'presses Page Up': (
+        (tester) => tester.sendKeyEvent(LogicalKeyboardKey.pageUp),
+        false,
+      ),
+    };
+    for (final MapEntry(key: how, value: (take, moves)) in savedTakes.entries) {
+      testWidgets(
+        'a reader who $how while a saved place\'s page is read is not '
+        'taken to it',
+        (tester) async {
+          final (chat, _, index) = await restoringSaved(tester);
+          final before = list(tester).pixels;
+          await take(tester);
+          await frames(tester, 10);
+          final at = list(tester).pixels;
+          if (moves) expect(at, greaterThan(before + 50));
+          await arrive(tester, index);
+          expect(list(tester).pixels, closeTo(at, 1));
+          expect(msg(100), findsNothing);
+          await end(tester, chat);
+        },
+      );
+    }
+
+    for (final MapEntry(key: how, value: take) in sends.entries) {
+      testWidgets(
+        'a reader who $how while a saved place\'s page is read stays '
+        'at the end',
+        (tester) async {
+          final (chat, wire, index) = await restoringSaved(tester);
+          await take(tester);
+          await frames(tester, 10);
+          await arrive(tester, index);
+          expect(msg(100), findsNothing);
+          await more(tester, wire);
+          expect(msg(519).hitTestable(), findsOneWidget);
+          expect(fromEnd(tester), lessThan(1));
+          await end(tester, chat);
+        },
+      );
+    }
+
+    testWidgets(
+      'a press that moves nothing while a saved place\'s page is read '
+      'cancels the restore',
+      (tester) async {
+        final (chat, _, index) = await restoringSaved(tester);
+        final at = list(tester).pixels;
+        await tester.tapAt(tester.getCenter(find.byType(AnchoredScrollView)));
+        await frames(tester);
+        await arrive(tester, index);
+        expect(list(tester).pixels, closeTo(at, 1));
+        expect(msg(100), findsNothing);
+        await end(tester, chat);
+      },
+    );
   });
 }

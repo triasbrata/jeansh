@@ -32,6 +32,9 @@ const (
 // startedBy: pid is the claude started as leader.
 func startedBy(pid, leader int) bool { return pid > 0 && pid == leader }
 
+// isPGIDLeader reports whether pid leads its own isolated process group.
+func isPGIDLeader(pid int) bool { return pid > 0 }
+
 func childAttr() *syscall.SysProcAttr {
 	return &syscall.SysProcAttr{CreationFlags: createNewProcessGroup | createNoWindow, HideWindow: true}
 }

@@ -195,7 +195,7 @@ func searchTabs(only string) (out []searchTab, allRead bool) {
 		}
 		for _, p := range d.Projects {
 			for _, t := range p.Tabs {
-				if t.Session == nil || !validSession(*t.Session) {
+				if t.Session == nil || !validAnySession(*t.Session) {
 					continue
 				}
 				model := ""
@@ -217,9 +217,17 @@ func claudeConfigDir() string {
 	return filepath.Join(home(), ".claude")
 }
 
-// findTranscript locates <session>.jsonl: first under the folder Claude Code
-// names after the project's path, then by looking for the id in every folder.
+// findTranscript locates the canonical conversation file for t: first the tab's
+// ledger.jsonl when present and non-empty, then any ledger owned by t.session,
+// falling back to Claude Code's ~/.claude/projects/*/<session>.jsonl for legacy
+// Claude-only tabs without a ledger yet.
 func findTranscript(t searchTab) string {
+	if lp := resolveLedgerPath(t.ws, t.tab, t.session); lp != "" {
+		return lp
+	}
+	if !validSession(t.session) {
+		return ""
+	}
 	root := filepath.Join(claudeConfigDir(), "projects")
 	cwd := t.pPath
 	if cwd == "~" {

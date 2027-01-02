@@ -146,7 +146,6 @@ void main() {
       system('Darwin');
 
       expect(await found(home), ['code/app', 'w/Documents']);
-      expect(await found(GitRepos.loginHome), ['code/app', 'w/Documents']);
       expect(await found('$home/'), ['code/app', 'w/Documents']);
     });
 
@@ -216,7 +215,7 @@ void main() {
       final link = '${temp.path}/link';
       Link(link).createSync(home);
       final said = await run(
-        await asked(GitRepos.loginHome),
+        await asked(link),
         environment: {...env(), 'HOME': link},
       ).toList();
 
@@ -244,19 +243,16 @@ void main() {
       }
 
       system('Darwin');
-      final mac = GitRepos(run: run, start: GitRepos.loginHome);
+      final mac = GitRepos(run: run, start: home);
       await mac.discover();
       expect(mac.skipped, isTrue);
-      expect(
-        mac.problem,
-        'No git repository in your home folder on this host. $skippedNote',
-      );
+      expect(mac.problem, 'No git repository under $home. $skippedNote');
 
       system('Linux');
       for (final name in guarded) {
         Directory('$home/$name').deleteSync(recursive: true);
       }
-      final linux = GitRepos(run: run, start: GitRepos.loginHome);
+      final linux = GitRepos(run: run, start: home);
       await linux.discover();
       expect(linux.skipped, isFalse);
       expect(linux.problem, isNot(contains(skippedNote)));

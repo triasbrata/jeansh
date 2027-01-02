@@ -1055,4 +1055,54 @@ void main() {
     expect(fake.commands.where((c) => c.startsWith('resize-pane')), isEmpty);
     expect(scroll.position.pixels, lessThan(bottom));
   });
+
+  test(
+    'onUserInput fires before send-keys and markUserTyped sends '
+    '@jeansh-typed once before keystrokes, never for terminal queries',
+    () async {
+      final fake = _FakeTmux('b25d,80x24,0,0,1');
+      late final TmuxSession tmux;
+      var inputCalls = 0;
+      tmux = TmuxSession(
+        name: 'ade_shop__1',
+        channel: fake.channel,
+        newTerminal: () => ClipboardTerminal(maxLines: 100),
+        transform: (d) => d,
+        onChanged: () {},
+        onEnded: () {},
+        onUserInput: () {
+          inputCalls++;
+          tmux.markUserTyped();
+        },
+      );
+      addTearDown(tmux.dispose);
+      fake.say(r'%session-changed $1 ade_shop__1');
+      await pumpEventQueue();
+      fake.commands.clear();
+
+      // Terminal query replies while feeding pane output must not count as user
+      // input.
+      fake.say(r'%output %1 \033[c');
+      await pumpEventQueue();
+      expect(inputCalls, 0);
+      expect(fake.commands.where((c) => c.contains('@jeansh-typed')), isEmpty);
+
+      tmux.focused!.terminal.textInput('ls');
+      tmux.focused!.terminal.textInput('a');
+      await pumpEventQueue();
+
+      final markIndex = fake.commands.indexWhere(
+        (c) => c == 'set-option -t =ade_shop__1: @jeansh-typed 1',
+      );
+      final sendIndex = fake.commands.indexWhere(
+        (c) => c.startsWith('send-keys -t %1 -H'),
+      );
+      expect(markIndex, greaterThanOrEqualTo(0));
+      expect(sendIndex, greaterThan(markIndex));
+      expect(
+        fake.commands.where((c) => c.contains('@jeansh-typed')),
+        hasLength(1),
+      );
+    },
+  );
 }

@@ -106,7 +106,9 @@ type wsTab struct {
 	Name    string  `json:"name"`
 	Session *string `json:"session"`
 	Model   *string `json:"model,omitempty"`
-	// Permission is Claude's --permission-mode for this tab, kept so a resumed
+	// Backend names the agent backend ("claude" or "agy"). Absent defaults to claude.
+	Backend string `json:"backend,omitempty"`
+	// Permission is the permission mode for this tab, kept so a resumed
 	// agent starts the same way. Absent means the default.
 	Permission *string `json:"permission,omitempty"`
 	// AutoName marks a name the app made (Agent N): it is replaced once, by a
@@ -115,7 +117,14 @@ type wsTab struct {
 	AutoName bool `json:"auto_name,omitempty"`
 }
 
-var permissionModes = map[string]bool{"default": true, "acceptEdits": true, "plan": true, "auto": true, "bypassPermissions": true}
+var permissionModes = map[string]bool{
+	"default":           true,
+	"acceptEdits":       true,
+	"accept-edits":      true,
+	"plan":              true,
+	"auto":              true,
+	"bypassPermissions": true,
+}
 
 // wsProject is a folder with its tabs; a workspace holds any number of them,
 // from anywhere on the host.
@@ -124,6 +133,9 @@ type wsProject struct {
 	Name string  `json:"name"`
 	Path string  `json:"path"`
 	Tabs []wsTab `json:"tabs"`
+	// DefaultBackend is the project's preferred backend for new tabs ("claude"
+	// or "agy"). Absent means host/app default.
+	DefaultBackend string `json:"default_backend,omitempty"`
 	// Colour is the app's own record of the project's colour: kept and passed
 	// on, never read here.
 	Colour json.RawMessage `json:"colour,omitempty"`
@@ -283,6 +295,11 @@ func validateWS(id string, body []byte) (*wsDoc, error) {
 		if p.Colour != nil && (p.Colour[0] != '{' || len(p.Colour) > 256) {
 			return nil, fmt.Errorf("project %q: colour must be an object of at most 256 bytes", p.ID)
 		}
+		if p.DefaultBackend != "" {
+			if _, err := parseBackend(p.DefaultBackend); err != nil {
+				return nil, fmt.Errorf("project %q: %v", p.ID, err)
+			}
+		}
 		if p.Tabs == nil {
 			p.Tabs = []wsTab{}
 		}
@@ -297,8 +314,13 @@ func validateWS(id string, body []byte) (*wsDoc, error) {
 			if len(t.Name) > 200 {
 				return nil, fmt.Errorf("tab name too long")
 			}
+			if t.Backend != "" {
+				if _, err := parseBackend(t.Backend); err != nil {
+					return nil, fmt.Errorf("tab %q: %v", t.ID, err)
+				}
+			}
 			if t.Permission != nil && !permissionModes[*t.Permission] {
-				return nil, fmt.Errorf("tab %q: permission must be default, acceptEdits, plan, auto or bypassPermissions", t.ID)
+				return nil, fmt.Errorf("tab %q: permission must be default, acceptEdits, accept-edits, plan, auto or bypassPermissions", t.ID)
 			}
 		}
 	}
@@ -344,6 +366,7 @@ func wsPut(id, ifUpdated string, ifSet bool) int {
 	var gone []string
 	if had {
 		keepColours(old, d)
+		keepTabBackend(old, d)
 		gone = removedTabs(old, d)
 	}
 	b, _ := json.Marshal(d)
@@ -358,6 +381,9 @@ func wsPut(id, ifUpdated string, ifSet bool) int {
 		// conversation will not be offered again.
 		if err := noteClosed(old, d); err != nil {
 			fmt.Fprintln(os.Stderr, "jeansh-agent: ws put: closed.json:", err)
+		}
+		if len(gone) > 0 {
+			pruneHistoryIndexesNow()
 		}
 	}
 	os.Stdout.Write(b)
@@ -385,6 +411,34 @@ func keepColours(old wsDoc, d *wsDoc) {
 	for i := range d.Projects {
 		if p := &d.Projects[i]; p.Colour == nil {
 			p.Colour = stored[p.ID]
+		}
+	}
+}
+
+// keepTabBackend preserves project default_backend and tab backend values when
+// an older app writes a workspace document without those fields.
+func keepTabBackend(old wsDoc, d *wsDoc) {
+	projBackend := map[string]string{}
+	tabBackend := map[string]string{}
+	for _, p := range old.Projects {
+		if p.DefaultBackend != "" {
+			projBackend[p.ID] = p.DefaultBackend
+		}
+		for _, t := range p.Tabs {
+			if t.Backend != "" {
+				tabBackend[t.ID] = t.Backend
+			}
+		}
+	}
+	for i := range d.Projects {
+		p := &d.Projects[i]
+		if p.DefaultBackend == "" {
+			p.DefaultBackend = projBackend[p.ID]
+		}
+		for j := range p.Tabs {
+			if p.Tabs[j].Backend == "" {
+				p.Tabs[j].Backend = tabBackend[p.Tabs[j].ID]
+			}
 		}
 	}
 }
@@ -430,6 +484,9 @@ func wsDelete(id string) int {
 	}
 	if err := forgetDB(id); err != nil {
 		return fail(1, "ws delete: %v", err)
+	}
+	if removed == nil {
+		pruneHistoryIndexesNow()
 	}
 	return printJSON(map[string]any{"deleted": removed == nil})
 }

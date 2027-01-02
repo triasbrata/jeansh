@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:math' as math;
 
+import 'package:flutter/foundation.dart' show defaultTargetPlatform;
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
@@ -12,7 +13,14 @@ import '../git/git_diff.dart';
 import '../git/git_repo.dart' show GitException;
 import 'code_languages.dart';
 import 'file_editor_page.dart'
-    show copyAndSay, copyLimit, editorFontSizeKey, tooLargeToCopy;
+    show
+        copyAndSay,
+        copyLimit,
+        editorFontSizeKey,
+        isImageFile,
+        isSvgFile,
+        tooLargeToCopy;
+import 'git_pictures.dart';
 import 'settings_page.dart' show terminalSettings;
 import 'toast.dart';
 import 'tui.dart';
@@ -101,6 +109,11 @@ class _FileItem extends _Item {
   final int file;
 }
 
+class _PictureItem extends _Item {
+  const _PictureItem(this.file);
+  final int file;
+}
+
 class _NoticeItem extends _Item {
   const _NoticeItem(this.text, {this.raw = false});
   final String text;
@@ -147,6 +160,7 @@ class _GitDiffPageState extends State<GitDiffPage> {
   Brightness? _piecesFor;
 
   bool _finding = false;
+  final _pageFocus = FocusNode();
   final _query = TextEditingController();
   final _queryFocus = FocusNode();
 
@@ -171,7 +185,9 @@ class _GitDiffPageState extends State<GitDiffPage> {
 
   @override
   void dispose() {
+    _reads?.close();
     _scroll.dispose();
+    _pageFocus.dispose();
     _query.dispose();
     _queryFocus.dispose();
     super.dispose();
@@ -370,11 +386,28 @@ class _GitDiffPageState extends State<GitDiffPage> {
       items.add(_FileItem(f));
       if (view.collapsed) continue;
       if (file.combined) {
+        // A merge or a conflict has a version per parent, not two.
+        if (isSvgFile(file.path) || isImageFile(file.path)) {
+          items.add(
+            const _NoticeItem(
+              'No preview of a picture in a merge or a conflict.',
+            ),
+          );
+        }
         items.add(_NoticeItem(file.raw, raw: true));
         continue;
       }
+      // A picture is shown as one, before and after. An SVG is text too, so
+      // its lines follow the two.
+      final pictured =
+          widget.diff.picture != null &&
+          (file.oldBlob != null || file.newBlob != null) &&
+          (isSvgFile(file.path) || (file.binary && isImageFile(file.path)));
+      if (pictured) items.add(_PictureItem(f));
       if (file.binary) {
-        items.add(const _NoticeItem('Binary file, not shown.'));
+        if (!pictured) {
+          items.add(const _NoticeItem('Binary file, not shown.'));
+        }
         continue;
       }
       if (file.hunks.isEmpty) {
@@ -399,6 +432,26 @@ class _GitDiffPageState extends State<GitDiffPage> {
       }
     }
     return items;
+  }
+
+  /// What this diff's pictures are read through.
+  GitPictureReads? _reads;
+
+  /// The card of the changed picture file [f] is.
+  Widget _pictures(int f) {
+    final file = _parsed!.files[f];
+    PictureBlob? version(String? id, String? path) =>
+        id == null || path == null || id.replaceAll('0', '').isEmpty
+        ? null
+        : (id: id, path: path);
+    return GitPictures(
+      name: file.path.split('/').last,
+      reads: _reads ??= GitPictureReads(
+        (id, path) => widget.diff.picture!(id, path),
+      ),
+      before: version(file.oldBlob, file.oldPath),
+      after: version(file.newBlob, file.newPath),
+    );
   }
 
   static String _nothingShown(DiffFile file) {
@@ -513,7 +566,17 @@ class _GitDiffPageState extends State<GitDiffPage> {
       _finding = false;
       _current = null;
     });
+    _pageFocus.requestFocus();
   }
+
+  static SingleActivator _command(LogicalKeyboardKey key) =>
+      switch (defaultTargetPlatform) {
+        TargetPlatform.macOS || TargetPlatform.iOS => SingleActivator(
+          key,
+          meta: true,
+        ),
+        _ => SingleActivator(key, control: true),
+      };
 
   /// Every match of the query in the rows now in the list, in order. Run on
   /// every build, so a gap shown or a file folded is searched as it now is.
@@ -710,7 +773,7 @@ class _GitDiffPageState extends State<GitDiffPage> {
         Text.rich(
           TextSpan(
             children: [
-              if (files.isNotEmpty) ...[
+              if (files.any((file) => !file.binary)) ...[
                 TextSpan(
                   text: '+${files.fold(0, (sum, file) => sum + file.added)}',
                   style: count(p.green),
@@ -737,70 +800,91 @@ class _GitDiffPageState extends State<GitDiffPage> {
       final wide = constraints.maxWidth >= _splitWidth;
       final split = _split[wide]!;
       final ready = _parsed != null && _error == null;
-      return Scaffold(
-        appBar: TuiAppBar(
-          automaticallyImplyLeading: false,
-          leading: IconButton(
-            tooltip: 'Close diff',
-            icon: const Icon(Icons.close),
-            onPressed: widget.onClose,
-          ),
-          title: _title(context),
-          bottom: _loading && _parsed != null
-              ? const PreferredSize(
-                  preferredSize: Size.fromHeight(3),
-                  child: TuiProgressBar(),
-                )
-              : null,
-          actions: [
-            // Says what a tap gives, as the file tab's Preview and Source do.
-            IconButton(
-              tooltip: split ? 'Unified view' : 'Split view',
-              onPressed: () => _setSplit(wide, !split),
-              icon: Icon(
-                split
-                    ? Icons.view_agenda_outlined
-                    : Icons.vertical_split_outlined,
+      return CallbackShortcuts(
+        bindings: {
+          _command(LogicalKeyboardKey.keyF): () {
+            if (ready) _openFind();
+          },
+          if (_finding)
+            const SingleActivator(LogicalKeyboardKey.escape): _closeFind,
+        },
+        child: Focus(
+          focusNode: _pageFocus,
+          autofocus: true,
+          child: Scaffold(
+            appBar: TuiAppBar(
+              automaticallyImplyLeading: false,
+              leading: TuiIconButton(
+                icon: '×',
+                data: Icons.close,
+                tooltip: 'Close diff',
+                onPressed: widget.onClose,
               ),
-            ),
-            IconButton(
-              tooltip: 'Find',
-              onPressed: ready ? _openFind : null,
-              icon: const Icon(Icons.search),
-            ),
-            IconButton(
-              tooltip: 'Reload from host',
-              onPressed: _loading ? null : _load,
-              icon: const Icon(Icons.refresh),
-            ),
-            MenuButton<VoidCallback>(
-              tooltip: 'More',
-              onSelected: (action) => action(),
-              entries: [
-                if (ready) menuAction('Copy diff', _copyAll),
-                if (ready && _views.isNotEmpty) ...[
-                  menuAction(
-                    _views.any((view) => !view.collapsed)
-                        ? 'Collapse all files'
-                        : 'Expand all files',
-                    () => setState(() {
-                      final fold = _views.any((view) => !view.collapsed);
-                      for (final view in _views) {
-                        view.collapsed = fold;
-                      }
-                    }),
-                  ),
-                ],
-                const TuiMenuDivider(),
-                menuAction('Larger text', () => _setFontSize(_fontSize + 1)),
-                menuAction('Smaller text', () => _setFontSize(_fontSize - 1)),
+              title: _title(context),
+              bottom: _loading && _parsed != null
+                  ? const PreferredSize(
+                      preferredSize: Size.fromHeight(3),
+                      child: TuiProgressBar(),
+                    )
+                  : null,
+              actions: [
+                // Says what a tap gives, as the file tab's Preview and Source do.
+                TuiIconButton(
+                  icon: split ? '▤' : '▥',
+                  data: split
+                      ? Icons.view_agenda_outlined
+                      : Icons.vertical_split_outlined,
+                  tooltip: split ? 'Unified view' : 'Split view',
+                  onPressed: () => _setSplit(wide, !split),
+                ),
+                TuiIconButton(
+                  icon: '⌕',
+                  data: Icons.search,
+                  tooltip: 'Find',
+                  onPressed: ready ? _openFind : null,
+                ),
+                TuiIconButton(
+                  icon: '↻',
+                  data: Icons.refresh,
+                  tooltip: 'Reload from host',
+                  onPressed: _loading ? null : _load,
+                ),
+                MenuButton<VoidCallback>(
+                  tooltip: 'More',
+                  onSelected: (action) => action(),
+                  entries: [
+                    if (ready) menuAction('Copy diff', _copyAll),
+                    if (ready && _views.isNotEmpty) ...[
+                      menuAction(
+                        _views.any((view) => !view.collapsed)
+                            ? 'Collapse all files'
+                            : 'Expand all files',
+                        () => setState(() {
+                          final fold = _views.any((view) => !view.collapsed);
+                          for (final view in _views) {
+                            view.collapsed = fold;
+                          }
+                        }),
+                      ),
+                    ],
+                    const TuiMenuDivider(),
+                    menuAction(
+                      'Larger text',
+                      () => _setFontSize(_fontSize + 1),
+                    ),
+                    menuAction(
+                      'Smaller text',
+                      () => _setFontSize(_fontSize - 1),
+                    ),
+                  ],
+                ),
               ],
             ),
-          ],
-        ),
-        // The diff at the content size; _Look measures under it.
-        body: ContentText(
-          child: Builder(builder: (context) => _body(context, split: split)),
+            // The diff at the content size; _Look measures under it.
+            body: ContentText(
+              child: Builder(builder: (context) => _body(context, split: split)),
+            ),
+          ),
         ),
       );
     },
@@ -852,7 +936,7 @@ class _GitDiffPageState extends State<GitDiffPage> {
         return Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            if (_finding) _findBar(theme),
+            if (_finding) _findBar(),
             Expanded(
               child: SelectionArea(
                 child: ListView.builder(
@@ -893,65 +977,44 @@ class _GitDiffPageState extends State<GitDiffPage> {
     return math.max(3, '$most'.length);
   }
 
-  Widget _findBar(ThemeData theme) {
+  Widget _findBar() {
     final at = _currentIndex;
     final count = _query.text.isEmpty
         ? ''
         : _matches.isEmpty
         ? 'No results'
         : '${at == -1 ? '–' : at + 1}/${_matches.length}';
-    return Material(
-      color: theme.colorScheme.surfaceContainerHigh,
-      child: SizedBox(
-        height: 48,
-        child: Row(
-          children: [
-            const SizedBox(width: 12),
-            Expanded(
-              child: TextField(
-                controller: _query,
-                focusNode: _queryFocus,
-                autocorrect: false,
-                enableSuggestions: false,
-                style: TextStyle(fontFamily: TermulFonts.mono, fontSize: 14),
-                decoration: const InputDecoration(
-                  hintText: 'Find',
-                  border: InputBorder.none,
-                  isDense: true,
-                ),
-                // The first match is shown as the query is typed, the way a
-                // browser's find does.
-                onChanged: (_) {
-                  setState(() => _current = null);
-                  WidgetsBinding.instance.addPostFrameCallback((_) {
-                    if (mounted && _matches.isNotEmpty) _step(1);
-                  });
-                },
-                onSubmitted: (_) {
-                  _step(1);
-                  _queryFocus.requestFocus();
-                },
-              ),
-            ),
-            Text(count, style: theme.textTheme.bodySmall),
-            IconButton(
-              tooltip: 'Previous match',
-              onPressed: _matches.isEmpty ? null : () => _step(-1),
-              icon: const Icon(Icons.keyboard_arrow_up),
-            ),
-            IconButton(
-              tooltip: 'Next match',
-              onPressed: _matches.isEmpty ? null : () => _step(1),
-              icon: const Icon(Icons.keyboard_arrow_down),
-            ),
-            IconButton(
-              tooltip: 'Close find',
-              onPressed: _closeFind,
-              icon: const Icon(Icons.close),
-            ),
-          ],
-        ),
-      ),
+    return TuiFindBar(
+      readOnly: true,
+      findController: _query,
+      findFocusNode: _queryFocus,
+      matchLabel: count,
+      noMatch: _query.text.isNotEmpty && _matches.isEmpty,
+      // The first match is shown as the query is typed, the way a browser's
+      // find does.
+      onFindChanged: (_) {
+        setState(() => _current = null);
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (mounted && _matches.isNotEmpty) _step(1);
+        });
+      },
+      onFindSubmitted: (_) {
+        _step(1);
+        _queryFocus.requestFocus();
+      },
+      onPrevious: _matches.isEmpty
+          ? null
+          : () {
+              _step(-1);
+              _queryFocus.requestFocus();
+            },
+      onNext: _matches.isEmpty
+          ? null
+          : () {
+              _step(1);
+              _queryFocus.requestFocus();
+            },
+      onClose: _closeFind,
     );
   }
 
@@ -966,6 +1029,7 @@ class _GitDiffPageState extends State<GitDiffPage> {
       child: Text(text, style: look.code),
     ),
     _FileItem(:final file) => _fileHeader(context, file, look),
+    _PictureItem(:final file) => _pictures(file),
     _NoticeItem(:final text, :final raw) => Padding(
       padding: const EdgeInsets.fromLTRB(16, 12, 16, 12),
       child: Text(
@@ -1287,16 +1351,19 @@ class _GitDiffPageState extends State<GitDiffPage> {
                         ),
                       ),
                     ),
-                    const SizedBox(width: 12),
-                    SelectionContainer.disabled(
-                      child: Text('+${file.added}', style: mono(12, p.green)),
-                    ),
-                    const SizedBox(width: 8),
-                    SelectionContainer.disabled(
-                      child: Text('−${file.removed}', style: mono(12, p.red)),
-                    ),
-                    const SizedBox(width: 8),
-                    TuiChangeBar(added: file.added, removed: file.removed),
+                    // A binary file has no lines to count.
+                    if (!file.binary) ...[
+                      const SizedBox(width: 12),
+                      SelectionContainer.disabled(
+                        child: Text('+${file.added}', style: mono(12, p.green)),
+                      ),
+                      const SizedBox(width: 8),
+                      SelectionContainer.disabled(
+                        child: Text('−${file.removed}', style: mono(12, p.red)),
+                      ),
+                      const SizedBox(width: 8),
+                      TuiChangeBar(added: file.added, removed: file.removed),
+                    ],
                   ],
                 ),
               ),

@@ -23,7 +23,7 @@ import 'package:sshbox/src/session/local_transport.dart';
 import 'package:sshbox/src/session/session_manager.dart';
 import 'package:sshbox/src/session/terminal_session.dart';
 import 'package:sshbox/src/session/tmux.dart';
-import 'package:sshbox/src/ui/git_page.dart';
+import 'package:sshbox/src/ui/v2/terminal_git.dart';
 import 'package:sshbox/src/ui/host_edit_page.dart';
 import 'package:sshbox/src/ui/settings_page.dart';
 import 'package:sshbox/src/ui/tabs_shell.dart';
@@ -269,6 +269,9 @@ class _Term implements SessionTransport, TerminalSession, CommandCapable {
 
   final _Host host;
 
+  /// What was run over this terminal's own connection.
+  final ran = <String>[];
+
   @override
   final status = ValueNotifier(SessionStatus.connected);
 
@@ -288,6 +291,7 @@ class _Term implements SessionTransport, TerminalSession, CommandCapable {
 
   @override
   Stream<String> run(String command, {bool pty = false}) async* {
+    ran.add(command);
     // The script asking a shell where it is, which wants a /proc.
     if (command.contains('SSH_CONNECTION')) {
       await host.holdCwd?.future;
@@ -1306,7 +1310,7 @@ void main() {
     );
 
     await _tap(tester, _named('Branch main'));
-    expect(find.text('BRANCHES'), findsOneWidget);
+    expect(find.text('CURRENT & RECENT'), findsOneWidget);
     expect(find.text('✓'), findsOneWidget);
     await _tap(tester, find.text('other'));
     // Asked first, naming both branches; Cancel changes nothing.
@@ -1574,7 +1578,9 @@ void main() {
     expect(_named('Branch main'), findsOneWidget);
 
     await _tap(tester, _named(RegExp('^Repository')));
-    expect(find.text('three (worktree of one)'), findsOneWidget);
+    expect(find.text('Worktrees (1)'), findsOneWidget);
+    expect(find.text('three'), findsOneWidget);
+    expect(find.text('three (worktree of one)'), findsNothing);
     await _tap(tester, find.text('two'));
     expect(_in('Git · two'), findsOneWidget);
     expect(_named('Branch side'), findsOneWidget);
@@ -1791,8 +1797,10 @@ void main() {
     final rig = await _open(tester, before: released);
     await _menu(tester, 'History');
     await _tap(tester, _named('Branch main'));
-    expect(find.text('BRANCHES'), findsOneWidget);
-    expect(find.text('REMOTE'), findsOneWidget);
+    expect(find.text('CURRENT & RECENT'), findsOneWidget);
+    expect(find.text('Remote (1)'), findsOneWidget);
+    expect(find.text('origin/release/1.4'), findsNothing);
+    await _tap(tester, find.text('Remote (1)'));
     shownToasts.clear();
     await _tap(tester, find.text('origin/release/1.4'));
     expect(
@@ -1841,7 +1849,7 @@ void main() {
     expect(_row('Switch to main'), findsNothing);
 
     await _tap(tester, _named('History of main'));
-    expect(find.text('REMOTE'), findsOneWidget);
+    expect(find.text('Remote (1)'), findsOneWidget);
     await _tap(tester, find.text('other'));
     expect(_named('History of other'), findsOneWidget);
     expect(_named('Branch main'), findsOneWidget);
@@ -1876,7 +1884,7 @@ void main() {
     await _tap(
       tester,
       find.descendant(
-        of: find.byWidgetPredicate((w) => w is PopupMenuItem<VoidCallback>),
+        of: find.byKey(tuiPickerMenuKey),
         matching: find.text('main'),
       ),
     );
@@ -1885,6 +1893,7 @@ void main() {
 
     // A remote branch's too, and one deleted since is no longer looked at.
     await _tap(tester, _named('History of main'));
+    await _tap(tester, find.text('Remote (1)'));
     await _tap(tester, find.text('origin/release/1.4'));
     expect(_row('edit release.txt'), findsOneWidget);
     await tester.runAsync(
@@ -1951,13 +1960,16 @@ void main() {
     );
     await _phone(tester);
     await _menu(tester, 'History');
-    bool marked(String label) => tester
-        .widget<TuiSheetOption>(
-          find.byWidgetPredicate(
-            (w) => w is TuiSheetOption && w.label == label,
+    bool marked(String label) => find
+        .descendant(
+          of: find.ancestor(
+            of: _inSheet(label),
+            matching: find.byType(InkWell),
           ),
+          matching: find.text('✓'),
         )
-        .selected;
+        .evaluate()
+        .isNotEmpty;
 
     await _tap(tester, _named('History of $sha'));
     expect(marked('$sha (checked out)'), isTrue);
@@ -2010,6 +2022,7 @@ void main() {
       greaterThanOrEqualTo(44),
     );
     await _tap(tester, _named('History of main'));
+    await _tap(tester, _inSheet('Remote (1)'));
     await _tap(tester, _inSheet('origin/release/1.4'));
     for (final label in [
       'Changes on origin/release/1.4',
@@ -2034,7 +2047,11 @@ void main() {
       username: 'me',
     );
 
-    /// The window with a terminal of [on] showing and the sidebar on Home.
+    /// The last terminal [terminal] opened.
+    late _Term term;
+
+    /// The window with a terminal of [on] showing and the sidebar on Home, its
+    /// shell in `web`, a repository no project is at.
     Future<_Rig> terminal(
       WidgetTester tester, {
       HostProfile on = mine,
@@ -2045,18 +2062,33 @@ void main() {
         tester,
         before: (host) {
           host.repository('api');
+          host.repository('web');
           host.workspace(project: project);
         },
         connect: connect,
       );
       await _tap(tester, _named(RightPanelButton.shut));
-      final session = rig.sessions.open(
-        on,
-        transport: (_, _) => _Term(rig.host),
-      );
+      term = _Term(rig.host);
+      rig.host.cwd[term] = rig.host.path('web');
+      final session = rig.sessions.open(on, transport: (_, _) => term);
       await tester.runAsync(() => session.connect(secrets: rig.secrets));
       await _settle(tester);
       return rig;
+    }
+
+    /// The shared list is up for the terminal's own machine and folder, read
+    /// over that terminal's connection.
+    void onTerminal(WidgetTester tester, _Rig rig, String machine) {
+      final list = find.descendant(
+        of: find.byType(TerminalGit),
+        matching: find.byType(GitMode),
+      );
+      expect(tester.widget<GitMode>(list).hostName, machine);
+      expect(find.text('Git · web'), findsOneWidget);
+      expect(
+        term.ran.where((c) => c.contains('--show-toplevel')).single,
+        contains("w='\\''${rig.host.path('web')}'\\''"),
+      );
     }
 
     // Beside the sidebar a desktop's Git button is under the header's ⋮.
@@ -2082,7 +2114,7 @@ void main() {
 
       expect(find.byKey(GitModeBody.bodyKey), findsOneWidget);
       expect(_named('Branch main'), findsOneWidget);
-      expect(find.byType(GitPage), findsNothing);
+      expect(find.byType(TerminalGit), findsNothing);
       await _end(tester, rig);
     }, variant: mac);
 
@@ -2096,7 +2128,7 @@ void main() {
       await press(tester);
 
       expect(find.byKey(GitModeBody.bodyKey), findsOneWidget);
-      expect(find.byType(GitPage), findsNothing);
+      expect(find.byType(TerminalGit), findsNothing);
       await _end(tester, rig);
     }, variant: mac);
 
@@ -2118,25 +2150,27 @@ void main() {
       await _end(tester, rig);
     }, variant: mac);
 
-    testWidgets('opens the panel as before for another host, and does not '
-        'switch the sidebar to it', (tester) async {
+    testWidgets('opens the shared list on the terminal’s machine and folder '
+        'for another host, and does not switch the sidebar to it', (
+      tester,
+    ) async {
       final rig = await terminal(tester, on: other);
 
       await press(tester);
 
-      expect(find.byType(GitPage), findsOneWidget);
+      onTerminal(tester, rig, 'work box');
       expect(find.byKey(GitModeBody.bodyKey), findsNothing);
       expect(rig.home.host!.id, mine.id);
       await _end(tester, rig);
     }, variant: mac);
 
-    testWidgets('opens the panel as before with no project picked, in the '
-        'tab Settings asks for', (tester) async {
+    testWidgets('opens the shared list on the terminal’s folder with no '
+        'project picked, in the tab Settings asks for', (tester) async {
       final rig = await terminal(tester, project: false);
 
       await press(tester);
 
-      expect(find.byType(GitPage), findsOneWidget);
+      onTerminal(tester, rig, 'my box');
       expect(find.byType(Drawer), findsNothing);
       expect(rig.sessions.activeKind, TabKind.git);
       expect(find.byKey(GitModeBody.bodyKey), findsNothing);
@@ -2154,17 +2188,19 @@ void main() {
       expect(
         find.descendant(
           of: find.byType(Drawer),
-          matching: find.byType(GitPage),
+          matching: find.byType(TerminalGit),
         ),
         findsOneWidget,
       );
+      onTerminal(tester, rig, 'my box');
       expect(rig.sessions.activeKind, TabKind.terminal);
       expect(find.byKey(GitModeBody.bodyKey), findsNothing);
       await _end(tester, rig);
     }, variant: mac);
 
     testWidgets(
-      'opens the panel as before in a window with no sidebar beside',
+      'opens the shared list on the terminal’s folder in a window with no '
+      'sidebar beside',
       (tester) async {
         final rig = await terminal(tester);
         tester.view.physicalSize = const Size(500, 900);
@@ -2172,7 +2208,7 @@ void main() {
 
         await press(tester);
 
-        expect(find.byType(GitPage), findsOneWidget);
+        onTerminal(tester, rig, 'my box');
         await _end(tester, rig);
       },
       variant: mac,
@@ -2300,16 +2336,18 @@ void main() {
       await _phone(tester);
 
       await _tap(tester, _named('Branch main'));
-      expect(_inSheet('BRANCHES'), findsOneWidget);
+      expect(_inSheet('CURRENT & RECENT'), findsOneWidget);
       // The branch checked out is marked.
-      bool marked(String branch) => tester
-          .widget<TuiSheetOption>(
-            find.ancestor(
+      bool marked(String branch) => find
+          .descendant(
+            of: find.ancestor(
               of: _inSheet(branch),
-              matching: find.byType(TuiSheetOption),
+              matching: find.byType(InkWell),
             ),
+            matching: find.text('✓'),
           )
-          .selected;
+          .evaluate()
+          .isNotEmpty;
       expect([marked('main'), marked('other')], [true, false]);
       await _tap(tester, _inSheet('other'));
       expect(find.text('Switch from main to other?'), findsOneWidget);
@@ -2953,7 +2991,7 @@ void main() {
       host.write('api/limiter.go', 'edited\n');
 
       final reading = git.refresh();
-      await git.stage('limiter.go');
+      await git.stage('limiter.go', root: git.repo!.root);
       await reading;
 
       expect(git.reading, isFalse);
@@ -2993,7 +3031,7 @@ void main() {
       );
       await git.refresh();
 
-      await git.pullThenPush();
+      await git.pullThenPush(root: git.repo!.root);
       expect(
         git.syncError,
         'Push failed: There is no remote to push this branch to.',
@@ -3003,23 +3041,26 @@ void main() {
       host.git('api', ['fetch', '--quiet', 'origin']);
       host.git('api', ['branch', '--quiet', '-u', 'origin/main']);
       failing = "'pull'";
-      await git.pullThenPush();
+      await git.pullThenPush(root: git.repo!.root);
       expect(git.syncError, 'Pull failed: no');
 
       failing = "'commit'";
       thrown = const GitException('*** Please tell me who you are.');
-      git.message.text = 'Try';
-      expect(await git.commit(), isNull);
+      git.draft(git.repo!.root).text = 'Try';
+      expect(await git.commit(git.repo!.root), (null, null));
       expect(git.commitError, 'Commit failed: user.name is not set');
 
       // Whatever else a transport throws is said too.
       failing = "'add'";
       thrown = StateError('the channel closed');
-      expect(await git.stage('limiter.go'), contains('the channel closed'));
+      expect(
+        await git.stage('limiter.go', root: git.repo!.root),
+        contains('the channel closed'),
+      );
 
       // A read that fails after a change is the card's to say.
       failing = "'status'";
-      await git.stage('limiter.go');
+      await git.stage('limiter.go', root: git.repo!.root);
       expect(git.readError, contains('the channel closed'));
       failing = null;
       await git.refresh();
@@ -3030,6 +3071,16 @@ void main() {
       thrown = const GitException('no');
       final diff = await git.commitDiff(git.repo!, git.log.first);
       expect(diff.subtitle, 'edit limiter.go');
+
+      // A binary-only commit omits +0 −0 from its diff subtitle.
+      failing = null;
+      File(host.path('api/logo.png'))
+          .writeAsBytesSync([0x89, 0x50, 0x4e, 0x47, 0x00, 0x01]);
+      host.git('api', ['add', 'logo.png']);
+      host.git('api', ['commit', '--quiet', '-m', 'add logo']);
+      await git.refresh();
+      final binaryDiff = await git.commitDiff(git.repo!, git.log.first);
+      expect(binaryDiff.subtitle, 'add logo · 1 file');
 
       // Branches that cannot be listed leave the rest.
       failing = "'for-each-ref'";
@@ -3083,7 +3134,7 @@ void main() {
         final git = await cloned();
         host.commit('api', 'mine.txt', 'm\n');
 
-        await git.pullThenPush();
+        await git.pullThenPush(root: git.repo!.root);
 
         expect(head('origin.git'), head('api'));
         expect((git.sync!.ahead, git.sync!.behind), (0, 0));
@@ -3094,7 +3145,7 @@ void main() {
         final git = await cloned();
         theirs('theirs.txt', 't\n');
 
-        await git.pullThenPush();
+        await git.pullThenPush(root: git.repo!.root);
 
         expect(head('api'), head('theirs'));
         expect(pushes(), isEmpty);
@@ -3106,7 +3157,7 @@ void main() {
         theirs('theirs.txt', 't\n');
         host.commit('api', 'mine.txt', 'm\n');
 
-        await git.pullThenPush();
+        await git.pullThenPush(root: git.repo!.root);
 
         expect(head('origin.git'), head('api'));
         expect(host.read('api/theirs.txt'), 't\n');
@@ -3119,7 +3170,7 @@ void main() {
         host.commit('api', 'limiter.go', 'mine\n');
         final remote = head('origin.git');
 
-        await git.pullThenPush();
+        await git.pullThenPush(root: git.repo!.root);
 
         expect(git.syncError, 'Pull stopped: conflicts in 1 file');
         expect(pushes(), isEmpty);
@@ -3139,7 +3190,7 @@ void main() {
           host.path('origin.git'),
         ]);
 
-        await git.pullThenPush();
+        await git.pullThenPush(root: git.repo!.root);
 
         expect(git.syncError, startsWith('Pull failed: '));
         expect(pushes(), isEmpty);
@@ -3155,7 +3206,7 @@ void main() {
         expect(git.sync!.upstream, isFalse);
         expect(git.sync!.publishTo, 'origin');
 
-        await git.pullThenPush();
+        await git.pullThenPush(root: git.repo!.root);
 
         expect(
           host.git('origin.git', ['rev-parse', 'topic']),
@@ -3164,6 +3215,120 @@ void main() {
         expect(git.sync!.upstream, isTrue);
         expect(git.syncError, isNull);
       });
+
+      test(
+        'a pull that conflicts after moving says nothing on the new repository',
+        () async {
+          host.repository('web');
+          final git = await cloned();
+          final apiRoot = git.repo!.root;
+          theirs('limiter.go', 'theirs\n');
+          host.commit('api', 'limiter.go', 'mine\n');
+          final held = Completer<void>();
+          final pulling = Completer<void>();
+          host.before = (command) async {
+            if (command.contains("'pull'") && !pulling.isCompleted) {
+              pulling.complete();
+              await held.future;
+            }
+          };
+
+          final syncing = git.pullThenPush(root: apiRoot);
+          await pulling.future;
+          expect(git.progress, 'Syncing main…');
+
+          git.moveTo(host.path('web'));
+          while (git.reading || git.repo?.name != 'web') {
+            await Future<void>.delayed(const Duration(milliseconds: 10));
+          }
+          expect(git.progress, isNull);
+
+          held.complete();
+          final why = await syncing;
+          expect(why, 'Pull stopped: conflicts in 1 file');
+          expect(git.syncError, isNull);
+          expect(git.rejected, isFalse);
+          expect(git.progress, isNull);
+        },
+      );
+
+      test(
+        'a push rejected after moving says nothing on the new repository',
+        () async {
+          host.repository('web');
+          final git = await cloned();
+          final apiRoot = git.repo!.root;
+          host.commit('api', 'mine.txt', 'm\n');
+          final held = Completer<void>();
+          final pushing = Completer<void>();
+          host.before = (command) async {
+            if (command.contains("'push'") && !pushing.isCompleted) {
+              theirs('later.txt', 'l\n');
+              pushing.complete();
+              await held.future;
+            }
+          };
+
+          final syncing = git.pullThenPush(root: apiRoot);
+          await pushing.future;
+          expect(git.progress, 'Syncing main…');
+
+          git.moveTo(host.path('web'));
+          while (git.reading || git.repo?.name != 'web') {
+            await Future<void>.delayed(const Duration(milliseconds: 10));
+          }
+          expect(git.progress, isNull);
+
+          final askedBefore = host.asked.length;
+          held.complete();
+          final why = await syncing;
+          expect(why, const GitPushRejected().message);
+          expect(git.rejected, isFalse);
+          expect(git.syncError, isNull);
+          expect(git.progress, isNull);
+          final fetchesAfter = host.asked
+              .skip(askedBefore)
+              .where((c) => c.contains("'fetch'"))
+              .toList();
+          expect(fetchesAfter, isNotEmpty);
+          expect(
+            fetchesAfter.every((c) => c.contains(host.path('api'))),
+            isTrue,
+          );
+          expect(
+            fetchesAfter.any((c) => c.contains(host.path('web'))),
+            isFalse,
+          );
+        },
+      );
+    });
+
+    test('words typed while a commit runs are kept', () async {
+      host.write('api/limiter.go', 'one\ntwo\nthree\n');
+      final git = controller();
+      await git.refresh();
+      final root = git.repo!.root;
+      await git.stage('limiter.go', root: root);
+      git.draft(root).text = 'first';
+      final held = Completer<void>();
+      final committing = Completer<void>();
+      host.before = (command) async {
+        if (command.contains("'commit'") && !committing.isCompleted) {
+          committing.complete();
+          await held.future;
+        }
+      };
+
+      final done = git.commit(root);
+      await committing.future;
+      git.draft(root).text = 'next';
+      held.complete();
+      final (sha, why) = await done;
+
+      expect(sha, isNotNull);
+      expect(why, isNull);
+      expect(git.draft(root).text, 'next');
+      expect(host.git('api', ['log', '-1', '--pretty=%s']), 'first');
     });
 
     test(
@@ -3192,13 +3357,64 @@ void main() {
         expect(await git.lookAtFolder(root, 'build/'), (null, moved));
         expect(await git.switchTo(side, root: root), isFalse);
         expect(git.branchError, 'Cannot switch: $moved');
+        expect(await git.pullThenPush(root: root), moved);
+        git.branchName.text = 'stale-branch';
+        expect(await git.createBranch(root: root), moved);
+        expect(git.nameError, isNull);
         for (final file in ['loose', 'build/out']) {
           expect(File(host.path('other/$file')).existsSync(), isTrue);
           expect(File(host.path('api/$file')).existsSync(), isTrue);
         }
         expect(host.git('other', ['branch', '--show-current']).trim(), 'main');
+        expect(host.git('other', ['branch', '--list', 'stale-branch']), '');
       },
     );
+
+    testWidgets('a folded multi-project header turns off its repository menu '
+        'when not connected', (tester) async {
+      host.repository('web');
+      host.git('api', ['worktree', 'add', '-b', 'wt', host.path('api-wt')]);
+      final api = controller();
+      final web = GitModeController(run: host.lines, folder: host.path('web'));
+      addTearDown(web.dispose);
+      await tester.runAsync(() async {
+        await api.refresh();
+        await web.refresh();
+      });
+      final view = GitViewState();
+      addTearDown(view.dispose);
+      view.setOpen(api.checkout ?? api, true);
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Material(
+            child: GitMode(
+              projects: [
+                (
+                  controller: api,
+                  title: 'api',
+                  picked: true,
+                  onOpenTerminal: null,
+                ),
+                (
+                  controller: web,
+                  title: 'web',
+                  picked: false,
+                  onOpenTerminal: null,
+                ),
+              ],
+              view: view,
+              hostName: 'box',
+              connected: false,
+              keepsList: true,
+              onRetry: () async {},
+              onOpenDiff: (_) {},
+            ),
+          ),
+        ),
+      );
+      await tester.pump();
+      expect(tester.widget<TuiRepoHeader>(_section('api')).onPickName, isNull);
+    });
 
     test('a discard whose answer is lost says so and reads the list '
         'again', () async {
@@ -3296,7 +3512,13 @@ void main() {
       expect(_in('Git · api'), findsOneWidget);
       await _menu(tester, 'Refresh');
       expect(_in('Git · web'), findsOneWidget);
+      // The message is the repository's it was typed for.
+      expect(find.text('half a message'), findsNothing);
+      rig.host.cwd[term] = rig.host.path('api');
+      await _menu(tester, 'Refresh');
       expect(find.text('half a message'), findsOneWidget);
+      rig.host.cwd[term] = rig.host.path('web');
+      await _menu(tester, 'Refresh');
       await _tap(tester, _action('Open in terminal'));
       expect(rig.terminals.last, ('mine', rig.host.path('web'), 7));
 
@@ -4505,8 +4727,9 @@ void main() {
       final page = find.byType(TabsShell);
       final scrim = find.byKey(TuiSidePanelFrame.scrimKey);
 
-      // Docked and no longer fitting: shut, to its button.
-      await resize(tester, 1000);
+      // Docked and no longer fitting: shut, to its button. 748 dp leaves a
+      // 736 dp card (< 760 dp), even with the sidebar hidden.
+      await resize(tester, 748);
       expect(panel, findsNothing);
       expect(show(), findsOneWidget);
       // With room it is back.
@@ -4514,11 +4737,11 @@ void main() {
       expect(panel, findsOneWidget);
       expect(scrim, findsNothing);
 
-      await resize(tester, 1000);
+      await resize(tester, 748);
       await _tap(tester, show());
       expect(panel, findsOneWidget);
       expect(scrim, findsOneWidget);
-      expect(tester.getTopRight(panel).dx, closeTo(992, 1));
+      expect(tester.getTopRight(panel).dx, closeTo(742, 1));
       expect(tester.getSize(page).width, greaterThan(700));
       await tester.tapAt(tester.getTopLeft(scrim) + const Offset(40, 200));
       await _settle(tester);
@@ -4541,7 +4764,7 @@ void main() {
       );
       expect(_in('half a message'), findsOneWidget, reason: 'text is kept');
       final over = tester.state(find.byType(GitMode));
-      await resize(tester, 1000);
+      await resize(tester, 748);
       await _tap(tester, show());
       await resize(tester, 1200);
       expect(tester.state(find.byType(GitMode)), isNot(same(over)));
@@ -4552,7 +4775,7 @@ void main() {
       tester,
     ) async {
       final rig = await _open(tester, before: _changes);
-      await resize(tester, 1000);
+      await resize(tester, 748);
       await _tap(tester, show());
       final state = tester.state(find.byType(GitMode));
 

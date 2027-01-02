@@ -1,7 +1,9 @@
 import 'dart:async';
+import 'dart:convert';
 
 import 'package:flutter/foundation.dart';
 
+import '../files/file_browser.dart' show formatBytes, pictureByteLimit;
 import '../files/home_walk.dart';
 import '../telemetry/app_log.dart';
 
@@ -123,15 +125,28 @@ typedef GitCommitEntry = ({
 });
 
 /// A branch History can show: [ref] is what goes to git, [name] what the
-/// user reads, and [current] marks the one checked out.
-typedef GitBranch = ({String ref, String name, bool current});
+/// user reads, [current] marks the one checked out, [committedAt] is its last
+/// commit's Unix time (seconds), and [upstream] is the full remote ref a local
+/// branch tracks, if any.
+typedef GitBranch = ({
+  String ref,
+  String name,
+  bool current,
+  int? committedAt,
+  String? upstream,
+});
 
 /// A git repository reached through a session's shell.
 ///
 /// Every command is `git -C <root>`, so nothing depends on where the shell
 /// happens to be standing, and a command run here never changes that.
 class GitRepo {
-  const GitRepo({required this.root, required this.run, this.mainRoot});
+  const GitRepo({
+    required this.root,
+    required this.run,
+    this.mainRoot,
+    this.worktreeBranch,
+  });
 
   /// The repository's top level, absolute on the host.
   final String root;
@@ -140,9 +155,12 @@ class GitRepo {
   final GitRunner run;
 
   /// The repository's main checkout, when this is one of its linked
-  /// worktrees; null for a repository's own. The picker says whose worktree
-  /// it is, a worktree's folder name alone rarely saying.
+  /// worktrees; null for a repository's own.
   final String? mainRoot;
+
+  /// The branch checked out here (or short sha when detached), as last seen by
+  /// `git worktree list --porcelain`; null when not known yet.
+  final String? worktreeBranch;
 
   /// The last path segment, which is what the picker shows.
   String get name {
@@ -175,15 +193,26 @@ class GitRepo {
     bool remote = false,
     Duration? idle,
     List<(String, String)> refuse = const [],
-  }) async {
+    String? into,
+    String env = '',
+  }) {
     final git =
-        '${remote ? _remoteEnv : ''}$ownGit '
+        '${remote ? _remoteEnv : env}$ownGit '
         '${arguments.contains('diff') ? '$ownDiff ' : ''}'
         '--no-pager -C ${_quote(root)} '
-        '${arguments.map(_quote).join(' ')} 2>&1';
-    final command =
-        '${refuse.isEmpty ? git : '${[for (final (holds, why) in refuse) 'if $holds; then echo ${_quote(why)}; false; '].join('el')}else $git; fi'}; '
-        'printf "\\n$_status%s\\n" "\$?"';
+        '${arguments.map(_quote).join(' ')} '
+        '${into == null ? '2>&1' : '2>/dev/null | $into'}';
+    return _said(
+      refuse.isEmpty
+          ? git
+          : '${[for (final (holds, why) in refuse) 'if $holds; then echo ${_quote(why)}; false; '].join('el')}else $git; fi',
+      idle: idle,
+    );
+  }
+
+  /// Runs [script] on the host and reads it as [_git] does.
+  Future<String> _said(String script, {Duration? idle}) async {
+    final command = '$script; printf "\\n$_status%s\\n" "\$?"';
     var said = run(command);
     if (idle != null) said = said.timeout(idle);
     final List<String> lines;
@@ -821,6 +850,74 @@ fi
     return _git(['cat-file', 'blob', id]);
   }
 
+  /// What git is told when a version is read: never to fetch what a partial
+  /// clone has not got, nor to ask for a password on the way.
+  static const _noFetch =
+      'GIT_TERMINAL_PROMPT=0 GIT_NO_LAZY_FETCH=1 GIT_ALLOW_PROTOCOL=none ';
+
+  /// One version of a picture a diff names, as bytes: the file at [path]
+  /// while it hashes to [id], the id from the diff's `index` line, else that
+  /// blob from the repository. The new side of an unstaged or untracked change
+  /// is in the checkout alone, and a file is taken only while it is the
+  /// version the diff speaks of. Past [pictureByteLimit] nothing is sent. It
+  /// comes as base64, git's output being read line by line.
+  Future<Uint8List> version(String id, String path) async {
+    if (!RegExp(r'^[0-9a-f]{4,64}$').hasMatch(id)) {
+      throw GitException('Not a git object id: $id');
+    }
+    int held(String said) {
+      final size = int.tryParse(said.trim());
+      if (size == null || size > pictureByteLimit) {
+        throw GitException(
+          size == null
+              ? 'Could not read this version.'
+              : '${formatBytes(size)} is too large to show here.',
+        );
+      }
+      return size;
+    }
+
+    final file = _quote('$root/$path');
+    // A link is not followed: it could lead anywhere on the host.
+    final plain = '[ -f $file ] && [ ! -L $file ]';
+    final here = await _said(
+      'if $plain && [ "\$($ownGit -C ${_quote(root)} hash-object -- '
+      '${_quote(path)} 2>/dev/null)" = $id ]; then wc -c < $file; fi',
+    );
+    final int size;
+    final String encoded;
+    if (here.trim().isNotEmpty) {
+      size = held(here);
+      // No more than was measured, however the file has grown since.
+      encoded = await _said('head -c ${size + 1} < $file | base64');
+    } else {
+      final String stored;
+      try {
+        stored = await _git(['cat-file', '-s', id], env: _noFetch);
+      } on GitException {
+        final why = await _said(
+          'if $plain; then echo '
+          "'The file has changed since this diff. Reload to see it.'; "
+          "else echo 'Not a file that can be shown here.'; fi",
+        );
+        throw GitException(why);
+      }
+      size = held(stored);
+      encoded = await _git(
+        ['cat-file', 'blob', id],
+        into: 'base64',
+        env: _noFetch,
+      );
+    }
+    final bytes = base64.decode(encoded.replaceAll(RegExp(r'\s'), ''));
+    if (bytes.length != size) {
+      throw const GitException(
+        'The picture did not arrive whole. Reload to try again.',
+      );
+    }
+    return bytes;
+  }
+
   Future<bool> _tracked(String path) async {
     try {
       await _git([
@@ -848,8 +945,10 @@ fi
       'for-each-ref',
       // Tabs, which no ref name can hold. A remote's HEAD is only a pointer
       // to one of its branches, listed already under its own name, and the
-      // third field is how it is told apart.
-      '--format=%(HEAD)%09%(refname)%09%(symref)',
+      // third field is how it is told apart. Committer time and upstream ride
+      // in the same call so Recent ordering and remote deduping cost nothing
+      // extra.
+      '--format=%(HEAD)%09%(refname)%09%(symref)%09%(committerdate:unix)%09%(upstream)',
       'refs/heads',
       'refs/remotes',
     ]);
@@ -860,10 +959,16 @@ fi
         continue;
       }
       final ref = parts[1];
+      final committedAt = parts.length > 3 ? int.tryParse(parts[3]) : null;
+      final upstream = parts.length > 4 && parts[4].isNotEmpty
+          ? parts[4]
+          : null;
       branches.add((
         ref: ref,
         name: ref.replaceFirst(RegExp('^refs/(heads|remotes)/'), ''),
         current: parts[0] == '*',
+        committedAt: committedAt,
+        upstream: upstream,
       ));
     }
     return branches;
@@ -1046,7 +1151,7 @@ class GitRepos extends ChangeNotifier {
     required this.run,
     required this.start,
     this.seconds = searchSeconds,
-  }) : own = start;
+  });
 
   /// The most the search below [start] takes: see [cut].
   static const searchSeconds = 5;
@@ -1063,23 +1168,11 @@ class GitRepos extends ChangeNotifier {
   /// How a command reaches the host these repositories are on.
   final GitRunner run;
 
-  /// Where the search begins: the host's file tree root, else [loginHome], or
-  /// the folder [lookIn] was last given.
-  String start;
+  /// The folder the search begins in.
+  final String start;
 
-  /// Where it began, to go back to from a folder picked.
-  final String own;
-
-  bool get picked => start != own;
-
-  /// The login home, for a host with no file tree root of its own.
-  ///
-  /// It stays a shell word rather than a path because only the host knows
-  /// where its home is. [_roots] is what keeps it one: quoting it the way a
-  /// path is quoted would send `cd '$HOME'`, which is a folder with a dollar
-  /// in its name, and the search would find nothing on every host that has
-  /// no root set.
-  static const loginHome = r'$HOME';
+  /// What the search says of a [start] it cannot enter.
+  static const _goneMark = 'JGONE';
 
   List<GitRepo> _repos = const [];
   List<GitRepo> get repos => _repos;
@@ -1114,6 +1207,10 @@ class GitRepos extends ChangeNotifier {
   bool _skipped = false;
   bool get skipped => _skipped;
 
+  /// [start] was not there to the last search, or may not be entered.
+  bool _gone = false;
+  bool get gone => _gone;
+
   /// The search under way, what its waiter waits on, and what ends the wait
   /// for a host gone silent.
   (StreamSubscription<String>, Completer<void>, Timer)? _search;
@@ -1121,16 +1218,9 @@ class GitRepos extends ChangeNotifier {
   /// Counts the searches, so that one stopped says nothing.
   int _generation = 0;
 
-  /// Closing the git tab disposes this while the page that draws it is still
-  /// listening: the session notifies as the tab goes, the page hears it and
-  /// asks for another search, and a [ChangeNotifier] used after disposal
-  /// throws. Every way in checks this rather than the page having to know how
-  /// it was torn down.
+  /// Every way in checks this: a [ChangeNotifier] used after disposal
+  /// throws, and a search asked for late must not.
   bool _disposed = false;
-
-  /// Whether the session has let these go: a page still listening checks it
-  /// before asking for anything.
-  bool get disposed => _disposed;
 
   @override
   void dispose() {
@@ -1151,23 +1241,6 @@ class GitRepos extends ChangeNotifier {
     unawaited(search.$1.cancel());
     // Done already, where the answer is in and not yet listed.
     if (!search.$2.isCompleted) search.$2.complete();
-  }
-
-  /// [stop], where no page shows these any more.
-  void release() {
-    if (!hasListeners) stop();
-  }
-
-  /// Looks from [folder] instead: one the person picked.
-  Future<void> lookIn(String folder) {
-    stop();
-    start = folder;
-    _repos = const [];
-    _selected = null;
-    _checkout = null;
-    _cut = false;
-    _skipped = false;
-    return discover();
   }
 
   void select(GitRepo repo) {
@@ -1197,12 +1270,9 @@ class GitRepos extends ChangeNotifier {
           _enclosing() ??
           _repos.firstOrNull;
       if (_repos.isEmpty) {
-        final where = start == loginHome ? 'your home folder' : start;
         final said = _cut
-            ? 'The search under $where was cut short before it found a '
+            ? 'The search under $start was cut short before it found a '
                   'repository.'
-            : start == loginHome
-            ? 'No git repository in your home folder on this host.'
             : 'No git repository under $start.';
         _problem = _skipped ? '$said $skippedNote' : said;
       }
@@ -1240,9 +1310,7 @@ class GitRepos extends ChangeNotifier {
   /// browsed altogether. So each repository found is asked for its own
   /// worktrees, which names them wherever they are.
   Future<List<GitRepo>> _find() async {
-    // Double quotes for the home, which the shell must expand and which may
-    // still hold a space; single quotes for a path, which it must not touch.
-    final quoted = start == loginHome ? '"$loginHome"' : GitRepo._quote(start);
+    final quoted = GitRepo._quote(start);
     // A root read back from find reaches git only as "$root", a variable
     // inside double quotes, which the shell never looks into.
     //
@@ -1254,6 +1322,7 @@ class GitRepos extends ChangeNotifier {
     final script =
         'exec 3<&0; w=$quoted; '
         '[ ! -L "\$w" ] || w=\$(cd "\$w" 2>/dev/null && env pwd -P); '
+        '(cd "\$w") 2>/dev/null || echo $_goneMark; '
         'printf "top %s\\n" "\$(cd "\$w" 2>/dev/null && '
         '$ownGit rev-parse --show-toplevel 2>/dev/null)"; '
         '${homePrune(r'"$w"')}'
@@ -1262,23 +1331,50 @@ class GitRepos extends ChangeNotifier {
         r'find "$w" -maxdepth 3 \( "$@" \) -prune -o -name .git -prune '
         r'! -path "$b/.git" -exec dirname {} \; & '
         '${endWith(seconds: seconds)}'
-        '} 2>/dev/null | '
-        r'while IFS= read -r root; do printf "%s\n" "$root"; '
-        '$ownGit -C "\$root" worktree list --porcelain </dev/null 2>/dev/null; '
-        'done';
+        '} 2>/dev/null | { '
+        'set -f; nl=\$(printf "\\n_"); nl=\${nl%_}; seen="\$nl"; '
+        r'while IFS= read -r root; do '
+        r'[ -n "$root" ] || continue; '
+        r'case "$seen" in *"$nl$root$nl"*) continue ;; esac; '
+        r'seen="$seen$root$nl"; '
+        r'printf "%s\n" "$root"; '
+        'out=\$($ownGit -C "\$root" worktree list --porcelain </dev/null 2>/dev/null); '
+        r'[ -n "$out" ] || continue; '
+        r'printf "%s\n\n" "$out"; '
+        r'old_ifs=$IFS; IFS="$nl"; '
+        r'for line in $out; do '
+        r'case "$line" in "worktree "*) '
+        r'wt=${line#"worktree "}; '
+        r'case "$seen" in *"$nl$wt$nl"*) ;; *) seen="$seen$wt$nl" ;; esac '
+        r';; esac; '
+        r'done; '
+        r'IFS=$old_ifs; '
+        'done; }';
     // sh's, whatever the host's login shell is.
     final command = 'sh -c ${GitRepo._quote(script)}';
 
     // Each root, and the main checkout it is a worktree of, if it is one.
     final roots = <String, String?>{};
+    // Each root's checked-out branch (or short sha when detached), from
+    // `worktree list --porcelain`.
+    final branches = <String, String?>{};
     // The listing now being read: its first worktree is always the
     // repository's main checkout, and every one after it a linked one.
     String? main;
     String? worktree;
+    String? head;
+    String? branch;
+    var detached = false;
     var usable = true;
     void end() {
       final path = worktree;
+      final wtHead = head;
+      final wtBranch = branch;
+      final wtDetached = detached;
       worktree = null;
+      head = null;
+      branch = null;
+      detached = false;
       if (path == null) return;
       final first = main == null;
       main ??= path;
@@ -1290,13 +1386,22 @@ class GitRepos extends ChangeNotifier {
       } else {
         roots[path] = main;
       }
+      final resolved =
+          wtBranch ??
+          (wtDetached && wtHead != null
+              ? wtHead.substring(0, wtHead.length < 7 ? wtHead.length : 7)
+              : null);
+      if (resolved != null) branches[path] = resolved;
     }
 
     String? checkout;
     var cut = false;
     var skipped = false;
+    var gone = false;
     void read(String line) {
-      if (line == walkCut) {
+      if (line == _goneMark) {
+        gone = true;
+      } else if (line == walkCut) {
         cut = true;
       } else if (line == walkSkipped) {
         skipped = true;
@@ -1310,6 +1415,15 @@ class GitRepos extends ChangeNotifier {
         end();
         worktree = line.substring('worktree '.length);
         usable = true;
+      } else if (line.startsWith('HEAD ')) {
+        head = line.substring('HEAD '.length).trim();
+      } else if (line.startsWith('branch ')) {
+        branch = line
+            .substring('branch '.length)
+            .trim()
+            .replaceFirst('refs/heads/', '');
+      } else if (line == 'detached') {
+        detached = true;
       } else if (line == 'bare' || line.startsWith('prunable')) {
         usable = false;
       } else if (line.trim().isEmpty) {
@@ -1350,21 +1464,24 @@ class GitRepos extends ChangeNotifier {
     _checkout = checkout;
     _cut = cut;
     _skipped = skipped;
+    _gone = gone;
 
     final sorted = roots.keys.toList()..sort();
     return [
       for (final root in sorted)
-        GitRepo(root: root, run: run, mainRoot: roots[root]),
+        GitRepo(
+          root: root,
+          run: run,
+          mainRoot: roots[root],
+          worktreeBranch: branches[root],
+        ),
     ];
   }
 
   /// The repository the search started in, which is the one to look at
   /// first. Its main checkout sorts ahead of a worktree the session is
-  /// standing in, so the first in the list is not always it. Unknowable for
-  /// the login home, which only the host can expand, but a home that is
-  /// itself a worktree is not a case worth a round trip.
+  /// standing in, so the first in the list is not always it.
   GitRepo? _enclosing() {
-    if (start == loginHome) return null;
     GitRepo? best;
     for (final repo in _repos) {
       final inside = start == repo.root || start.startsWith('${repo.root}/');

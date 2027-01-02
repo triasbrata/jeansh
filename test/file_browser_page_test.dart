@@ -548,7 +548,9 @@ void main() {
     await tester.testTextInput.receiveAction(TextInputAction.search);
     await tester.pumpAndSettle();
 
-    await tester.tap(find.text('notes.txt:2'));
+    expect(find.text('notes.txt', findRichText: true), findsOneWidget);
+    expect(find.text(':2'), findsOneWidget);
+    await tester.tap(find.text('notes.txt', findRichText: true));
     await tester.pumpAndSettle();
 
     expect(handed, ('/home/me/notes.txt', 2));

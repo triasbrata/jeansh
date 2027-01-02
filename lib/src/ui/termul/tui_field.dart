@@ -7,7 +7,8 @@
 // Takes what Jeansh's forms need: a validator with its error drawn under
 // the box in termul's error ink, helper text, several lines, a suffix
 // (a secret's eye), a focus node, the keyboard's learning switches, an
-// error found outside a form, and a switch to turn it off.
+// error found outside a form, a switch to turn it off, and the terminal's
+// font for code typed into it.
 // The caption is left out of accessibility; the field is named by its
 // label.
 
@@ -15,6 +16,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import 'termul_theme.dart';
+import 'tui_menu.dart';
 
 /// Form field — paper surface, rounded hairline, mono label.
 class TuiField extends StatelessWidget {
@@ -41,6 +43,8 @@ class TuiField extends StatelessWidget {
     this.enableIMEPersonalizedLearning = true,
     this.errorText,
     this.enabled = true,
+    this.readOnly = false,
+    this.mono = false,
   });
 
   final String label;
@@ -72,6 +76,11 @@ class TuiField extends StatelessWidget {
   /// Jeansh: an error found outside a [Form], drawn as [validator]'s is.
   final String? errorText;
   final bool enabled;
+  final bool readOnly;
+
+  /// Jeansh: the text and its hint in the terminal's font, as for a value or
+  /// a piece of code.
+  final bool mono;
 
   // The app's own field borders would win over this one's, which is the only
   // one that knows the pointer is on the box.
@@ -91,6 +100,9 @@ class TuiField extends StatelessWidget {
     final p = TermulThemeData.of(context).palette;
     final phone = TermulCards.phone(context);
     final height = phone ? TermulInputs.phoneHeight : TermulInputs.height;
+    final text = mono
+        ? TermulInputs.text(p).copyWith(fontFamily: TermulFonts.mono)
+        : TermulInputs.text(p);
     return Semantics(
       textField: true,
       label: label,
@@ -117,8 +129,10 @@ class TuiField extends StatelessWidget {
             validator: validator,
             onChanged: onChanged,
             enabled: enabled,
+            readOnly: readOnly,
+            contextMenuBuilder: tuiTextContextMenu,
             cursorColor: p.accent,
-            style: TermulInputs.text(p),
+            style: text,
             decoration: InputDecoration(
               isDense: true,
               filled: true,
@@ -131,7 +145,7 @@ class TuiField extends StatelessWidget {
               ),
               border: TermulInputs.field(p, TermulInputs.fieldRadius(context)),
               hintText: hint,
-              hintStyle: TermulInputs.text(p).copyWith(color: p.dim),
+              hintStyle: text.copyWith(color: p.dim),
               helperText: helper,
               helperMaxLines: 6,
               helperStyle: TermulInputs.note(p),

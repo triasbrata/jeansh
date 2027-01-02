@@ -53,8 +53,11 @@ type peerView struct {
 	UUID        string `json:"uuid,omitempty"` // the transcript line of the newest
 	// The jeansh agent on this host that goes by that name, when exactly one
 	// does: a name alone does not survive two agents sharing it.
-	Ws  string `json:"ws,omitempty"`
-	Tab string `json:"tab,omitempty"`
+	Ws      string `json:"ws,omitempty"`
+	Tab     string `json:"tab,omitempty"`
+	Backend string `json:"backend,omitempty"`
+	Source  string `json:"source,omitempty"` // "bus", "claude", or "both" (omitted for legacy-only)
+	Tainted bool   `json:"tainted,omitempty"`
 }
 
 type peerMsg struct {
@@ -455,6 +458,182 @@ func peersOf(session string) []peerView {
 	return out
 }
 
+// peersOfTab merges legacy Claude transcript peers with unified wren-bus peers
+// from ledger.jsonl and bus_peers.json so Peers works for agy <-> agy,
+// agy <-> claude, and claude <-> claude.
+func peersOfTab(ws, tab, session string) []peerView {
+	claudePeers := peersOf(session)
+	if !validID(ws) || !validID(tab) {
+		return claudePeers
+	}
+	dir := agentDir(ws, tab)
+	busPeers := scanBusPeers(dir)
+	if len(busPeers) == 0 {
+		return claudePeers
+	}
+	if len(claudePeers) == 0 {
+		sortPeerViews(busPeers)
+		return busPeers
+	}
+
+	// Merge Claude and wren-bus peer rows representing the same sibling tab.
+	merged := make([]peerView, 0, len(claudePeers)+len(busPeers))
+	usedBus := make([]bool, len(busPeers))
+	for _, cp := range claudePeers {
+		matchIdx := -1
+		for j, bp := range busPeers {
+			if usedBus[j] {
+				continue
+			}
+			if cp.Ws != "" && cp.Tab != "" && cp.Ws == bp.Ws && cp.Tab == bp.Tab {
+				matchIdx = j
+				break
+			}
+			if cp.Ws == "" && cp.Tab == "" && cp.Name != "" && cp.Name != peersUnnamed &&
+				strings.EqualFold(cp.Name, bp.Name) {
+				matchIdx = j
+				break
+			}
+		}
+		if matchIdx >= 0 {
+			bp := busPeers[matchIdx]
+			usedBus[matchIdx] = true
+			if cp.Direction != bp.Direction {
+				cp.Direction = "both"
+			}
+			cp.Count += bp.Count
+			if bp.LastAt >= cp.LastAt {
+				cp.LastAt = bp.LastAt
+				cp.LastPreview = bp.LastPreview
+				cp.UUID = bp.UUID
+			}
+			if cp.Ws == "" {
+				cp.Ws = bp.Ws
+			}
+			if cp.Tab == "" {
+				cp.Tab = bp.Tab
+			}
+			cp.Backend = bp.Backend
+			cp.Source = "both"
+			cp.Tainted = cp.Tainted || bp.Tainted
+		}
+		merged = append(merged, cp)
+	}
+	for j, bp := range busPeers {
+		if !usedBus[j] {
+			merged = append(merged, bp)
+		}
+	}
+	sortPeerViews(merged)
+	return merged
+}
+
+func sortPeerViews(out []peerView) {
+	sort.Slice(out, func(i, j int) bool {
+		if out[i].LastAt != out[j].LastAt {
+			return out[i].LastAt > out[j].LastAt
+		}
+		return strings.ToLower(out[i].Name) < strings.ToLower(out[j].Name)
+	})
+	if len(out) > peersCap {
+		out = out[:peersCap]
+	}
+}
+
+// scanBusPeers derives peer summaries from dir/ledger.jsonl (wren_bus_message
+// entries) supplemented by dir/bus_peers.json when a peer is only listed there.
+func scanBusPeers(dir string) []peerView {
+	msgs := readBusLedgerMessages(dir)
+	agg := map[string]*peerView{}
+	for _, m := range msgs {
+		var peerWs, peerTab, peerName, peerBackend string
+		dirStr := m.Direction
+		if dirStr == "in" {
+			peerWs, peerTab, peerName, peerBackend = m.FromWs, m.FromTab, m.FromName, m.FromBackend
+		} else {
+			dirStr = "out"
+			peerWs, peerTab, peerName, peerBackend = m.ToWs, m.ToTab, m.ToName, m.ToBackend
+		}
+		if peerWs == "" || peerTab == "" {
+			continue
+		}
+		key := peerWs + "/" + peerTab
+		display := busPeerDisplayName(peerWs, peerTab, peerName)
+		p := agg[key]
+		if p == nil {
+			p = &peerView{
+				Name:      display,
+				Direction: dirStr,
+				Ws:        peerWs,
+				Tab:       peerTab,
+				Backend:   normalizeBackend(peerBackend),
+				Source:    "bus",
+			}
+			agg[key] = p
+		} else if p.Direction != dirStr {
+			p.Direction = "both"
+		}
+		p.Count++
+		if peerName != "" && peerName != peerTab {
+			p.Name = peerPreview(peerName)
+		}
+		if peerBackend != "" {
+			p.Backend = normalizeBackend(peerBackend)
+		}
+		if m.Tainted {
+			p.Tainted = true
+		}
+		if m.At >= p.LastAt {
+			p.LastAt = m.At
+			p.LastPreview = peerPreview(m.Text)
+			p.UUID = m.MsgID
+		}
+	}
+	// Supplement with bus_peers.json for any peer not already present from ledger.
+	for _, rec := range readBusPeersFile(dir) {
+		if rec.Ws == "" || rec.Tab == "" {
+			continue
+		}
+		key := rec.Ws + "/" + rec.Tab
+		if p, ok := agg[key]; ok {
+			if p.Name == "" || p.Name == rec.Tab {
+				if rec.Name != "" {
+					p.Name = peerPreview(rec.Name)
+				}
+			}
+			if p.Backend == "" && rec.Backend != "" {
+				p.Backend = normalizeBackend(rec.Backend)
+			}
+			if rec.Tainted {
+				p.Tainted = true
+			}
+			continue
+		}
+		agg[key] = &peerView{
+			Name:        busPeerDisplayName(rec.Ws, rec.Tab, rec.Name),
+			Direction:   rec.Direction,
+			LastAt:      rec.LastAt,
+			Count:       rec.Count,
+			LastPreview: peerPreview(rec.LastPreview),
+			UUID:        rec.UUID,
+			Ws:          rec.Ws,
+			Tab:         rec.Tab,
+			Backend:     normalizeBackend(rec.Backend),
+			Source:      "bus",
+			Tainted:     rec.Tainted,
+		}
+	}
+	if len(agg) == 0 {
+		return nil
+	}
+	out := make([]peerView, 0, len(agg))
+	for _, p := range agg {
+		out = append(out, *p)
+	}
+	sortPeerViews(out)
+	return out
+}
+
 type peerMessage struct {
 	Direction string `json:"direction"` // in or out
 	At        int64  `json:"at"`        // unix ms
@@ -571,6 +750,94 @@ func nameAgents(peers []peerView, own string) {
 	}
 }
 
+// readTabPeerMessages merges legacy Claude transcript peer messages and
+// wren-bus ledger messages for one peer, oldest first, honoring caps.
+func readTabPeerMessages(ws, tab, session, of, name string) ([]peerMessage, bool) {
+	var claudeMsgs []peerMessage
+	claudeMore := false
+	if validSession(session) {
+		if p := findTranscriptBySession(session); p != "" {
+			claudeMsgs, claudeMore = readPeerMessages(p, of, name)
+		}
+	}
+	if !validID(ws) || !validID(tab) {
+		return claudeMsgs, claudeMore
+	}
+	busRaw := readBusLedgerMessages(agentDir(ws, tab))
+	if len(busRaw) == 0 {
+		return claudeMsgs, claudeMore
+	}
+	// Resolve target peer key (ws/tab or name) from `of` or `name`.
+	targetKey := ""
+	if of != "" {
+		for _, m := range busRaw {
+			if m.MsgID == of {
+				if m.Direction == "in" {
+					targetKey = m.FromWs + "/" + m.FromTab
+				} else {
+					targetKey = m.ToWs + "/" + m.ToTab
+				}
+				break
+			}
+		}
+	}
+	var busMsgs []peerMessage
+	for _, m := range busRaw {
+		peerWs, peerTab, peerName := m.ToWs, m.ToTab, m.ToName
+		dir := "out"
+		if m.Direction == "in" {
+			peerWs, peerTab, peerName = m.FromWs, m.FromTab, m.FromName
+			dir = "in"
+		}
+		key := peerWs + "/" + peerTab
+		matched := false
+		if targetKey != "" {
+			matched = key == targetKey
+		} else if name != "" && name != peersUnnamed {
+			display := busPeerDisplayName(peerWs, peerTab, peerName)
+			matched = strings.EqualFold(display, name) ||
+				strings.EqualFold(peerTab, name) ||
+				strings.EqualFold(key, name)
+		}
+		if matched {
+			busMsgs = append(busMsgs, peerMessage{
+				Direction: dir,
+				At:        m.At,
+				Text:      peerText(m.Text),
+				Show:      m.MsgID,
+			})
+		}
+	}
+	if len(busMsgs) == 0 {
+		return claudeMsgs, claudeMore
+	}
+	if len(claudeMsgs) == 0 {
+		sort.SliceStable(busMsgs, func(i, j int) bool { return busMsgs[i].At < busMsgs[j].At })
+		from, size := len(busMsgs), 0
+		for from > 0 && len(busMsgs)-from < peerMessagesCap {
+			size += len(busMsgs[from-1].Text)
+			if size > peerTextCap && from < len(busMsgs) {
+				break
+			}
+			from--
+		}
+		return busMsgs[from:], from > 0
+	}
+	combined := make([]peerMessage, 0, len(claudeMsgs)+len(busMsgs))
+	combined = append(combined, claudeMsgs...)
+	combined = append(combined, busMsgs...)
+	sort.SliceStable(combined, func(i, j int) bool { return combined[i].At < combined[j].At })
+	from, size := len(combined), 0
+	for from > 0 && len(combined)-from < peerMessagesCap {
+		size += len(combined[from-1].Text)
+		if size > peerTextCap && from < len(combined) {
+			break
+		}
+		from--
+	}
+	return combined[from:], claudeMore || from > 0
+}
+
 // cmdPeers prints {"peers":[…]} for one agent: who messaged it and whom it
 // messaged, newest first.
 func cmdPeers(args []string) int {
@@ -588,7 +855,7 @@ func cmdPeers(args []string) int {
 	if err != nil {
 		return fail(1, "peers: no such agent")
 	}
-	out := peersOf(m.SessionID)
+	out := peersOfTab(*ws, *tab, m.SessionID)
 	if *limit > 0 && len(out) > *limit {
 		out = out[:*limit]
 	}
@@ -613,12 +880,7 @@ func cmdPeerMessages(args []string) int {
 	if err != nil {
 		return fail(1, "peermessages: no such agent")
 	}
-	out, more := []peerMessage{}, false
-	if validSession(m.SessionID) {
-		if p := findTranscriptBySession(m.SessionID); p != "" {
-			out, more = readPeerMessages(p, *of, *name)
-		}
-	}
+	out, more := readTabPeerMessages(*ws, *tab, m.SessionID, *of, *name)
 	return printJSON(map[string]any{"messages": out, "more": more})
 }
 
@@ -654,9 +916,9 @@ func (s *server) kickPeers() {
 		}
 		s.peers.again.Store(false)
 		s.mu.Lock()
-		session := s.meta.SessionID
+		ws, tab, session := s.meta.Ws, s.meta.Tab, s.meta.SessionID
 		s.mu.Unlock()
-		list := peersOf(session)
+		list := peersOfTab(ws, tab, session)
 		s.peers.lastRun.Store(time.Now().UnixMilli())
 		b, _ := json.Marshal(list)
 		s.mu.Lock()

@@ -11,6 +11,7 @@ import (
 	"slices"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -166,16 +167,39 @@ func importList(args []string) int {
 	if err := fs.Parse(args); err != nil {
 		return fail(2, "import list: %v", err)
 	}
-	rows, err := listClaudeAgents(expandHome(*cwd))
-	if err != nil {
-		return fail(1, "import list: %v", err)
+	expandedCwd := expandHome(*cwd)
+	var (
+		rows      []claudeAgent
+		claudeErr error
+		agyRows   []agySession
+		agyErr    error
+		wg        sync.WaitGroup
+	)
+	wg.Add(2)
+	go func() {
+		defer wg.Done()
+		rows, claudeErr = listClaudeAgents(expandedCwd)
+	}()
+	go func() {
+		defer wg.Done()
+		if _, _, err := findAgySource(); err == nil {
+			agyRows, agyErr = listAgySessions(expandedCwd)
+		} else {
+			agyErr = err
+		}
+	}()
+	wg.Wait()
+	if claudeErr != nil && agyErr != nil {
+		return fail(1, "import list: %v", claudeErr)
 	}
 	type session struct {
 		ID        string `json:"id"`
 		SessionID string `json:"sessionId"`
 		Name      string `json:"name"`
 		Kind      string `json:"kind,omitempty"`
+		Backend   string `json:"backend,omitempty"`
 		StartedAt int64  `json:"startedAt"`
+		UpdatedAt int64  `json:"updatedAt,omitempty"`
 		State     string `json:"state"`
 		Status    string `json:"status,omitempty"`
 		Live      bool   `json:"live"`
@@ -192,13 +216,42 @@ func importList(args []string) int {
 			g = &group{Cwd: r.Cwd, Sessions: []session{}}
 			by[r.Cwd] = g
 		}
-		g.Sessions = append(g.Sessions, session{r.ID, r.SessionID, r.Name, r.Kind, r.StartedAt,
-			r.State, r.Status, r.live(), r.busy()})
+		g.Sessions = append(g.Sessions, session{
+			ID:        r.ID,
+			SessionID: r.SessionID,
+			Name:      r.Name,
+			Kind:      r.Kind,
+			Backend:   BackendClaude,
+			StartedAt: r.StartedAt,
+			State:     r.State,
+			Status:    r.Status,
+			Live:      r.live(),
+			Busy:      r.busy(),
+		})
 	}
-	// Closed agents' conversations, which claude no longer lists.
+	for _, r := range agyRows {
+		g := by[r.Cwd]
+		if g == nil {
+			g = &group{Cwd: r.Cwd, Sessions: []session{}}
+			by[r.Cwd] = g
+		}
+		g.Sessions = append(g.Sessions, session{
+			SessionID: r.SessionID,
+			Name:      r.Name,
+			Backend:   BackendAgy,
+			StartedAt: r.UpdatedAt,
+			UpdatedAt: r.UpdatedAt,
+			State:     r.State,
+			Status:    r.Status,
+			Live:      r.Live,
+			Busy:      r.Busy,
+		})
+	}
+	// Closed agents' conversations, which claude/agy no longer lists.
 	for _, c := range readClosed() {
 		if slices.ContainsFunc(rows, func(r claudeAgent) bool { return r.SessionID == c.Session }) ||
-			(*cwd != "" && expandHome(c.Cwd) != expandHome(*cwd)) || !c.hasTranscript() {
+			slices.ContainsFunc(agyRows, func(r agySession) bool { return r.SessionID == c.Session }) ||
+			(*cwd != "" && !sameDirPath(expandHome(c.Cwd), expandedCwd)) || !c.hasTranscript() {
 			continue
 		}
 		g := by[c.Cwd]
@@ -206,7 +259,13 @@ func importList(args []string) int {
 			g = &group{Cwd: c.Cwd, Sessions: []session{}}
 			by[c.Cwd] = g
 		}
-		g.Sessions = append(g.Sessions, session{SessionID: c.Session, Name: c.Name, StartedAt: c.At, State: "done"})
+		g.Sessions = append(g.Sessions, session{
+			SessionID: c.Session,
+			Name:      c.Name,
+			Backend:   normalizeBackend(c.Backend),
+			StartedAt: c.At,
+			State:     "done",
+		})
 	}
 	groups := make([]*group, 0, len(by))
 	for _, g := range by {
@@ -243,25 +302,82 @@ func importList(args []string) int {
 	return printJSON(out)
 }
 
-// importStatus says whether a Claude Code session is still alive: what the
-// app asks before it starts a relay on it, since Claude refuses to resume a
-// session that runs in the background elsewhere.
+// importStatus says whether a Claude Code or agy session is still alive: what
+// the app asks before it starts a relay on it, since backends refuse to
+// resume a session that runs elsewhere.
 func importStatus(args []string) int {
 	fs := newFlags("import status")
 	session := fs.String("session", "", "")
+	backend := fs.String("backend", "", "")
 	if err := fs.Parse(args); err != nil {
 		return fail(2, "import status: %v", err)
 	}
-	if !validSession(*session) {
-		return fail(2, "import status: --session is not a session id")
+	backendID := ""
+	if *backend != "" {
+		parsed, err := parseBackend(*backend)
+		if err != nil || (parsed != BackendClaude && parsed != BackendAgy) {
+			return fail(2, "import status: unsupported --backend %q", *backend)
+		}
+		backendID = parsed
 	}
-	rows, err := listClaudeAgents("")
-	if err != nil {
-		return fail(1, "import status: %v", err)
+	switch backendID {
+	case BackendClaude:
+		if !validSession(*session) {
+			return fail(2, "import status: --session is not a session id")
+		}
+	case BackendAgy:
+		if !validSessionForBackend(BackendAgy, *session) {
+			return fail(2, "import status: --session is not a session id")
+		}
+	default:
+		if !validAnySession(*session) {
+			return fail(2, "import status: --session is not a session id")
+		}
 	}
-	if r := findSession(rows, *session); r != nil {
-		return printJSON(map[string]any{"found": true, "live": r.live(), "busy": r.busy(),
-			"id": r.ID, "state": r.State, "status": r.Status, "cwd": r.Cwd})
+
+	if (backendID == "" || backendID == BackendClaude) && validSession(*session) {
+		rows, err := listClaudeAgents("")
+		if err != nil {
+			if backendID == BackendClaude {
+				return fail(1, "import status: %v", err)
+			}
+		} else if r := findSession(rows, *session); r != nil {
+			return printJSON(map[string]any{"found": true, "backend": BackendClaude, "live": r.live(), "busy": r.busy(),
+				"id": r.ID, "state": r.State, "status": r.Status, "cwd": r.Cwd})
+		} else if backendID == BackendClaude {
+			return printJSON(map[string]any{"found": false, "backend": BackendClaude, "live": false, "busy": false})
+		}
+	}
+
+	if backendID == "" || backendID == BackendAgy {
+		if _, _, err := findAgySource(); err != nil {
+			if backendID == BackendAgy {
+				return fail(1, "import status: %v", err)
+			}
+		} else {
+			s, err := agySessionStatus(*session)
+			if err != nil {
+				if backendID == BackendAgy {
+					return fail(1, "import status: %v", err)
+				}
+			} else if s != nil {
+				res := map[string]any{
+					"found":   true,
+					"backend": BackendAgy,
+					"live":    s.Live,
+					"busy":    s.Busy,
+					"id":      "",
+					"state":   s.State,
+					"status":  s.Status,
+				}
+				if s.Cwd != "" {
+					res["cwd"] = s.Cwd
+				}
+				return printJSON(res)
+			} else if backendID == BackendAgy {
+				return printJSON(map[string]any{"found": false, "backend": BackendAgy, "live": false, "busy": false})
+			}
+		}
 	}
 	return printJSON(map[string]any{"found": false, "live": false, "busy": false})
 }
@@ -323,7 +439,7 @@ func relaysOn(session, ws, tab string) (out []relay) {
 			}
 			dir := agentDir(w.Name(), t.Name())
 			m, err := readMeta(dir)
-			if err == nil && m.SessionID == session && !m.Exited && agentRunning(dir) {
+			if err == nil && m.ownsSession(session) && !m.Exited && agentRunning(dir) {
 				out = append(out, relay{w.Name(), t.Name(), m})
 			}
 		}
@@ -355,24 +471,40 @@ func stopOrphans(orphans []relay) int {
 	return 0
 }
 
-// importAdopt resumes a Claude Code session as a jeansh-agent tab. A session
-// whose process is alive is never touched without --stop (and --force when it
-// is mid-turn): stopping loses a pending ask, which the app has told the user.
-// What would make the start fail or make a second copy is looked at first, so
-// that nothing is stopped for it: the agent of a gone workspace included.
+// importAdopt resumes a Claude Code or agy session as a jeansh-agent tab. A
+// session whose process is alive is never touched without --stop (and --force
+// when it is mid-turn); live interactive sessions (including active agy
+// sessions) are refused safely without force-killing. What would make the
+// start fail or make a second copy is looked at first, so that nothing is
+// stopped for it: the agent of a gone workspace included.
 func importAdopt(args []string) int {
 	fs := newFlags("import adopt")
 	session := fs.String("session", "", "")
 	ws := fs.String("ws", "", "")
 	tab := fs.String("tab", "", "")
 	name := fs.String("name", "", "")
+	backend := fs.String("backend", "", "")
 	stop := fs.Bool("stop", false, "")
 	force := fs.Bool("force", false, "")
 	if err := fs.Parse(args); err != nil {
 		return fail(2, "import adopt: %v", err)
 	}
-	if !validSession(*session) || !validID(*ws) || !validID(*tab) {
-		return fail(2, "import adopt: --session (a uuid), --ws and --tab are required")
+	backendID := ""
+	if *backend != "" {
+		parsed, err := parseBackend(*backend)
+		if err != nil || (parsed != BackendClaude && parsed != BackendAgy) {
+			return fail(2, "import adopt: unsupported --backend %q", *backend)
+		}
+		backendID = parsed
+	}
+	sessionValid := validAnySession(*session)
+	if backendID == BackendClaude {
+		sessionValid = validSession(*session)
+	} else if backendID == BackendAgy {
+		sessionValid = validSessionForBackend(BackendAgy, *session)
+	}
+	if !sessionValid || !validID(*ws) || !validID(*tab) {
+		return fail(2, "import adopt: --session, --ws and --tab are required")
 	}
 	// One adopt at a time: two devices taking the same session over would else
 	// both find it free.
@@ -406,7 +538,7 @@ func importAdopt(args []string) int {
 	// would hand that one back, after this one was stopped for nothing, or
 	// write over the record of one that sleeps. With this one (another device
 	// took it over) it is joined, and nothing more; but one that sleeps has no
-	// claude of its own, so what runs the session is looked at as for any.
+	// child of its own, so what runs the session is looked at as for any.
 	dir := agentDir(*ws, *tab)
 	m, merr := readMeta(dir)
 	running := agentRunning(dir)
@@ -415,22 +547,135 @@ func importAdopt(args []string) int {
 	}
 	held := false
 	if merr == nil && !m.Exited && (running || m.State == "sleeping") {
-		if m.SessionID != *session {
+		if !m.ownsSession(*session) {
 			return fail(2, "import adopt: the agent %s/%s already runs another session; nothing was stopped", *ws, *tab)
 		}
 		if running && m.State != "sleeping" {
 			if code := stopOrphans(orphans); code != 0 {
 				return code
 			}
-			return startAgent([]string{"--ws", *ws, "--tab", *tab, "--cwd", m.Cwd, "--resume", *session}, true)
+			effBackend := backendID
+			if effBackend == "" {
+				effBackend = normalizeBackend(m.Backend)
+			}
+			return startAgent([]string{"--ws", *ws, "--tab", *tab, "--cwd", m.Cwd, "--backend", effBackend, "--resume", *session}, true)
 		}
 		held = true
-	} else if !running && merr == nil && !m.Exited && m.SessionID == *session {
+	} else if !running && merr == nil && !m.Exited && m.ownsSession(*session) {
 		held = true // its relay is gone
 	}
-	rows, err := listClaudeAgents("")
-	if err != nil {
-		return fail(1, "import adopt: %v", err)
+
+	if backendID == "" {
+		if held && m.Backend != "" {
+			backendID = normalizeBackend(m.Backend)
+		} else if len(orphans) > 0 && orphans[0].m.Backend != "" {
+			backendID = normalizeBackend(orphans[0].m.Backend)
+		}
+	}
+
+	var rows []claudeAgent
+	var claudeErr error
+	if backendID == "" || backendID == BackendClaude {
+		if validSession(*session) {
+			rows, claudeErr = listClaudeAgents("")
+			if claudeErr == nil {
+				filtered := slices.DeleteFunc(slices.Clone(rows), func(r claudeAgent) bool {
+					return slices.ContainsFunc(own, func(pid int) bool { return startedBy(r.Pid, pid) })
+				})
+				if findSession(filtered, *session) != nil {
+					backendID = BackendClaude
+				}
+			}
+		}
+	}
+
+	if backendID == "" {
+		if _, _, aerr := findAgySource(); aerr == nil {
+			if agyRows, lerr := listAgySessions(""); lerr == nil {
+				if slices.ContainsFunc(agyRows, func(s agySession) bool { return s.SessionID == *session }) {
+					backendID = BackendAgy
+				}
+			}
+		}
+	}
+	if backendID == "" {
+		if c := findClosed(*session); c != nil {
+			backendID = normalizeBackend(c.Backend)
+		} else {
+			backendID = BackendClaude
+		}
+	}
+
+	if backendID == BackendAgy {
+		agyRows, err := listAgySessions("")
+		if err != nil {
+			return fail(1, "import adopt: %v", err)
+		}
+		var agySess *agySession
+		for i := range agyRows {
+			if agyRows[i].SessionID == *session {
+				agySess = &agyRows[i]
+				break
+			}
+		}
+		if agySess == nil {
+			cwd, title := "", ""
+			if c := findClosed(*session); c != nil && normalizeBackend(c.Backend) == BackendAgy {
+				cwd, title = c.Cwd, c.Name
+			} else if held {
+				cwd, title = m.Cwd, m.Name
+			} else if len(orphans) > 0 {
+				cwd, title = orphans[0].m.Cwd, orphans[0].m.Name
+			} else {
+				return fail(2, "import adopt: no session %s in agy", *session)
+			}
+			agySess = &agySession{SessionID: *session, Cwd: cwd, Name: title}
+		}
+		if st, err := os.Stat(expandHome(agySess.Cwd)); err != nil || !st.IsDir() {
+			return fail(2, "import adopt: its folder %q is not there; nothing was stopped", agySess.Cwd)
+		}
+		if len(orphans) > 0 {
+			if code := stopOrphans(orphans); code != 0 {
+				return code
+			}
+			if st, err := agySessionStatus(*session); err == nil && st != nil {
+				agySess.Live = st.Live
+				agySess.Busy = st.Busy
+				agySess.State = st.State
+				agySess.Status = st.Status
+			}
+		}
+		if agySess.Live {
+			printJSON(map[string]any{
+				"error":  "this agy session is currently active; close it there first",
+				"code":   "session_live",
+				"state":  agySess.State,
+				"status": agySess.Status,
+				"live":   true,
+				"busy":   agySess.Busy,
+				"needs":  nil,
+			})
+			return exitLive
+		}
+		n := *name
+		if n == "" {
+			n = agySess.Name
+		}
+		sargs := []string{"--ws", *ws, "--tab", *tab, "--cwd", agySess.Cwd, "--backend", BackendAgy, "--resume", *session}
+		if n != "" {
+			sargs = append(sargs, "--name", n)
+		}
+		return startAgent(sargs, held)
+	}
+
+	if claudeErr != nil {
+		return fail(1, "import adopt: %v", claudeErr)
+	}
+	if rows == nil {
+		rows, err = listClaudeAgents("")
+		if err != nil {
+			return fail(1, "import adopt: %v", err)
+		}
 	}
 	rows = slices.DeleteFunc(rows, func(r claudeAgent) bool {
 		return slices.ContainsFunc(own, func(pid int) bool { return startedBy(r.Pid, pid) })

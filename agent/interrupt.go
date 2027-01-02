@@ -53,8 +53,17 @@ func (s *server) interrupt(c *client, rid string, sendNow bool, uuid string) {
 	s.mu.Lock()
 	if !sendNow {
 		s.dropLimitLocked("stopped") // a Stop: nothing goes on by itself
+		s.outboxDraining = false
 	}
 	switch {
+	case s.state == "waking" && !sendNow && len(s.queue) > 0 && !s.handed:
+		s.queue, s.queueSeq = nil, nil
+		s.wakeStopped = true
+		if s.pickStop != nil {
+			close(s.pickStop)
+			s.pickStop = nil
+		}
+		s.emitRelayLocked(map[string]any{"relay": "interrupted", "by": c.label})
 	case s.state == "waking":
 		s.sendToLocked(c, map[string]any{"relay": "interrupt_failed", "request_id": rid,
 			"reason": "Claude is still waking up: stop it once it is running."})
@@ -68,16 +77,11 @@ func (s *server) interrupt(c *client, rid string, sendNow bool, uuid string) {
 		in := &interruption{id: rid, by: c.label, sendNow: sendNow}
 		s.intr = in
 		in.timer = time.AfterFunc(interruptWait(), func() { s.interruptLate(in) })
+		b := s.backend
 		s.mu.Unlock()
-		req := map[string]any{"subtype": "interrupt"}
-		if sendNow {
-			req["send_now"] = true
-			if uuid != "" && len(uuid) <= messageUUIDLimit {
-				req["message_uuid"] = uuid
-			}
+		if b != nil {
+			b.Interrupt(rid, sendNow, uuid)
 		}
-		line, _ := json.Marshal(map[string]any{"type": "control_request", "request_id": rid, "request": req})
-		s.writeClaude(line)
 		return
 	}
 	s.mu.Unlock()

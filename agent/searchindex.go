@@ -185,14 +185,20 @@ func refreshIndex() error {
 	return err
 }
 
-// forgotten says that an indexed transcript is to leave the index: it is gone,
-// or every workspace file was read and no tab names it. One under another
+// forgotten says that an indexed conversation file is to leave the index: it is
+// gone, or every workspace file was read and no tab names it. One under another
 // Claude Code folder than this process's is left to whoever knows that folder.
 func forgotten(path string, named map[string]bool, allRead bool) bool {
 	if _, err := os.Stat(path); errors.Is(err, fs.ErrNotExist) {
 		return true
 	}
-	return allRead && !named[strings.TrimSuffix(filepath.Base(path), ".jsonl")] &&
+	if !allRead {
+		return false
+	}
+	if strings.HasPrefix(path, agentsRoot()+string(filepath.Separator)) {
+		return !named[path]
+	}
+	return !named[strings.TrimSuffix(filepath.Base(path), ".jsonl")] &&
 		strings.HasPrefix(path, filepath.Join(claudeConfigDir(), "projects")+string(filepath.Separator))
 }
 
@@ -200,6 +206,9 @@ func sessionsOf(tabs []searchTab) map[string]bool {
 	named := map[string]bool{}
 	for _, t := range tabs {
 		named[t.session] = true
+		if validID(t.ws) && validID(t.tab) {
+			named[ledgerPath(agentDir(t.ws, t.tab))] = true
+		}
 	}
 	return named
 }
@@ -280,6 +289,7 @@ func syncIndex() error {
 			}
 		}
 	}
+	pruneHistoryIndexes(tabs, allRead)
 	// Before the reading, which can take minutes, and after it: a transcript
 	// that was cut or rewritten is dropped there.
 	if err := purge(db); err != nil {

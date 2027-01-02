@@ -404,11 +404,11 @@ class RedisWorkspaceState extends State<RedisWorkspace> {
                         folderShare(child.count, _keys.length),
                         style: mono.copyWith(color: p.muted, fontSize: 11),
                       ),
-                      IconButton(
+                      TuiIconButton(
+                        icon: '',
+                        data: Icons.delete_outline,
+                        color: p.red,
                         tooltip: 'Delete everything under ${child.path}',
-                        visualDensity: VisualDensity.compact,
-                        iconSize: 16,
-                        icon: Icon(Icons.delete_outline, color: p.red),
                         onPressed: () => _deleteMatching(
                           '${_escape(child.path)}*',
                           type: _type.isEmpty ? null : _type,
@@ -492,31 +492,26 @@ class RedisWorkspaceState extends State<RedisWorkspace> {
                     ),
                   ],
                   const Spacer(),
-                  PopupMenuButton<String>(
+                  MenuButton<VoidCallback>(
                     tooltip: 'More',
-                    onSelected: (v) {
-                      if (v == 'new') _newKey();
-                      if (v == 'bulk') {
-                        _deleteMatching(
+                    entries: [
+                      menuAction('New key…', _newKey),
+                      menuAction('Open CLI', () => setState(() => _cli = true)),
+                      menuAction(
+                        'Delete keys matching…',
+                        () => _deleteMatching(
                           redisPattern(_filter.text),
                           type: _type.isEmpty ? null : _type,
-                        );
-                      }
-                      if (v == 'cli') setState(() => _cli = true);
-                    },
-                    itemBuilder: (_) => const [
-                      PopupMenuItem(value: 'new', child: Text('New key…')),
-                      PopupMenuItem(value: 'cli', child: Text('Open CLI')),
-                      PopupMenuItem(
-                        value: 'bulk',
-                        child: Text('Delete keys matching…'),
+                        ),
                       ),
                     ],
+                    onSelected: (run) => run(),
                   ),
-                  IconButton(
+                  TuiIconButton(
+                    icon: '',
+                    data: Icons.add,
                     tooltip: 'New key',
                     onPressed: _newKey,
-                    icon: const Icon(Icons.add),
                   ),
                 ],
               ),
@@ -544,11 +539,7 @@ class RedisWorkspaceState extends State<RedisWorkspace> {
                 ),
               ),
               if (_scanning)
-                const SizedBox(
-                  width: 16,
-                  height: 16,
-                  child: CircularProgressIndicator(strokeWidth: 2),
-                )
+                const TuiSpinner()
               else if (_cursor != '0')
                 TuiButton(
                   label: 'Load more',

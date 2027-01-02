@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
@@ -14,6 +15,7 @@ import 'package:sshbox/src/db/safety/safety_gate.dart' hide SqlDialect;
 import 'package:sshbox/src/security/app_lock.dart'
     show BiometricAuth, BiometricResult;
 import 'package:sshbox/src/ui/db_safety_dialogs.dart';
+import 'package:sshbox/src/ui/redis/redis_cli.dart';
 import 'package:sshbox/src/ui/redis/redis_workspace.dart';
 import 'package:sshbox/src/ui/tui.dart';
 
@@ -135,6 +137,48 @@ class _Ops extends RedisOps {
   }) async {
     unlinked.addAll(keys);
     return keys.length;
+  }
+}
+
+/// Each read waits until the test lets it go.
+class _Slow extends _Ops {
+  final keys = Completer<void>();
+  final header = Completer<void>();
+  final text = Completer<void>();
+  final fields = Completer<void>();
+
+  @override
+  Future<RedisPage<String>> scan({
+    String cursor = '0',
+    String match = '*',
+    String? type,
+    int count = 500,
+  }) async {
+    await keys.future;
+    return super.scan(cursor: cursor, match: match, type: type, count: count);
+  }
+
+  @override
+  Future<RedisKeyInfo> info(String key) async {
+    await header.future;
+    return super.info(key);
+  }
+
+  @override
+  Future<String?> getString(String key) async {
+    await text.future;
+    return super.getString(key);
+  }
+
+  @override
+  Future<RedisPage<(String, String)>> hashPage(
+    String key, {
+    String cursor = '0',
+    String match = '*',
+    int count = 100,
+  }) async {
+    await fields.future;
+    return super.hashPage(key, cursor: cursor, match: match, count: count);
   }
 }
 
@@ -652,6 +696,96 @@ void main() {
       expect(find.textContaining('unsaved'), findsNothing);
     });
   }
+
+  testWidgets('the menu and the key\'s type are the shared ones', (
+    tester,
+  ) async {
+    await _pump(tester, _Ops(), _Gate());
+    await tester.tap(find.text('plain'));
+    await tester.pumpAndSettle();
+    expect(tester.widget<TuiBadge>(find.byType(TuiBadge)).label, 'STRING');
+    await tester.tap(find.byTooltip('More'));
+    await tester.pumpAndSettle();
+    expect(find.byType(TuiMenuRow), findsNWidgets(3));
+    await tester.tap(find.text('Open CLI'));
+    await tester.pumpAndSettle();
+    expect(find.byType(RedisCli), findsOneWidget);
+  });
+
+  testWidgets(
+    'its icon buttons are the shared one, 48 dp where a finger presses',
+    (tester) async {
+      await _pump(tester, _Ops(), _Gate());
+      final side = defaultTargetPlatform == TargetPlatform.macOS ? 32.0 : 48.0;
+      void shared(String tooltip) => expect(
+        tester.getSize(
+          find.byWidgetPredicate(
+            (w) => w is TuiIconButton && w.tooltip == tooltip,
+          ),
+        ),
+        Size.square(side),
+        reason: tooltip,
+      );
+      shared('New key');
+      shared('Delete everything under user:');
+      await tester.tap(find.text('plain'));
+      await tester.pumpAndSettle();
+      for (final tooltip in [
+        'Copy name',
+        'Refresh',
+        'Rename',
+        'Delete key',
+        'Copy value',
+      ]) {
+        shared(tooltip);
+      }
+      expect(find.byType(IconButton), findsNothing);
+    },
+    variant: const TargetPlatformVariant({
+      TargetPlatform.android,
+      TargetPlatform.macOS,
+    }),
+  );
+
+  testWidgets('every wait spins with the shared spinner', (tester) async {
+    final ops = _Slow();
+    tester.view.physicalSize = const Size(1200, 900);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: RedisWorkspace(ops: ops, gate: _Gate()),
+        ),
+      ),
+    );
+    void spins() {
+      expect(find.byType(TuiSpinner), findsOneWidget);
+      expect(find.byType(CircularProgressIndicator), findsNothing);
+    }
+
+    await tester.pump();
+    spins(); // the keys
+    ops.keys.complete();
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('plain'));
+    await tester.pump();
+    spins(); // the key's header
+    ops.header.complete();
+    await tester.pump();
+    await tester.pump();
+    spins(); // the string
+    ops.text.complete();
+    await tester.pumpAndSettle();
+    expect(find.byType(TuiSpinner), findsNothing);
+    await tester.tap(find.text('h'));
+    await tester.pump();
+    await tester.pump();
+    spins(); // the rows
+    ops.fields.complete();
+    await tester.pumpAndSettle();
+    expect(find.byType(TuiSpinner), findsNothing);
+  });
 
   // Last: the font it loads stays for the rest of the run.
   testWidgets('Redis page stacks in a narrow card inside a wide window', (

@@ -18,7 +18,7 @@ const Protocol = 1
 // first: `history` (its verbs), `tail` (attach --tail) and `bring` (`import
 // adopt` safe to take a running session over with, and what `import list`
 // says for it) and `limit` (going on by itself after a usage limit).
-var features = []string{"history", "tail", "bring", "limit"}
+var features = []string{"history", "tail", "bring", "limit", "backends", "switch_backend", "providers", "daemon_grpc"}
 
 // Version is stamped by tools/build_agent.sh with the release's X.Y.Z
 // (-ldflags -X main.Version=…), so an app of that release finds the same
@@ -42,23 +42,50 @@ func run(args []string) int {
 	if len(args) == 0 {
 		return usage()
 	}
+	forceDaemon := false
+	for len(args) > 0 && (args[0] == "--daemon" || args[0] == "-daemon") {
+		forceDaemon = true
+		args = args[1:]
+	}
+	if len(args) == 0 {
+		return usage()
+	}
 	rest := args[1:]
 	// Nothing in a released helper (profile_off.go).
 	defer profileStart(args[0])()
 	switch args[0] {
 	case "version":
 		return printJSON(versionAnswer())
+	case "backends":
+		return cmdBackends(rest)
+	case "providers":
+		return cmdProviders(rest)
 	case "start":
+		if code, handled := tryDaemonStart(rest, forceDaemon); handled {
+			return code
+		}
 		return cmdStart(rest)
 	case "_serve":
 		return cmdServe(rest)
 	case "attach":
+		if code, handled := tryDaemonAttach(rest, forceDaemon); handled {
+			return code
+		}
 		return cmdAttach(rest)
 	case "list":
+		if code, handled := tryDaemonList(rest, forceDaemon); handled {
+			return code
+		}
 		return cmdList(rest)
 	case "stop":
+		if code, handled := tryDaemonStop(rest, forceDaemon); handled {
+			return code
+		}
 		return cmdStop(rest)
 	case "ws":
+		if code, handled := tryDaemonWS(rest, forceDaemon); handled {
+			return code
+		}
 		return cmdWS(rest)
 	case "sleep":
 		return cmdSleep(rest)
@@ -66,6 +93,8 @@ func run(args []string) int {
 		return cmdIdle(rest)
 	case "limit":
 		return cmdLimit(rest)
+	case "handover":
+		return cmdHandover(rest)
 	case "import":
 		return cmdImport(rest)
 	case "search":
@@ -112,8 +141,16 @@ func run(args []string) int {
 		return cmdDB(rest)
 	case "db-bridge":
 		return cmdDBBridge(rest)
+	case "bridge":
+		return cmdBridge(rest)
+	case "daemon":
+		return cmdDaemon(rest)
 	case "mcp-db":
 		return cmdMCPDB(rest)
+	case "mcp-history":
+		return cmdMCPHistory(rest)
+	case "mcp-bus":
+		return cmdMCPBus(rest)
 	case "jobs":
 		return cmdJobs(rest)
 	case "_sh":
@@ -129,12 +166,15 @@ func run(args []string) int {
 func usage() int {
 	fmt.Fprintln(os.Stderr, `usage: jeansh-agent <command>
   version
-  start  --ws W --tab T --cwd DIR [--name N] [--model M] [--permission-mode M] [--resume ID] [--idle DUR] [-- claude args]
+  backends
+  providers list | set | remove --id ID
+  start  --ws W --tab T --cwd DIR [--name N] [--model M] [--permission-mode M] [--backend B | --provider P] [--resume ID] [--idle DUR] [-- claude args]
   attach --ws W --tab T [--from SEQ] [--label L] [--tail BYTES]
   list   [--ws W]
   stop   --ws W --tab T
   idle   --default V | --ws W --tab T [--set V]   (V: 5m, 1h, never; default for an agent follows the host)
   limit  [--default on|off]                        (go on by itself when the usage limit resets)
+  handover --ws W --tab T [--to B] [--cwd DIR] [--session S] [--reason R] [--max-diff N] [--max-tokens N] [--max-job-lines N] [--no-freeze] [--no-persist] [--format json|markdown|envelope]
   import list [--cwd P] [--folder P]... [--ws W --tab T --peer NAME] | status --session S | adopt --session S --ws W --tab T [--name N] [--stop] [--force]
   transcript --session S [--max BYTES]
   history open --session S [--tail N] | page --session S --before ID|--after ID [--limit N]
@@ -151,8 +191,12 @@ func usage() int {
   ws list | get ID | put ID [--if-updated TS] | delete ID
   jobs list|stop|tail --ws W --tab T [--id ID] [--lines N]
   db grants|grant|revoke --ws W [--tab T] [--fp F] | db-bridge --label L | mcp-db --ws W --tab T
+  bridge [--sock PATH] (pipe stdin/stdout to the local daemon Unix socket)
+  daemon [install|uninstall|status|restart|stop] [--sock PATH] (run or manage the persistent host daemon)
+  mcp-history --ws W --tab T
+  mcp-bus --ws W --tab T [--token TOK] [--bus-sock PATH]
   hook presend | listagents | session-start (Claude Code hooks) | install | uninstall | status [--file F]
-  login (claude auth login on this host, its words on stdout, what is typed on stdin)`)
+  login [--backend claude|agy] (claude auth login or agy login --no-browser on this host, its words on stdout, what is typed on stdin)`)
 	return 2
 }
 

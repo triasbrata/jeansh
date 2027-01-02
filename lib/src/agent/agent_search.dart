@@ -105,12 +105,14 @@ typedef AgentSearchOpen = Future<CommandChannel> Function(String command);
 class AgentSearch extends ChangeNotifier {
   AgentSearch(
     this._open, {
+    this.cli,
     this.debounce = const Duration(milliseconds: 200),
     this.limit = 50,
     this.timeout = const Duration(seconds: 30),
   });
 
   final AgentSearchOpen _open;
+  final AgentCli? cli;
   final Duration debounce;
   final int limit;
 
@@ -163,6 +165,20 @@ class AgentSearch extends ChangeNotifier {
       );
     });
     try {
+      final hostCli = cli;
+      if (hostCli != null && await hostCli.resolveGrpc() != null) {
+        final result = await hostCli.search(q, limit: limit);
+        if (_disposed || run != _run) return;
+        _timer?.cancel();
+        _set(
+          AgentSearchState(
+            query: q,
+            hits: List.of(result.hits),
+            truncated: result.truncated,
+          ),
+        );
+        return;
+      }
       final channel = await _open(AgentCommands.search(q, limit: limit));
       if (_disposed || run != _run) {
         channel.close();

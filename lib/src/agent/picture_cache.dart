@@ -16,8 +16,7 @@ typedef PictureKey = ({String? host, String ref});
 /// the limit together, else they would be read without end.
 ///
 /// Flutter's image cache keeps what it decoded, under [PictureKey]s, so it
-/// never holds a picture's file: a thumbnail stays when the bytes go, and a
-/// picture drawn whole goes with them.
+/// never holds a picture's file: a thumbnail stays when the bytes go.
 class PictureCache extends ChangeNotifier {
   PictureCache({this.limit = 24 * 1024 * 1024});
 
@@ -127,10 +126,7 @@ class PictureCache extends ChangeNotifier {
       }
     }
     for (final key in drop) {
-      final picture = HostPicture(key, this);
-      for (final most in _kept.remove(key)!.whole) {
-        unawaited(_within(picture, most).evict());
-      }
+      _kept.remove(key);
     }
     return drop.isNotEmpty;
   }
@@ -141,23 +137,6 @@ class _Kept {
 
   final Uint8List bytes;
   final chats = <Object>{};
-
-  /// The sizes it was drawn whole at, each an image cache entry of its own.
-  final whole = <int>{};
-}
-
-ResizeImage _within(ImageProvider image, int most) => ResizeImage(
-  image,
-  width: most,
-  height: most,
-  policy: ResizeImagePolicy.fit,
-);
-
-/// [image] as a viewer draws it, no more than [most] pixels each way. A
-/// host's picture is noted, to leave the image cache when it is dropped.
-ImageProvider wholePicture(ImageProvider image, int most) {
-  if (image is HostPicture) image.cache._kept[image.picture]?.whole.add(most);
-  return _within(image, most);
 }
 
 /// A picture of [cache]. Named by its host and ref alone, so that neither

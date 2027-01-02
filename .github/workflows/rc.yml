@@ -46,8 +46,9 @@ jobs:
           echo "name=$name" >> "$GITHUB_OUTPUT"
 
   # The app, standing beside an installed 1.x: its own name, bundle id and
-  # keychain service, so none of 1.x's data is read or changed. No update
-  # host and no crash reporting, so no secret and no `release` environment.
+  # keychain service, so none of 1.x's data is read or changed. Its update host
+  # is this repository's public GitHub releases, and crash reporting stays off,
+  # so still no secret and no `release` environment.
   mac:
     needs: version
     runs-on: macos-latest
@@ -77,6 +78,7 @@ jobs:
           flutter build macos --release \
             --build-name "${NAME%-rc.*}" --build-number "$GITHUB_RUN_NUMBER" \
             --dart-define "JEANSH_VERSION=$NAME+$GITHUB_RUN_NUMBER" \
+            --dart-define "JEANSH_UPDATE_HOST=https://github.com/triasbrata/wren/releases/download" \
             --dart-define "MACOS_KEYCHAIN_SERVICE=$id"
           app="build/macos/Build/Products/Release/Wren RC.app"
           plutil -replace CFBundleShortVersionString -string "$NAME" "$app/Contents/Info.plist"
@@ -177,3 +179,40 @@ jobs:
           zip="Wren-RC-$NAME-macos.zip"
           (cd check && sha256sum --strict -c "$zip.sha256") ||
             { echo "::error::the release's $zip does not match its sum"; exit 1; }
+
+          # Rolling RC update feed on prerelease v2-rc-latest (--latest=false
+          # so v1.0.x stays GitHub's latest release). Built from the verified
+          # zip read back off v$NAME.
+          sha=$(awk '{ print $1 }' "check/$zip.sha256")
+          size=$(wc -c < "check/$zip" | tr -d '[:space:]')
+          jq -n \
+            --arg v "$NAME" \
+            --argjson b "$GITHUB_RUN_NUMBER" \
+            --arg p "v$NAME/$zip" \
+            --arg s "$sha" \
+            --argjson z "$size" \
+            '{version: $v, build: $b, platforms: {macos: {path: $p, size: $z, sha256: $s}}}' \
+            > dist/mac/rc-latest.json
+          cat dist/mac/rc-latest.json
+
+          gh release view v2-rc-latest --repo "$GITHUB_REPOSITORY" > /dev/null 2>&1 ||
+            gh release create v2-rc-latest --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
+              --prerelease --latest=false --title "Wren 2.0 RC update feed" \
+              --notes "Rolling update feed for Wren 2.0 RC builds (rc-latest.json). Do not download directly."
+          gh release upload v2-rc-latest dist/mac/rc-latest.json --repo "$GITHUB_REPOSITORY" --clobber
+
+          # Read back rc-latest.json and verify it matches the uploaded zip.
+          mkdir -p check-feed
+          gh release download v2-rc-latest --repo "$GITHUB_REPOSITORY" \
+            --pattern rc-latest.json --dir check-feed
+          cmp dist/mac/rc-latest.json check-feed/rc-latest.json ||
+            { echo "::error::rc-latest.json on v2-rc-latest does not match what was built"; exit 1; }
+          jq -e \
+            --arg v "$NAME" \
+            --argjson b "$GITHUB_RUN_NUMBER" \
+            --arg p "v$NAME/$zip" \
+            --arg s "$sha" \
+            --argjson z "$size" \
+            '.version == $v and .build == $b and .platforms.macos.path == $p and .platforms.macos.size == $z and .platforms.macos.sha256 == $s' \
+            check-feed/rc-latest.json > /dev/null ||
+            { echo "::error::rc-latest.json does not match the uploaded $zip"; exit 1; }

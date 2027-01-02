@@ -9,6 +9,7 @@ import '../termul/termul_palette.dart';
 import '../termul/termul_theme.dart';
 import '../termul/tui_progress.dart';
 import '../termul/tui_row_close.dart';
+import '../termul/tui_text.dart';
 
 /// What stands in front of a [SidebarRow]'s icon.
 enum SidebarChevron {
@@ -68,6 +69,9 @@ class SidebarRow extends StatelessWidget {
     required this.label,
     this.title,
     this.emphasize = const [],
+    this.marks = const [],
+    this.heading,
+    this.lines = 1,
     this.depth = 0,
     this.chevron,
     this.onChevron,
@@ -127,6 +131,17 @@ class SidebarRow extends StatelessWidget {
 
   /// Words, in lower case, to mark wherever the label holds them.
   final List<String> emphasize;
+
+  /// Parts of the label to mark as [emphasize] marks words, each from one
+  /// offset to before another, such as what a search matched.
+  final List<(int, int)> marks;
+
+  /// A bold line over the label, such as the agent a search hit is in.
+  final String? heading;
+
+  /// How many lines the label may take before it is cut. One of several keeps
+  /// its weight while [selected], or picking it would wrap it anew.
+  final int lines;
 
   /// How many steps in the row sits.
   final int depth;
@@ -235,37 +250,9 @@ class SidebarRow extends StatelessWidget {
   static const double treeHeight = 28;
   static const double treeIndent = 14;
 
-  /// The label, what matches [emphasize] in [strong].
-  TextSpan _marked(TextStyle strong) {
-    final lower = label.toLowerCase();
-    // A letter whose lower case is longer would put the marks out of place.
-    if (emphasize.isEmpty || lower.length != label.length) {
-      return TextSpan(text: label);
-    }
-    final marked = List.filled(label.length, false);
-    for (final word in emphasize) {
-      for (
-        var at = lower.indexOf(word);
-        at >= 0;
-        at = lower.indexOf(word, at + word.length)
-      ) {
-        marked.fillRange(at, at + word.length, true);
-      }
-    }
-    final spans = <TextSpan>[];
-    var from = 0;
-    for (var i = 1; i <= label.length; i++) {
-      if (i < label.length && marked[i] == marked[from]) continue;
-      spans.add(
-        TextSpan(
-          text: label.substring(from, i),
-          style: marked[from] ? strong : null,
-        ),
-      );
-      from = i;
-    }
-    return TextSpan(children: spans);
-  }
+  /// The label, its [marks] and what matches [emphasize] in [strong].
+  TextSpan _marked(TextStyle strong) =>
+      tuiMarked(label, emphasize, strong, marks: marks);
 
   /// How far in from the row's content a fade ends with the ✕ over it, and
   /// without: 41 and 14 from the row's right edge.
@@ -293,7 +280,8 @@ class SidebarRow extends StatelessWidget {
       fontSize: 13,
       height: 1.3,
       color: tone ?? nameInk ?? p.text,
-      fontWeight: bold || (selected && tree == null && git == null)
+      fontWeight:
+          bold || (selected && lines == 1 && tree == null && git == null)
           ? FontWeight.w600
           : FontWeight.w400,
       decoration: struck ? TextDecoration.lineThrough : null,
@@ -390,8 +378,8 @@ class SidebarRow extends StatelessWidget {
             _marked(
               base.copyWith(color: p.accent, fontWeight: FontWeight.w700),
             ),
-            maxLines: 1,
-            softWrap: false,
+            maxLines: lines,
+            softWrap: lines > 1,
             overflow: cut,
             style: base,
           );
@@ -469,6 +457,14 @@ class SidebarRow extends StatelessWidget {
       mainAxisSize: MainAxisSize.min,
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
+        if (heading case final over?)
+          Text(
+            over,
+            maxLines: 1,
+            softWrap: false,
+            overflow: cut,
+            style: base.copyWith(fontWeight: FontWeight.w600),
+          ),
         Row(
           children: [
             if (detailYields)
@@ -543,9 +539,9 @@ class SidebarRow extends StatelessWidget {
         // A chevron to tap takes the left edge into its own room.
         (onChevron == null || chevronAtEnd ? 4 : 0) +
             (tree == null ? indent : treeIndent) * depth,
-        subtitle == null ? 0 : 4,
+        subtitle == null && lines == 1 ? 0 : 4,
         8,
-        subtitle == null ? 0 : 4,
+        subtitle == null && lines == 1 ? 0 : 4,
       ),
       child: Row(
         crossAxisAlignment: subtitle == null

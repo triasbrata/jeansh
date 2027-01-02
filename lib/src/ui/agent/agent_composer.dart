@@ -1,8 +1,21 @@
 import 'package:flutter/material.dart';
 
+import '../../agent/agent_cli.dart' show HostBackend;
+import '../../agent/workspace.dart' show AgentBackend;
+import '../../platform.dart';
+import '../composer_chips.dart' show showComposerMenu;
 import '../termul/termul_theme.dart';
+import '../termul/tui_chip.dart';
+import '../termul/tui_menu.dart';
 import '../termul/tui_text.dart';
 import '../termul/tui_tooltip.dart';
+
+/// Icon representing an agent backend in composer strips and menus.
+IconData agentBackendIcon(String backend) => switch (backend) {
+  AgentBackend.agy => Icons.hub_outlined,
+  _ when AgentBackend.isCustomProvider(backend) => Icons.api_outlined,
+  _ => Icons.memory_outlined,
+};
 
 /// The widest the composer and what sits above it grow, centred.
 const agentColumnWidth = 640.0;
@@ -19,6 +32,7 @@ class AgentComposer extends StatelessWidget {
     this.folder = '',
     this.folderPath = '',
     this.machine = '',
+    this.backend,
     this.places,
     this.ring,
     required this.attachments,
@@ -43,6 +57,7 @@ class AgentComposer extends StatelessWidget {
        folder = '',
        folderPath = '',
        machine = '',
+       backend = null,
        places = null,
        ring = null,
        attachments = const SizedBox.shrink(),
@@ -58,6 +73,10 @@ class AgentComposer extends StatelessWidget {
   final String folder;
   final String folderPath;
   final String machine;
+
+  /// Active backend chip shown beside [folder] and [machine] when [places] is
+  /// null.
+  final Widget? backend;
 
   /// The strip's left, where the place can still be chosen: a new agent's.
   /// Null says [folder] and [machine] as they are.
@@ -130,6 +149,10 @@ class AgentComposer extends StatelessWidget {
                               tip: composerPlaceNote,
                             ),
                           ),
+                          if (backend != null) ...[
+                            const SizedBox(width: 12),
+                            Flexible(child: backend!),
+                          ],
                         ],
                       ),
                 ),
@@ -242,5 +265,92 @@ class _Place extends StatelessWidget {
         ],
       ),
     );
+  }
+}
+
+/// Active backend chip in the agent composer strip. Displays the running
+/// backend (`Claude` or `Antigravity`) and accepts [onSwitch] for
+/// mid-conversation switching (#1399), enabled only when [canSwitch] is true
+/// (attached, idle, and not waiting on permission).
+class AgentBackendChip extends StatelessWidget {
+  const AgentBackendChip({
+    super.key,
+    required this.backend,
+    this.backends,
+    this.canSwitch = false,
+    this.disabledHint,
+    this.onSwitch,
+    this.box,
+  });
+
+  final String backend;
+
+  /// Discovered backends on this host; when provided, unavailable backends are
+  /// shown disabled with an install hint.
+  final List<HostBackend>? backends;
+  final bool canSwitch;
+  final String? disabledHint;
+  final ValueChanged<String>? onSwitch;
+  final FocusNode? box;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = TermulThemeData.of(context).palette;
+    final name = HostBackend.labelFor(backend, backends);
+    final switchable = onSwitch != null;
+    final interactive = switchable && canSwitch;
+    final tip = interactive
+        ? 'Backend: $name · Click to switch'
+        : switchable
+        ? 'Backend: $name\n${disabledHint ?? 'Wait for the agent to be idle before switching backend.'}'
+        : 'Backend: $name';
+    return TuiChip(
+      tapKey: const ValueKey('composer-backend'),
+      label: 'Backend $name',
+      tip: tip,
+      icon: agentBackendIcon(backend),
+      words: [name],
+      ink: interactive ? null : p.muted,
+      chevron: interactive,
+      onTap: interactive ? (anchor) => _pick(context, anchor) : null,
+    );
+  }
+
+  Future<void> _pick(BuildContext context, BuildContext anchor) async {
+    final choices = backends != null && backends!.isNotEmpty
+        ? backends!
+        : [
+            for (final id in AgentBackend.ids)
+              HostBackend(
+                id: id,
+                name: AgentBackend.label(id),
+                available: true,
+              ),
+          ];
+    final picked = await showComposerMenu<String>(
+      context,
+      anchor: anchor,
+      width: 240,
+      fromLeft: true,
+      entries: [
+        const TuiMenuHeader('Backend'),
+        for (final b in choices)
+          TuiMenuItem<String>(
+            key: ValueKey('choice-backend-${b.id}'),
+            value: b.id,
+            label: b.name,
+            leading: Icon(agentBackendIcon(b.id)),
+            checked: b.id == backend,
+            enabled: b.available,
+            line: !b.available
+                ? 'Not installed on this host'
+                : b.baseUrl.isNotEmpty
+                ? b.baseUrl
+                : null,
+          ),
+      ],
+    );
+    if (isDesktop && box?.context != null) box!.requestFocus();
+    if (picked != null && picked != backend) onSwitch?.call(picked);
   }
 }

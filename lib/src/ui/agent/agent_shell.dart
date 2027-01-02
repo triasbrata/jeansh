@@ -14,9 +14,10 @@ import '../../agent/agent_background.dart' show stripControls;
 import '../../agent/agent_chat.dart';
 import '../../agent/agent_processes.dart';
 import '../../agent/agent_schedules.dart' show ScheduleRun;
-import '../../chat/claude_chat.dart' show ChatSaid;
+import '../../chat/claude_chat.dart' show ChatPermission, ChatSaid;
 import '../../chat/claude_models.dart' show hostModelCatalog;
 import '../../agent/agent_cli.dart';
+import '../../agent/agent_draft_store.dart';
 import '../../db/ai/ade_databases.dart';
 import 'ade_db_access.dart';
 import 'ade_db_card.dart' show OpenInDatabase;
@@ -40,6 +41,7 @@ import '../../session/local_transport.dart' show localHostId;
 import '../../session/session_manager.dart';
 import '../chat_page.dart' show FolderPicker;
 import '../ctrl_click.dart' show LinkCandidate, LinkKind;
+import '../right_click.dart' show disabledAction;
 import '../terminal_page.dart' show openUrl;
 import '../toast.dart';
 import '../tui.dart';
@@ -51,6 +53,7 @@ import '../v2/agent_tab.dart';
 import '../v2/menu_sheet.dart';
 import '../v2/phone_tabs.dart';
 import '../v2/shell_scope.dart';
+import 'agent_bus_controls.dart';
 import 'agent_defaults.dart';
 import 'agent_details.dart';
 import 'machine_pictures.dart';
@@ -265,9 +268,13 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
           LiveAgentRemote(widget.session).exec,
           device: agentDeviceName(),
           host: widget.session.host.id,
+          open: widget.session.openChannel,
         ),
       );
   final Map<String, AgentChat> _chats = {};
+  AgentDraftStore? _ownDrafts;
+  AgentDraftStore get _drafts =>
+      AgentDraftScope.maybeOf(context) ?? (_ownDrafts ??= AgentDraftStore());
 
   /// The workspaces open in the rail (an accordion: several may be), kept for
   /// next time per host.
@@ -461,6 +468,16 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
 
     return AgentPane(
       needsYou: (chat?.waitsForAnswer ?? false) || _asking(wsId, tabId),
+      busControls: chat == null
+          ? null
+          : AgentBusControls(
+              paused: chat.busPaused,
+              pendingGates: chat.pendingBusAsks,
+              pauseReason: chat.busPauseReason,
+              onPause: chat.pauseBus,
+              onResume: chat.resumeBus,
+              onStopAllWorkers: chat.stopAllBusWorkers,
+            ),
       subAgents: chat == null ? const [] : panelSubAgents(chat),
       peers: chat == null ? const [] : _peersOf(chat, (ws: wsId, tab: tabId)),
       changed: changedFiles(history, root: project.path),
@@ -784,10 +801,15 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
     }
   }
 
-  /// The card shows a sub-agent and an agent is wanted: its conversation
-  /// takes the sub-agent's place.
+  /// The card shows a sub-agent of [wsId]/[tabId] and its conversation is
+  /// wanted: its conversation takes the sub-agent's place.
   void _leaveSubTab(String wsId, String tabId) {
-    if (widget.subTabs?.shown == null) return;
+    final shown = widget.subTabs?.shown;
+    if (shown == null ||
+        shown.workspaceId != wsId ||
+        shown.agentTabId != tabId) {
+      return;
+    }
     widget.onOpenSubTab?.call(wsId, tabId, const [], _agentName(wsId, tabId));
   }
 
@@ -821,6 +843,7 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
       t.agentTabId,
       chat,
       SubAgentTabView(
+        hostId: widget.session.host.id,
         chat: chat,
         agent: agent,
         chain: t.chain,
@@ -1258,6 +1281,7 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
         if (!mounted) return;
         _focusAsked();
         _openSelected();
+        unawaited(_ws.ensureBackends());
         await _syncIdleDefault();
       }),
     );
@@ -1329,6 +1353,7 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
       chat.dispose();
     }
     _panes?.remove(this);
+    _ownDrafts?.clear();
     if (widget.workspaces == null) _ws.dispose();
     super.dispose();
   }
@@ -1501,21 +1526,32 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
     final key = '$wsId/$projectId';
     final empty = _ws.selectedProject?.tabs.isEmpty ?? false;
     if (!empty || !_makingFirst.add(key)) return;
+    final project = _ws.selected?.project(projectId);
+    final backend = AgentBackend.normalize(project?.defaultBackend);
+    final isClaude = backend == AgentBackend.defaultId;
+    final defaultPermission = agentDefaults.value.permission;
+    final permissionMode = isClaude
+        ? defaultPermission
+        : BackendInfo.defaultsFor(backend).modes
+              .contains(ChatPermission.reported(defaultPermission))
+        ? defaultPermission
+        : null;
     final tab = await _guard(
       () => _ws.addTab(
         wsId,
         projectId,
-        model: agentDefaults.value.model,
-        permissionMode: agentDefaults.value.permission,
+        model: isClaude ? agentDefaults.value.model : null,
+        permissionMode: permissionMode,
+        backend: backend,
         onlyIfShown: true,
       ),
     );
     _makingFirst.remove(key);
-    if (tab is AgentTab) {
+    if (tab is AgentTab && isClaude) {
       _giveEffort(
         '$wsId/${tab.id}',
         startEffort(
-          hostModelCatalog(widget.session.host.id),
+          hostModelCatalog(widget.session.host.id, backend: tab.backend),
           agentDefaults.value.model,
           agentDefaults.effort.value,
         ),
@@ -1557,10 +1593,17 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
         if (tab != null) await _resetTabName((project: project!, tab: tab));
       case AgentMenuAction.sleepWhenIdle:
         if (tab != null) await _idleDialog((project: project!, tab: tab));
+      case AgentMenuAction.restartAgent:
+        if (tab != null) await _restartAgent(w.id, tab.id);
       case AgentMenuAction.reloadAgent:
         if (tab != null) await _reloadDialog(w.id, tab.id);
     }
   }
+
+  final _restarting = <String>{};
+
+  bool get _hostDisconnected =>
+      widget.onReconnect != null && !widget.session.isConnected;
 
   /// Whether each project's folder is on the host, by path: false is a folder
   /// that is not there, which the sidebar warns of and the terminal says.
@@ -1686,8 +1729,10 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
             ws: wsId,
             tab: tabId,
             device: agentDeviceName(),
+            cli: _ws.cli,
             sessionId: session,
             hostKey: widget.session.host.id,
+            backend: tab.backend,
             history: _ws.cli.transcript,
             pages: _ws.cli.pages,
             prompts: _ws.cli.prompts,
@@ -1703,7 +1748,8 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
         ..addListener(() => _nameWatch(wsId, tabId, chat))
         ..addListener(() => _bgWatch(wsId, tabId, chat))
         ..addListener(() => _authWatch(wsId, tabId, chat))
-        ..addListener(() => _sessionWatch(wsId, tabId, chat));
+        ..addListener(() => _sessionWatch(wsId, tabId, chat))
+        ..addListener(() => _backendWatch(wsId, tabId, chat));
       setState(() {});
       unawaited(chat.connect());
       _sendFirst('$wsId/$tabId');
@@ -1723,6 +1769,7 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
   final _holdTimers = <String, Timer>{};
   final _bgSwitching = <String>{};
   final _savingSession = <String>{};
+  final _savingBackend = <String>{};
 
   /// The hold for the tab, when its Claude session is alive on the host and no
   /// agent of this tab runs here; null otherwise or where it cannot be asked.
@@ -1743,7 +1790,10 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
       if (state == 'running' || state == 'sleeping') return null;
     }
     try {
-      final status = await _ws.cli.sessionStatus(session);
+      final status = await _ws.cli.sessionStatus(
+        session,
+        backend: tab?.backend == AgentBackend.defaultId ? null : tab?.backend,
+      );
       if (!status.live) return null;
       return BackgroundHold(session: session, id: status.id, busy: status.busy);
     } catch (_) {
@@ -1753,13 +1803,20 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
 
   void _enterHold(String wsId, String tabId, BackgroundHold hold) {
     final key = '$wsId/$tabId';
+    final tab = _ws.workspaces
+        .where((w) => w.id == wsId)
+        .expand((w) => w.allTabs)
+        .where((t) => t.id == tabId)
+        .firstOrNull;
     final chat = AgentChat(
       open: widget.session.openChannel,
       ws: wsId,
       tab: tabId,
       device: agentDeviceName(),
+      cli: _ws.cli,
       sessionId: hold.session,
       hostKey: widget.session.host.id,
+      backend: tab?.backend ?? AgentBackend.defaultId,
       history: _ws.cli.transcript,
       prompts: _ws.cli.prompts,
       pictures: _ws.cli.picture,
@@ -1789,8 +1846,16 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
     final key = '$wsId/$tabId';
     final held = _chats[key]?.hold;
     if (held == null || !mounted) return;
+    final tab = _ws.workspaces
+        .where((w) => w.id == wsId)
+        .expand((w) => w.allTabs)
+        .where((t) => t.id == tabId)
+        .firstOrNull;
     try {
-      final status = await _ws.cli.sessionStatus(held.session);
+      final status = await _ws.cli.sessionStatus(
+        held.session,
+        backend: tab?.backend == AgentBackend.defaultId ? null : tab?.backend,
+      );
       if (status.live || !mounted || _chats[key]?.hold == null) return;
     } catch (_) {
       return;
@@ -1832,6 +1897,7 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
         session: hold.session,
         ws: w.id,
         tab: t.id,
+        backend: t.backend == AgentBackend.defaultId ? null : t.backend,
         stop: true,
         force: hold.busy,
       );
@@ -1930,6 +1996,24 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
       _ws
           .setTabSession(wsId, tabId, sid)
           .whenComplete(() => _savingSession.remove(key)),
+    );
+  }
+
+  /// Keeps the tab's persisted backend in sync after a live switch.
+  void _backendWatch(String wsId, String tabId, AgentChat chat) {
+    final next = chat.backend;
+    final tab = _ws.workspaces
+        .where((w) => w.id == wsId)
+        .expand((w) => w.allTabs)
+        .where((t) => t.id == tabId)
+        .firstOrNull;
+    if (tab == null || tab.backend == next) return;
+    final key = '$wsId/$tabId';
+    if (!_savingBackend.add(key)) return;
+    unawaited(
+      _ws
+          .setTabBackend(wsId, tabId, next)
+          .whenComplete(() => _savingBackend.remove(key)),
     );
   }
 
@@ -2100,6 +2184,7 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
             key: value.picked,
         },
         project: _ws.selectedProject,
+        backends: _ws.backendsLoaded ? _ws.backends : null,
         sessionsOnly: sessionsOnly,
         openers: widget.onLaunch != null,
         files: () => _browser,
@@ -2157,6 +2242,7 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
         made.projectId,
         model: made.model,
         permissionMode: made.permission == 'default' ? null : made.permission,
+        backend: made.backend,
         // The new agent is the one asked for: opened as soon as it is listed,
         // so that the open joins this start. Opened only afterwards it would
         // send a second one, with --resume.
@@ -2288,6 +2374,7 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
       cancelLabel: 'Keep it',
     );
     if (!ok || !mounted) return;
+    _drafts.dropWorkspace(widget.session.host.id, w.id);
     _dropChats(w.id);
     await _guard(() => _ws.delete(w.id));
   }
@@ -2306,6 +2393,7 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
     );
     if (!ok || !mounted) return;
     for (final t in p.tabs) {
+      _drafts.dropAgent(widget.session.host.id, w.id, t.id);
       _dropChat(w.id, t.id);
     }
     await _guard(() => _ws.removeProject(w.id, p.id));
@@ -2629,6 +2717,115 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
     _openSelected();
   }
 
+  /// Restarts the agent's child process cleanly while preserving its session.
+  ///
+  /// Uses the live relay's `jeansh_restart` when attached and running; for
+  /// sleeping, waking, detached, stopped, or background agents, stops with
+  /// `--reload` (keeping rules/jobs) and restarts/wakes via `ensureStarted`.
+  Future<void> _restartAgent(String wsId, String tabId) async {
+    if (_hostDisconnected) {
+      if (mounted) {
+        showToast(
+          context,
+          'Host is disconnected. Reconnect to restart the agent.',
+          type: TuiToastType.warning,
+        );
+      }
+      return;
+    }
+    final key = '$wsId/$tabId';
+    if (!_restarting.add(key)) return;
+    try {
+      final ws = _ws.workspaces.where((w) => w.id == wsId).firstOrNull;
+      final tab = ws?.allTabs.where((t) => t.id == tabId).firstOrNull;
+      if (ws == null || tab == null) {
+        if (mounted) {
+          showToast(context, 'That agent is gone.', type: TuiToastType.warning);
+        }
+        return;
+      }
+      _noWake.remove(key);
+      _startErrors.remove(key);
+
+      final chat = _chats[key];
+      if (chat != null && chat.hold != null) {
+        await _holdStop(ws, tab);
+        return;
+      }
+
+      if (chat == null) {
+        await _ws.refreshStates();
+        if (!mounted) return;
+      }
+
+      final status = statusOf(wsId, tabId);
+      final canRelayRestart =
+          chat != null &&
+          chat.link == AgentLink.live &&
+          (status == AgentTabStatus.running ||
+              status == AgentTabStatus.working);
+      if (canRelayRestart && chat.restart()) {
+        if (mounted) {
+          showToast(context, 'Restarting ${tab.name}…');
+        }
+        return;
+      }
+
+      var started = false;
+      var stopped = false;
+      chat?.pause();
+      try {
+        await _ws.cli.stop(
+          wsId,
+          tabId,
+          reload: true,
+          ifIdle:
+              status == AgentTabStatus.running ||
+              status == AgentTabStatus.working ||
+              status == AgentTabStatus.sleeping ||
+              status == AgentTabStatus.waking,
+        );
+        stopped = true;
+        if (!mounted) return;
+        final session = await _ws.ensureStarted(wsId, tabId);
+        if (session != null) chat?.sessionId = session;
+        started = session != null;
+        await _ws.refreshStates();
+        if (mounted && started) {
+          showToast(context, 'Restarted ${tab.name}.');
+        }
+      } on AgentCliException catch (e) {
+        if (stopped || chat == null) {
+          _startFailed(wsId, tabId, e.message);
+        } else if (mounted) {
+          showToast(context, e.message, type: TuiToastType.warning);
+        }
+      } catch (e) {
+        final message = stopped || chat == null
+            ? 'Could not restart ${tab.name}: $e'
+            : 'The host did not take that.';
+        if (stopped || chat == null) {
+          _startFailed(wsId, tabId, message);
+        } else if (mounted) {
+          showToast(context, message, type: TuiToastType.warning);
+        }
+      } finally {
+        if (_chats[key] == chat && chat != null) {
+          if (started || !stopped) {
+            unawaited(chat.reopen());
+          } else {
+            _chats.remove(key)?.dispose();
+          }
+        }
+      }
+      if (!mounted) return;
+      setState(() {});
+      if (started) _openSelected();
+    } finally {
+      _restarting.remove(key);
+    }
+  }
+
   /// What the agent list says under a running agent: when it sleeps, what
   /// holds it awake, or that it never does.
   String? noteOf(String wsId, String tabId) {
@@ -2855,6 +3052,7 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
       workspace: w.id,
       tab: t,
       running: _runningOf(w.id, t.id),
+      drafts: _drafts,
       undone: () {
         if (mounted) unawaited(_ws.load());
       },
@@ -2870,6 +3068,7 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
   void _closedElsewhere() {
     final gone = closedAgent.value;
     if (gone == null || gone.hostId != widget.session.host.id) return;
+    _drafts.dropAgent(gone.hostId, gone.workspace, gone.tab);
     _dropChat(gone.workspace, gone.tab);
     _ws.forget(gone.workspace, gone.tab);
   }
@@ -2959,8 +3158,7 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
     _revealKey = uuid == null ? null : key;
     _revealUuid = uuid;
     _setOpen(wsId, true);
-    _ws.selectProject(wsId, project.id);
-    _ws.selectTab(tabId);
+    _ws.selectProject(wsId, project.id, tabId: tabId);
     _leaveSubTab(wsId, tabId);
   }
 
@@ -3063,6 +3261,13 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
       menu: [
         if (open) ('Rename…', () => _renameTabDialog(_refOf(sel))),
         if (open)
+          (
+            'Restart agent',
+            _hostDisconnected
+                ? disabledAction
+                : () => unawaited(_restartAgent(ws.id, sel.tab.id)),
+          ),
+        if (open)
           ('Reload agent…', () => unawaited(_reloadDialog(ws.id, sel.tab.id))),
       ],
       onTap: () {},
@@ -3142,11 +3347,13 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
       VoidCallback run, {
       String? logName,
       bool destructive = false,
+      bool enabled = true,
     }) => TuiMenuItem(
       value: run,
       label: label,
       logName: logName,
       destructive: destructive,
+      enabled: enabled,
     );
     final run = await showMenuSheet<VoidCallback>(context, [
       item('Workspaces', _openWorkspaces),
@@ -3172,6 +3379,12 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
       ),
       if (open) ...[
         item('Sleep when idle…', () => _idleDialog(_refOf(sel))),
+        item(
+          'Restart agent',
+          () => unawaited(_restartAgent(ws.id, sel.tab.id)),
+          logName: 'Restart agent',
+          enabled: !_hostDisconnected,
+        ),
         item('Rename…', () => _renameTabDialog(_refOf(sel))),
         item('Reset to automatic name', () => _resetTabName(_refOf(sel))),
         if (_ws.infoOf(ws.id, sel.tab.id)?.needsReload ?? false)
@@ -3252,11 +3465,20 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
   ) => unawaited(
     Navigator.of(context).push<void>(
       MaterialPageRoute(
-        builder: (_) => _pictured(
-          wsId,
-          tabId,
-          chat,
-          SubAgentScreen(agent: agent, chat: chat, id: id, onTapLink: _subLink),
+        builder: (_) => AgentDraftScope(
+          store: _drafts,
+          child: _pictured(
+            wsId,
+            tabId,
+            chat,
+            SubAgentScreen(
+              hostId: widget.session.host.id,
+              agent: agent,
+              chat: chat,
+              id: id,
+              onTapLink: _subLink,
+            ),
+          ),
         ),
       ),
     ),
@@ -3285,21 +3507,28 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
     // What is on show may have just changed.
     agentNotices.look();
     final p = TermulThemeData.of(context).palette;
-    if (_phone(context)) return _phoneScreen(p);
-    return Focus(
-      autofocus: true,
-      child: Scaffold(
-        backgroundColor: p.bg,
-        // On a desktop the header is the title bar's own row, so nothing is
-        // kept clear above it.
-        body: SafeArea(
-          top: !drawsInTitleBar,
-          child: Column(
-            children: [
-              if (widget.onReconnect != null && !widget.session.isConnected)
-                _reconnectBar(),
-              Expanded(child: _main()),
-            ],
+    final outerDrafts = AgentDraftScope.maybeOf(context);
+    final drafts = outerDrafts ?? (_ownDrafts ??= AgentDraftStore());
+    Widget wrap(Widget child) => outerDrafts != null
+        ? child
+        : AgentDraftScope(store: drafts, child: child);
+    if (_phone(context)) return wrap(_phoneScreen(p));
+    return wrap(
+      Focus(
+        autofocus: true,
+        child: Scaffold(
+          backgroundColor: p.bg,
+          // On a desktop the header is the title bar's own row, so nothing is
+          // kept clear above it.
+          body: SafeArea(
+            top: !drawsInTitleBar,
+            child: Column(
+              children: [
+                if (widget.onReconnect != null && !widget.session.isConnected)
+                  _reconnectBar(),
+                Expanded(child: _main()),
+              ],
+            ),
           ),
         ),
       ),
@@ -3396,6 +3625,7 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
   ) => AgentTabContext(
     databases: widget.databases,
     onOpenDatabase: widget.onOpenDatabase,
+    backends: _ws.backendsLoaded ? _ws.backends : null,
     session: widget.session,
     workspace: ws,
     project: project,

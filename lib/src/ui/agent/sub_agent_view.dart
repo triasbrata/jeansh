@@ -5,10 +5,12 @@ import 'package:flutter/services.dart';
 
 import '../../agent/agent_background.dart';
 import '../../agent/agent_chat.dart';
+import '../../agent/agent_draft_store.dart';
 import '../../agent/agent_working.dart';
 import '../../agent/sub_message.dart';
+import '../../agent/workspace.dart' show AgentBackend;
 import '../../chat/claude_chat.dart';
-import '../chat_page.dart' show drawAgentEntry;
+import '../chat_page.dart' show drawAgentEntry, replyStartsTurn;
 import '../composer_chips.dart' show composerSheetBelow;
 import '../copy_on_select.dart';
 import '../toast.dart';
@@ -82,8 +84,10 @@ class SubAgentView extends StatefulWidget {
     required this.onTapLink,
     required this.onOpenSub,
     this.footer = false,
+    this.hostId = '',
   });
 
+  final String hostId;
   final AgentChat chat;
   final String id;
   final void Function(String text, String? href, String title) onTapLink;
@@ -104,6 +108,11 @@ class _SubAgentViewState extends State<SubAgentView> {
   int _drawn = 0;
   final _text = TextEditingController();
   final _focus = FocusNode();
+  AgentDraftStore? _ownDrafts;
+  AgentDraftStore? _boundDrafts;
+  AgentDraftStore get _drafts => _boundDrafts ??=
+      AgentDraftScope.maybeOf(context) ?? (_ownDrafts ??= AgentDraftStore());
+  bool _restoringDraft = false;
 
   /// Looks for a message passed on in the sub-agent's transcript, once its
   /// events said more since the last look: Claude Code does not say when it
@@ -115,21 +124,32 @@ class _SubAgentViewState extends State<SubAgentView> {
   @override
   void initState() {
     super.initState();
-    final place = subPlaces[_draftKey];
+    final place = subPlaces[_placeKey];
     _scroll = ScrollController(
       initialScrollOffset: place != null && place.isFinite ? place : 0,
     );
     if (place == double.infinity) _toEnd();
     widget.chat.addListener(_changed);
     _text.addListener(_keepDraft);
+    _boundDrafts =
+        AgentDraftScope.maybeOf(context) ?? (_ownDrafts ??= AgentDraftStore());
     _load();
     _keepTime();
   }
 
-  String get _draftKey => _keyOf(widget);
+  String get _placeKey => _placeKeyOf(widget);
 
-  static String _keyOf(SubAgentView view) =>
+  static String _placeKeyOf(SubAgentView view) =>
       '${view.chat.ws}/${view.chat.tab}/${view.id}';
+
+  SubAgentDraftKey get _draftKey => _draftKeyOf(widget);
+
+  static SubAgentDraftKey _draftKeyOf(SubAgentView view) => (
+    hostId: view.hostId,
+    workspaceId: view.chat.ws,
+    agentId: view.chat.tab,
+    subAgentId: view.id,
+  );
 
   /// Keeps where [view] was read to, for the next time it is opened. Nothing
   /// is kept of one that had nothing to read yet.
@@ -137,20 +157,21 @@ class _SubAgentViewState extends State<SubAgentView> {
     if (!_scroll.hasClients || !_scroll.position.hasContentDimensions) return;
     if (view.chat.subAgentRun(view.id)?.entries.isEmpty ?? true) return;
     final at = _scroll.position;
-    subPlaces[_keyOf(view)] = at.maxScrollExtent - at.pixels <= 2
+    subPlaces[_placeKeyOf(view)] = at.maxScrollExtent - at.pixels <= 2
         ? double.infinity
         : at.pixels;
   }
 
   /// To the end of a list that knows its length only as far as it is laid
   /// out: again while the end moves away.
-  void _toEnd([int tries = 5]) {
+  void _toEnd([int tries = 6, double? lastEnd]) {
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted || !_scroll.hasClients) return;
       final end = _scroll.position.maxScrollExtent;
-      if (_scroll.position.pixels >= end) return;
-      _scroll.jumpTo(end);
-      if (tries > 1) _toEnd(tries - 1);
+      final pixels = _scroll.position.pixels;
+      if ((pixels - end).abs() < 0.5 && end == lastEnd) return;
+      if (pixels != end) _scroll.jumpTo(end);
+      if (tries > 1) _toEnd(tries - 1, end);
     });
   }
 
@@ -166,11 +187,11 @@ class _SubAgentViewState extends State<SubAgentView> {
   }
 
   void _keepDraft() {
-    if (_text.text.isEmpty) {
-      subDrafts.remove(_draftKey);
-    } else {
-      subDrafts[_draftKey] = _text.text;
-    }
+    if (_restoringDraft) return;
+    _drafts.setSubAgent(
+      _draftKey,
+      SavedSubAgentDraft(text: _text.text, selection: _text.selection),
+    );
   }
 
   @override
@@ -180,8 +201,8 @@ class _SubAgentViewState extends State<SubAgentView> {
       old.chat.removeListener(_changed);
       widget.chat.addListener(_changed);
     }
-    if (_keyOf(old) != _draftKey) _keepPlace(old);
-    if (old.chat != widget.chat || old.id != widget.id) {
+    if (_placeKeyOf(old) != _placeKey) _keepPlace(old);
+    if (_draftKeyOf(old) != _draftKey || old.chat != widget.chat) {
       _lookedAt = null;
       _look?.cancel();
       _look = null;
@@ -197,6 +218,7 @@ class _SubAgentViewState extends State<SubAgentView> {
     _scroll.dispose();
     _text.dispose();
     _focus.dispose();
+    _ownDrafts?.clear();
     super.dispose();
   }
 
@@ -205,10 +227,25 @@ class _SubAgentViewState extends State<SubAgentView> {
   void _load() {
     final chat = widget.chat;
     final id = widget.id;
-    // Not heard by the listener, which would take the draft back.
-    _text.removeListener(_keepDraft);
-    _text.text = subDrafts[_draftKey] ?? '';
-    _text.addListener(_keepDraft);
+    final saved = _drafts.getSubAgent(_draftKey);
+    // Not heard by the listener, which would overwrite the draft mid-restore.
+    _restoringDraft = true;
+    try {
+      if (saved == null) {
+        _text.value = TextEditingValue.empty;
+      } else {
+        final len = saved.text.length;
+        final sel = saved.selection.isValid
+            ? TextSelection(
+                baseOffset: saved.selection.baseOffset.clamp(0, len),
+                extentOffset: saved.selection.extentOffset.clamp(0, len),
+              )
+            : TextSelection.collapsed(offset: len);
+        _text.value = TextEditingValue(text: saved.text, selection: sel);
+      }
+    } finally {
+      _restoringDraft = false;
+    }
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
       unawaited(chat.loadSubAgentHistory(id));
@@ -231,9 +268,14 @@ class _SubAgentViewState extends State<SubAgentView> {
     relays,
   );
 
+  bool _isAgy() =>
+      widget.chat.backend == AgentBackend.agy ||
+      widget.chat.subAgentRun(widget.id)?.call?.name == 'invoke_subagent';
+
   /// Looks again while a message passed on was not seen read: for a new one,
   /// and for each new thing the sub-agent did.
   void _watch() {
+    if (_isAgy()) return;
     final now = _unseen();
     if (now == null || now == _lookedAt || _look != null) return;
     _look = Timer(_lookAfter, () async {
@@ -268,7 +310,12 @@ class _SubAgentViewState extends State<SubAgentView> {
     final taskId = subTaskOf(widget.chat, widget.id)?.taskId;
     if (taskId == null) return false;
     final sent = widget.chat.send(
-      subMessageText(taskId, subNameOf(widget.chat, widget.id), words),
+      subMessageText(
+        taskId,
+        subNameOf(widget.chat, widget.id),
+        words,
+        backend: widget.chat.backend,
+      ),
     );
     if (!sent) {
       showToast(
@@ -291,7 +338,10 @@ class _SubAgentViewState extends State<SubAgentView> {
 
   void _send() {
     final words = _text.text.trim();
-    if (words.isNotEmpty && _pass(words)) _text.clear();
+    if (words.isNotEmpty && _pass(words)) {
+      _text.clear();
+      _drafts.removeSubAgent(_draftKey);
+    }
     _focus.requestFocus();
   }
 
@@ -351,17 +401,122 @@ class _SubAgentViewState extends State<SubAgentView> {
     }
   }
 
+  Widget _agyMetadataCard({
+    required SubAgentRun? run,
+    required BackgroundTask? task,
+    required SubAgentState state,
+  }) {
+    final input = run?.call?.input ?? const <String, dynamic>{};
+    String? pick(List<String> keys) {
+      for (final k in keys) {
+        final v = input[k];
+        if (v is String && v.trim().isNotEmpty) return stripControls(v.trim());
+      }
+      return null;
+    }
+
+    final role = pick(const ['Role', 'role', 'description']);
+    final typeName =
+        pick(const ['TypeName', 'typeName', 'subagent_type']) ??
+        task?.subagentType;
+    final model = pick(const ['Model', 'model']);
+    final workspace = pick(const ['Workspace', 'workspace']);
+    final prompt = pick(const ['Prompt', 'prompt']);
+    final conversationId = task?.taskId;
+    final dotState = switch (state) {
+      SubAgentState.running => TuiAgentState.working,
+      SubAgentState.done => TuiAgentState.done,
+      SubAgentState.failed => TuiAgentState.blocked,
+      SubAgentState.stopped => TuiAgentState.idle,
+    };
+    final badges = [
+      if (typeName != null && typeName.isNotEmpty)
+        TuiBadge(label: typeName, tone: TuiTextTone.accent),
+      if (model != null && model.isNotEmpty)
+        TuiBadge(label: model, tone: TuiTextTone.muted),
+      if (workspace != null && workspace.isNotEmpty)
+        TuiBadge(label: workspace, tone: TuiTextTone.muted),
+    ];
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 10),
+      child: TuiBox(
+        key: const ValueKey('agy-sub-meta'),
+        expanded: false,
+        title: 'Sub-agent',
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Row(
+              children: [
+                TuiStatusDot(state: dotState),
+                const SizedBox(width: 6),
+                TuiText(
+                  state.name,
+                  size: 11,
+                  bold: true,
+                  tone: state == SubAgentState.failed
+                      ? TuiTextTone.red
+                      : TuiTextTone.muted,
+                ),
+                if (conversationId != null && conversationId.isNotEmpty) ...[
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: TuiText(
+                      conversationId,
+                      key: const ValueKey('agy-sub-id'),
+                      size: 11,
+                      tone: TuiTextTone.dim,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                  ),
+                ],
+              ],
+            ),
+            if (role != null && role.isNotEmpty) ...[
+              const SizedBox(height: 6),
+              TuiText(role, size: 12, bold: true),
+            ],
+            if (badges.isNotEmpty) ...[
+              const SizedBox(height: 6),
+              Wrap(spacing: 6, runSpacing: 4, children: badges),
+            ],
+            if (prompt != null && prompt.isNotEmpty) ...[
+              const SizedBox(height: 8),
+              const TuiDivider(),
+              const SizedBox(height: 8),
+              TuiText(prompt, key: const ValueKey('sub-prompt'), size: 12),
+            ],
+          ],
+        ),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final p = TermulThemeData.of(context).palette;
     final run = widget.chat.subAgentRun(widget.id);
+    final task = subTaskOf(widget.chat, widget.id);
+    final isAgy = _isAgy();
+    final state = _stateOf(widget.chat, widget.id);
     final prompt = run?.call?.input['prompt'];
     final relays = _relays();
     final told = _matched(relays);
     final entries = run?.entries ?? const <ChatEntry>[];
     final seen = told.values.toSet();
     // A sub-agent that has ended is not waited for.
-    final running = _stateOf(widget.chat, widget.id) == SubAgentState.running;
+    final running = state == SubAgentState.running;
+    final resultSummary = isAgy && !running
+        ? (() {
+            final s = task?.summary?.trim();
+            if (s != null && s.isNotEmpty) return stripControls(s);
+            final r = run?.call?.result?.trim();
+            if (r != null && r.isNotEmpty) return stripControls(r);
+            return null;
+          })()
+        : null;
     Widget waits(Key key) =>
         TuiText('Waiting', key: key, size: 11, tone: TuiTextTone.muted);
     final waiting = [
@@ -372,12 +527,9 @@ class _SubAgentViewState extends State<SubAgentView> {
                 relays.skip(i + 1).any((later) => later.words == r.words)))
           r,
     ];
-    final readOnly = subReadOnlyReason(
-      widget.chat,
-      widget.id,
-      subTaskOf(widget.chat, widget.id),
-    );
-    final failed = _stateOf(widget.chat, widget.id) == SubAgentState.failed;
+    final readOnly = subReadOnlyReason(widget.chat, widget.id, task);
+    final failed = state == SubAgentState.failed;
+    final subName = subNameOf(widget.chat, widget.id);
     Widget bubble(String words, {Widget? footer}) => drawAgentEntry(
       ChatSaid(words, mine: true),
       onTapLink: widget.onTapLink,
@@ -394,7 +546,9 @@ class _SubAgentViewState extends State<SubAgentView> {
                 controller: _scroll,
                 padding: const EdgeInsets.all(12),
                 children: [
-                  if (prompt is String && prompt.trim().isNotEmpty)
+                  if (isAgy)
+                    _agyMetadataCard(run: run, task: task, state: state)
+                  else if (prompt is String && prompt.trim().isNotEmpty)
                     Container(
                       key: const ValueKey('sub-prompt'),
                       margin: const EdgeInsets.only(bottom: 10),
@@ -404,23 +558,37 @@ class _SubAgentViewState extends State<SubAgentView> {
                       ),
                       child: TuiText(stripControls(prompt.trim()), size: 12),
                     ),
-                  if (entries.isEmpty && waiting.isEmpty)
+                  if (resultSummary != null)
+                    Padding(
+                      padding: const EdgeInsets.only(bottom: 10),
+                      child: TuiBox(
+                        key: const ValueKey('agy-sub-result'),
+                        expanded: false,
+                        title: 'Result',
+                        child: TuiText(resultSummary, size: 12),
+                      ),
+                    ),
+                  if (!isAgy && entries.isEmpty && waiting.isEmpty)
                     const TuiText(
                       'Nothing yet.',
                       size: 11,
                       tone: TuiTextTone.dim,
                     ),
-                  for (final e in entries) ...[
+                  for (final (i, e) in entries.indexed) ...[
                     // What it was told: as really sent, where that is known.
                     if (e is ChatSaid && e.mine)
                       bubble(
                         told[e]?.sent ?? told[e]?.words ?? e.text,
-                        footer: e.unread && running
+                        footer: e.unread && running && !isAgy
                             ? waits(const ValueKey('sub-unread'))
                             : null,
                       )
                     else
-                      drawAgentEntry(e, onTapLink: widget.onTapLink),
+                      drawAgentEntry(
+                        e,
+                        agent: replyStartsTurn(entries, i) ? subName : null,
+                        onTapLink: widget.onTapLink,
+                      ),
                     if (e is ChatToolRun &&
                         (e.isSubAgentCall || hasSubAgent(widget.chat, e)))
                       Align(
@@ -632,8 +800,10 @@ class SubAgentTabView extends StatelessWidget {
     this.onStop,
     required this.onTapLink,
     required this.onOpenSub,
+    this.hostId = '',
   });
 
+  final String hostId;
   final AgentChat chat;
 
   /// The agent's name, the first crumb.
@@ -725,6 +895,7 @@ class SubAgentTabView extends StatelessWidget {
                 constraints: const BoxConstraints(maxWidth: agentColumnWidth),
                 child: SubAgentView(
                   key: ValueKey('sub-of-${chain.last}'),
+                  hostId: hostId,
                   chat: chat,
                   id: chain.last,
                   onTapLink: onTapLink,

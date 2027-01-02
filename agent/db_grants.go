@@ -187,12 +187,18 @@ func revokeDBGrant(ws, tab, fp string) error {
 }
 
 // effectiveGrants is what one agent may use: the workspace's and its own, one
-// entry a fingerprint with every mask of both.
+// entry a fingerprint with every mask of both. Bus-spawned workers never
+// inherit workspace or parent grants (#1416); they only receive grants made
+// explicitly to their own tab id after spawn.
 func effectiveGrants(ws, tab string) []dbConn {
 	g := readDBGrants(ws)
 	out := []dbConn{}
 	at := map[string]int{}
-	for _, c := range append(append([]dbConn{}, g.Workspace...), g.Agents[tab]...) {
+	base := g.Workspace
+	if isBusSpawnedTab(ws, tab) {
+		base = nil
+	}
+	for _, c := range append(append([]dbConn{}, base...), g.Agents[tab]...) {
 		i, seen := at[c.FP]
 		if !seen {
 			at[c.FP] = len(out)

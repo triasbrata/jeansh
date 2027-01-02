@@ -16,8 +16,9 @@ import '../../dictation.dart';
 import '../../agent/agent_attach.dart';
 import '../../agent/agent_background.dart' show BgStatus;
 import '../../agent/agent_chat.dart';
+import '../../agent/agent_draft_store.dart';
 import '../../agent/agent_history.dart';
-import '../../agent/agent_cli.dart' show AgentCommands;
+import '../../agent/agent_cli.dart' show AgentCommands, HostBackend;
 import '../../agent/message_time.dart';
 import '../../agent/agent_files.dart';
 import '../../agent/agent_processes.dart';
@@ -40,7 +41,7 @@ import '../dictation_ui.dart';
 import '../file_editor_page.dart' show PictureView;
 import '../markdown_input.dart';
 import '../own_keys.dart';
-import '../chat_page.dart' show drawAgentEntry, drawnPlain;
+import '../chat_page.dart' show drawAgentEntry, drawnPlain, replyStartsTurn;
 import '../../db/ai/ade_databases.dart';
 import '../../db/ai/db_result.dart' show DbAskState;
 import 'ade_db_card.dart';
@@ -49,10 +50,12 @@ import '../settings_page.dart' show terminalSettings;
 import '../slash_command_menu.dart';
 import '../terminal_page.dart' show openUrl;
 import '../terminal_paste.dart' show clipboardImage;
+import 'agent_bus_controls.dart';
 import 'agent_composer.dart';
 import 'agent_composer_extras.dart';
 import 'quote_reply.dart';
 import 'agent_dialogs.dart' show confirmStop;
+import 'agent_switch_dialog.dart' show showAgentSwitchDialog;
 import 'prompt_pin.dart';
 import 'sub_agent_view.dart' show hasSubAgent, shortSpan;
 import 'permission_card.dart';
@@ -63,6 +66,7 @@ import 'held_picture.dart';
 import 'machine_pictures.dart';
 import 'limit_line.dart';
 import 'message_attach.dart';
+import 'outbox_strip.dart';
 import '../toast.dart';
 import '../tui.dart';
 
@@ -121,7 +125,12 @@ class AgentTabContext {
     this.clipboardPicture,
     this.databases,
     this.onOpenDatabase,
+    this.backends,
   });
+
+  /// Discovered host backends for the mid-conversation switch menu; null falls
+  /// back to the built-in list.
+  final List<HostBackend>? backends;
 
   /// The window's database bridge (#548); null where there is none.
   final AdeDatabases? databases;
@@ -150,7 +159,8 @@ class AgentTabContext {
   final AgentChat? chat;
 
   /// The agent is not running and opening it did not start it (a search hit
-  /// opened it): [onStart] resumes it when the user asks.
+  /// opened it, or its tab was moved here): [onStart] resumes it when the user
+  /// asks.
   final bool dormant;
   final VoidCallback? onStart;
 
@@ -208,7 +218,7 @@ Widget? agentNotStarted(AgentTabContext t) {
           const TuiText('This agent is not running.', tone: TuiTextTone.muted),
           const SizedBox(height: 4),
           const TuiText(
-            'Opening it from a search does not start it.',
+            'Start it to go on with the conversation.',
             tone: TuiTextTone.muted,
             size: 11,
           ),
@@ -222,9 +232,13 @@ Widget? agentNotStarted(AgentTabContext t) {
       ),
     );
   }
-  if (chat == null &&
-      t.startError != null &&
-      startErrorIsClaudeMissing(t.startError!)) {
+  final missingBackend = t.startError == null
+      ? null
+      : (missingBackendFromError(t.startError!) ??
+            (startErrorIsBackendMissing(t.startError!, backend: t.tab.backend)
+                ? t.tab.backend
+                : null));
+  if (chat == null && t.startError != null && missingBackend != null) {
     return Center(
       child: Padding(
         padding: const EdgeInsets.all(24),
@@ -234,6 +248,7 @@ Widget? agentNotStarted(AgentTabContext t) {
             key: const ValueKey('install-card'),
             host: t.session.host.displayName,
             windows: t.session.agentOnWindows,
+            backend: missingBackend,
             onType: t.onTypeInTerminal,
             onRetry: t.onRetry,
             onTerminal: t.onOpenTerminal,
@@ -293,41 +308,7 @@ Widget? agentNotStarted(AgentTabContext t) {
   return null;
 }
 
-/// What the box holds: its words and what is attached to them.
-typedef AgentDraft = ({String text, List<ComposerAttachment> attached});
-typedef _Held = AgentDraft;
-
-/// The boxes on screen, for a close to ask what was not sent.
-final _onScreen = <_AgentTabViewState>{};
-
-/// Drafts an Undo of a close gives back, by host, workspace and agent: each
-/// taken by the next box of its agent.
-final _givenBack = <(String, String, String), AgentDraft>{};
-
-/// What is written to the agent [tab] and not sent, in a box on screen; null
-/// with nothing.
-AgentDraft? unsentDraft(String hostId, String workspace, String tab) {
-  for (final box in _onScreen) {
-    if (box._agent != (hostId, workspace, tab)) continue;
-    if (box._unsent case final draft?) return draft;
-  }
-  return null;
-}
-
-/// Puts [draft] back into the agent's next box, but for what was still going
-/// up: its upload ended with the box that began it.
-void giveBackDraft(
-  String hostId,
-  String workspace,
-  String tab,
-  AgentDraft draft,
-) => _givenBack[(hostId, workspace, tab)] = (
-  text: draft.text,
-  attached: [
-    for (final a in draft.attached)
-      if (!a.uploading) a,
-  ],
-);
+typedef _Held = DraftPiece;
 
 /// The conversation of one agent, its composer and, below, its terminal.
 class AgentTabView extends StatefulWidget {
@@ -361,6 +342,11 @@ class _AgentTabViewState extends State<AgentTabView>
         )
       : TextEditingController();
   final _focus = FocusNode();
+  AgentDraftStore? _ownDrafts;
+  AgentDraftStore? _boundDrafts;
+  AgentDraftStore get _drafts => _boundDrafts ??=
+      AgentDraftScope.maybeOf(context) ?? (_ownDrafts ??= AgentDraftStore());
+  bool _restoringDraft = false;
   late final _dictation = Dictation(
     _text,
     onProblem: (message) {
@@ -441,18 +427,18 @@ class _AgentTabViewState extends State<AgentTabView>
   void initState() {
     super.initState();
     _chat?.addListener(_onChat);
+    widget.tabContext.databases?.addListener(_onDatabases);
     _text.addListener(_onText);
+    attachTick.addListener(_saveDraft);
     HardwareKeyboard.instance.addHandler(_onTypeKey);
     HardwareKeyboard.instance.addHandler(_onJumpKey);
     HardwareKeyboard.instance.addHandler(_onStopKey);
     FocusManager.instance.addEarlyKeyEventHandler(_onAskKey);
     FocusManager.instance.addEarlyKeyEventHandler(_onPageKey);
-    _onScreen.add(this);
-    if (_givenBack.remove(_agent) case final draft?) {
-      _put(draft, atEnd: true);
-      // A picture still being read: a send from this box waits for it too.
-      draft.attached.where((a) => a.loading).forEach(_awaitPicture);
-    }
+    _boundDrafts =
+        AgentDraftScope.maybeOf(context) ?? (_ownDrafts ??= AgentDraftStore());
+    _drafts.registerAgentBox(_agentKey, _readUnsent);
+    _restoreDraftFor(_agentKey);
     _stopRefused = _chat?.stopUnsupported ?? 0;
     // Answered while no view was up.
     WidgetsBinding.instance.addPostFrameCallback((_) => _showTakenBack());
@@ -830,11 +816,24 @@ class _AgentTabViewState extends State<AgentTabView>
   void _jumpToPrompt(ChatEntry prompt) {
     final at = _shown.indexOf(prompt);
     if (at < 0 || !_scroll.hasClients) return;
-    ChatEntry? around(int step) {
-      for (var k = at + step; k >= 0 && k < _shown.length; k += step) {
-        if (promptOf(_shown[k]) != null) return _shown[k];
+    ChatEntry? previous;
+    var gap = false;
+    for (var k = at - 1; k >= 0; k--) {
+      if (_shown[k] is ChatHole) {
+        gap = true;
+        break;
       }
-      return null;
+      if (promptOf(_shown[k]) != null) {
+        previous = _shown[k];
+        break;
+      }
+    }
+    ChatEntry? next;
+    for (var k = at + 1; k < _shown.length; k++) {
+      if (promptOf(_shown[k]) != null) {
+        next = _shown[k];
+        break;
+      }
     }
 
     setState(() {
@@ -845,13 +844,14 @@ class _AgentTabViewState extends State<AgentTabView>
     _anchor = null;
     _jump = (entry: prompt, top: null);
     // So that ↑ pressed again on the way goes on from here.
-    final previous = around(-1);
     _pin.value = (
       shown: true,
       pinned: null,
       previous: previous,
-      next: around(1),
-      earlier: previous == null && (_chat?.moreBefore ?? false) ? prompt : null,
+      next: next,
+      earlier: previous == null && (gap || (_chat?.moreBefore ?? false))
+          ? prompt
+          : null,
     );
     _restoring = true;
     _restoreTo(
@@ -871,8 +871,8 @@ class _AgentTabViewState extends State<AgentTabView>
     _lookingBack.value = false;
   }
 
-  /// ↑ where the prompt before [from] is in a page not read yet: the pages are
-  /// read until it is there, and the view goes to it.
+  /// ↑ where the prompt before [from] is in a gap or a page not read yet: it
+  /// is read until the prompt is there, and the view goes to it.
   Future<void> _lookBack(ChatEntry from) async {
     final chat = _chat;
     if (chat == null || _lookingBack.value) return;
@@ -883,11 +883,18 @@ class _AgentTabViewState extends State<AgentTabView>
       final entries = chat.drawn;
       // Gone, with a conversation read anew: there is nothing to go from.
       final at = entries.indexOf(from);
+      ChatHole? hole;
       for (var k = at - 1; k >= 0 && found == null; k--) {
+        if (entries[k] is ChatHole) {
+          hole = entries[k] as ChatHole;
+          break;
+        }
         if (promptOf(entries[k]) != null) found = entries[k];
       }
-      if (found != null || at < 0 || !chat.moreBefore) break;
-      final read = await chat.loadOlder(asked: true);
+      if (found != null || at < 0 || (hole == null && !chat.moreBefore)) break;
+      final read = hole != null
+          ? await chat.fillHole(hole, down: false)
+          : await chat.loadOlder(asked: true);
       if (!mounted || mine != _lookBacks) return;
       if (!read) {
         showToast(
@@ -960,6 +967,16 @@ class _AgentTabViewState extends State<AgentTabView>
   @override
   void didUpdateWidget(AgentTabView old) {
     super.didUpdateWidget(old);
+    final oldKey = _keyOf(old.tabContext);
+    if (oldKey != _agentKey) {
+      _drafts.unregisterAgentBox(oldKey, _readUnsent);
+      _drafts.registerAgentBox(_agentKey, _readUnsent);
+      _restoreDraftFor(_agentKey);
+    }
+    if (old.tabContext.databases != widget.tabContext.databases) {
+      old.tabContext.databases?.removeListener(_onDatabases);
+      widget.tabContext.databases?.addListener(_onDatabases);
+    }
     if (old.tabContext.chat != widget.tabContext.chat) {
       old.tabContext.chat?.removeListener(_onChat);
       _chat?.addListener(_onChat);
@@ -1095,7 +1112,8 @@ class _AgentTabViewState extends State<AgentTabView>
 
   @override
   void dispose() {
-    _onScreen.remove(this);
+    _boundDrafts?.unregisterAgentBox(_agentKey, _readUnsent);
+    attachTick.removeListener(_saveDraft);
     HardwareKeyboard.instance.removeHandler(_onTypeKey);
     HardwareKeyboard.instance.removeHandler(_onJumpKey);
     _pin.dispose();
@@ -1104,6 +1122,7 @@ class _AgentTabViewState extends State<AgentTabView>
     FocusManager.instance.removeEarlyKeyEventHandler(_onAskKey);
     FocusManager.instance.removeEarlyKeyEventHandler(_onPageKey);
     _chat?.removeListener(_onChat);
+    widget.tabContext.databases?.removeListener(_onDatabases);
     _flashTimer?.cancel();
     _saveTimer?.cancel();
     unawaited(_saveScroll());
@@ -1114,6 +1133,7 @@ class _AgentTabViewState extends State<AgentTabView>
     _chord?.cancel();
     _text.dispose();
     _focus.dispose();
+    _ownDrafts?.clear();
     super.dispose();
   }
 
@@ -1183,6 +1203,12 @@ class _AgentTabViewState extends State<AgentTabView>
 
   /// The dialog about the helpers a Stop would end is open.
   bool _confirmingStop = false;
+
+  /// The dialog confirming a forced backend switch is open.
+  bool _confirmingSwitch = false;
+
+  /// Last backend switch error already surfaced in a toast.
+  String? _shownSwitchError;
 
   /// Esc stops the turn, as in Claude Code, unless it is in the composer with
   /// something written (where it closes the lists and leaves the history), in
@@ -1540,6 +1566,71 @@ class _AgentTabViewState extends State<AgentTabView>
     return yes && mounted;
   }
 
+  /// Switches the running agent's backend mid-conversation, showing the
+  /// hands-off popup when in-process subagents are running (#1424) or confirming
+  /// when other background jobs are active.
+  Future<void> _switchBackend(String target, {bool force = false}) async {
+    final chat = _chat;
+    if (chat == null || _confirmingSwitch) return;
+    if (!chat.canChange ||
+        !chat.supportsSwitchBackend ||
+        chat.working ||
+        _oldestAsk != null ||
+        chat.switchingBackend) {
+      return;
+    }
+    if (!force && chat.runningSubAgents.isNotEmpty) {
+      _confirmingSwitch = true;
+      final limit = chat.limit;
+      final limitWaiting = limit?.waiting == true;
+      final limitReason = limitWaiting
+          ? 'Rate limit active${limit!.window.isNotEmpty ? ' (${limit.window})' : ''} — outgoing backend cannot spend tokens to wrap up.'
+          : null;
+      await showAgentSwitchDialog(
+        context,
+        fromBackend: chat.backend,
+        toBackend: target,
+        runningSubAgents: chat.runningSubAgents,
+        limitWaiting: limitWaiting,
+        limitReason: limitReason,
+        chat: chat,
+      );
+      _confirmingSwitch = false;
+      return;
+    }
+    var useForce = force;
+    if (!useForce && chat.runningHelpers.isNotEmpty) {
+      final ok = await _confirmForceSwitch();
+      if (!ok) return;
+      useForce = true;
+    }
+    await chat.switchBackend(target, force: useForce);
+  }
+
+  Future<bool> _confirmForceSwitch({String? detail}) async {
+    if (!mounted || _confirmingSwitch) return false;
+    _confirmingSwitch = true;
+    final ok = await showTuiConfirmDialog(
+      context,
+      title: 'Switch backend',
+      message:
+          'Subagents or background jobs are still running and will stop if '
+          'you switch now. Switch anyway?',
+      detail: detail,
+      confirmLabel: 'Switch anyway',
+      cancelLabel: 'Cancel',
+      cancelDefault: true,
+    );
+    _confirmingSwitch = false;
+    return ok && mounted;
+  }
+
+  Future<void> _handleForceSwitchPrompt(String target, String reason) async {
+    final ok = await _confirmForceSwitch(detail: reason);
+    if (!ok) return;
+    await _switchBackend(target, force: true);
+  }
+
   /// Jumps the wait for [queued]: the CLI's send-now, which leaves helpers
   /// running. Where the host's relay or Claude is from before it, it is a Stop
   /// and asks as one does.
@@ -1748,6 +1839,10 @@ class _AgentTabViewState extends State<AgentTabView>
     return d.length > 60 ? '${d.substring(0, 60)}…' : d;
   }
 
+  void _onDatabases() {
+    if (mounted) setState(() {});
+  }
+
   void _onChat() {
     if (!mounted) return;
     final refused = _chat?.stopUnsupported ?? 0;
@@ -1767,6 +1862,21 @@ class _AgentTabViewState extends State<AgentTabView>
     }
     _applySaved();
     _showTakenBack();
+    if (_chat?.takeSwitchForcePrompt() case final prompt?) {
+      unawaited(_handleForceSwitchPrompt(prompt.target, prompt.reason));
+    }
+    final switchErr = _chat?.switchError;
+    if (switchErr != null && switchErr != _shownSwitchError) {
+      _shownSwitchError = switchErr;
+      showToast(
+        context,
+        switchErr,
+        type: TuiToastType.warning,
+        duration: const Duration(seconds: 5),
+      );
+    } else if (switchErr == null) {
+      _shownSwitchError = null;
+    }
     final n = _chat?.entries.length ?? 0;
     final said = _saidCount();
     if (_pinned || _stickNext) {
@@ -1869,11 +1979,19 @@ class _AgentTabViewState extends State<AgentTabView>
       _restoreTo(entry, saved.offset, 0, walk: walk);
       return;
     }
+    final mine = _lookBacks;
     unawaited(() async {
       // `u:<uuid>`, with `#n` for a message's later blocks.
       final uuid = id!.substring(2).split('#').first;
       await chat.reveal(uuid);
       if (!mounted || walk != _walk) return;
+      if (mine != _lookBacks) {
+        // Taken while the page was read: where the view is now says whether
+        // new output is followed.
+        _restoring = false;
+        _onScroll();
+        return;
+      }
       final found = chat.entryOfId(id) ?? chat.entryOfUuid(uuid);
       if (found == null) {
         _restoring = false;
@@ -2027,8 +2145,15 @@ class _AgentTabViewState extends State<AgentTabView>
   Future<({String path, String name})?> Function() get attachClipboard =>
       widget.tabContext.clipboardPicture ?? clipboardImage;
 
+  @override
+  void attachmentsChanged({bool added = false}) {
+    super.attachmentsChanged(added: added);
+    _saveDraft();
+  }
+
   void _onText() {
     syncAttachTokens();
+    _saveDraft();
     final sel = _text.selection;
     final at = sel.isValid && sel.isCollapsed
         ? mentionAt(_text.text, sel.baseOffset)
@@ -2108,6 +2233,7 @@ class _AgentTabViewState extends State<AgentTabView>
   /// kept until the reader is back or has sent something.
   int? _recall;
   _Held? _draft;
+  TextSelection? _draftSelection;
   final Map<int, _Held> _edited = {};
 
   /// The earlier sessions' prompts as they were when the walk began: one
@@ -2156,11 +2282,91 @@ class _AgentTabViewState extends State<AgentTabView>
     return (caret.top - other.top).abs() < caret.height / 2;
   }
 
-  (String, String, String) get _agent => (
-    widget.tabContext.session.host.id,
-    widget.tabContext.workspace.id,
-    widget.tabContext.tab.id,
+  static AgentDraftKey _keyOf(AgentTabContext t) => (
+    hostId: t.session.host.id,
+    workspaceId: t.workspace.id,
+    agentId: t.tab.id,
   );
+
+  AgentDraftKey get _agentKey => _keyOf(widget.tabContext);
+
+  DraftPiece? _readUnsent() => _unsent;
+
+  void _saveDraft() {
+    if (_restoringDraft) return;
+    _drafts.setAgent(
+      _agentKey,
+      SavedAgentDraft(
+        text: _text.text,
+        selection: _text.selection,
+        attached: [...attached],
+        recall: _recall,
+        underlyingText: _draft?.text,
+        underlyingSelection: _draftSelection,
+        underlyingAttached: _draft?.attached,
+        edited: _edited,
+      ),
+    );
+  }
+
+  void _restoreDraftFor(AgentDraftKey key) {
+    final saved = _drafts.getAgent(key);
+    _restoringDraft = true;
+    final toAwait = <ComposerAttachment>[];
+    try {
+      _forgetHistory();
+      if (saved == null) {
+        attached.clear();
+        _text.value = TextEditingValue.empty;
+        _mention = null;
+      } else {
+        final kept = <ComposerAttachment>[];
+        for (final a in saved.attached) {
+          if (a.uploading) {
+            // An upload from the previous view stopped updating it on dispose.
+            if (a.localPath != null) {
+              a
+                ..uploading = false
+                ..error = 'Upload was interrupted.';
+              kept.add(a);
+            }
+          } else {
+            kept.add(a);
+            if (a.loading) toAwait.add(a);
+          }
+        }
+        // First, so that tokens in the restored text find their attachments.
+        attached
+          ..clear()
+          ..addAll(kept);
+        final len = saved.text.length;
+        final sel = saved.selection.isValid
+            ? TextSelection(
+                baseOffset: saved.selection.baseOffset.clamp(0, len),
+                extentOffset: saved.selection.extentOffset.clamp(0, len),
+              )
+            : TextSelection.collapsed(offset: len);
+        _text.value = TextEditingValue(text: saved.text, selection: sel);
+        _mention = null;
+        if (saved.recall != null) {
+          _recall = saved.recall;
+          if (saved.underlyingText != null ||
+              saved.underlyingAttached != null) {
+            _draft = (
+              text: saved.underlyingText ?? '',
+              attached: [...saved.underlyingAttached ?? const []],
+            );
+            _draftSelection = saved.underlyingSelection;
+          }
+          _edited.addAll(saved.edited);
+        }
+      }
+    } finally {
+      _restoringDraft = false;
+    }
+    attachTick.poke();
+    toAwait.forEach(_awaitPicture);
+  }
 
   /// What is written here and not sent; null with nothing. While an earlier
   /// prompt is recalled, that is what was being written before it, else the
@@ -2183,6 +2389,7 @@ class _AgentTabViewState extends State<AgentTabView>
     final here = (text: _text.text, attached: [...attached]);
     if (_recall == null) {
       _draft = here;
+      _draftSelection = _text.selection;
     } else {
       _edited[_recall!] = here;
     }
@@ -2192,24 +2399,30 @@ class _AgentTabViewState extends State<AgentTabView>
     _recall = to;
     if (to == null) _forgetHistory();
     _put(there, atEnd: atEnd);
+    _saveDraft();
     setState(() {});
   }
 
-  void _put(_Held held, {required bool atEnd}) {
+  void _put(_Held held, {required bool atEnd, TextSelection? selection}) {
     // First, so that the text's tokens find what they name.
     attached
       ..clear()
       ..addAll(held.attached);
-    _text.value = TextEditingValue(
-      text: held.text,
-      selection: TextSelection.collapsed(offset: atEnd ? held.text.length : 0),
-    );
+    final len = held.text.length;
+    final sel = selection != null && selection.isValid
+        ? TextSelection(
+            baseOffset: selection.baseOffset.clamp(0, len),
+            extentOffset: selection.extentOffset.clamp(0, len),
+          )
+        : TextSelection.collapsed(offset: atEnd ? len : 0);
+    _text.value = TextEditingValue(text: held.text, selection: sel);
     attachTick.poke();
   }
 
   void _forgetHistory() {
     _recall = null;
     _draft = null;
+    _draftSelection = null;
     _edited.clear();
   }
 
@@ -2362,19 +2575,20 @@ class _AgentTabViewState extends State<AgentTabView>
   /// stream-json session cannot take.
   bool _loginCard = false;
 
-  /// Runs `claude auth login` on the host for the card. When it goes through,
-  /// the message the card came up for is sent again: the host starts claude
-  /// anew before handing it over.
+  /// Runs `claude auth login` (or `agy login --no-browser` for Antigravity)
+  /// on the host for the card. When it goes through, the message the card came
+  /// up for is sent again.
   void _signIn(AgentChat chat) {
     final t = widget.tabContext;
+    final isAgy = chat.backend == AgentBackend.agy;
     final again = chat.notSignedIn ? chat.lastSent : null;
     final host = t.session.host.displayName;
     unawaited(
       signInOf(t.session).start(
         () {
-          final command = AgentCommands.login();
+          final command = AgentCommands.login(backend: chat.backend);
           if (t.openChannel != null) return t.openChannel!(command);
-          // A terminal of its own, so claude reads the code as it does in
+          // A terminal of its own, so the CLI reads the code as it does in
           // one; Windows has no such thing for jeansh-agent.
           return t.session.agentOnWindows
               ? t.session.openChannel(command)
@@ -2389,6 +2603,8 @@ class _AgentTabViewState extends State<AgentTabView>
             tokenRemoved
                 ? 'Signed in on $host. The token saved there was removed, so '
                       'the new sign-in is used.'
+                : isAgy
+                ? 'Signed in to Antigravity on $host.'
                 : 'Signed in on $host. Its agents are starting again.',
             type: TuiToastType.success,
             duration: const Duration(seconds: 5),
@@ -2432,7 +2648,7 @@ class _AgentTabViewState extends State<AgentTabView>
         .firstMatch(text.trim());
     if (images.isEmpty &&
         typed != null &&
-        SlashCommand.opensDialog(typed.group(1)!)) {
+        SlashCommand.opensDialog(typed.group(1)!, backend: chat.backend)) {
       showToast(
         context,
         '/${typed.group(1)} is not available here: it opens a dialog in the '
@@ -2442,16 +2658,29 @@ class _AgentTabViewState extends State<AgentTabView>
       return;
     }
     if (chat.sendWith(text, images)) {
-      _text.clear();
-      setState(() {
-        attached.clear();
-        _mention = null;
-      });
-      attachTick.poke();
-      // A recalled prompt was sent: what was being written comes back.
+      _restoringDraft = true;
       final draft = _draft;
-      _forgetHistory();
-      if (draft != null) _put(draft, atEnd: true);
+      final draftSelection = _draftSelection;
+      try {
+        _text.clear();
+        setState(() {
+          attached.clear();
+          _mention = null;
+        });
+        // A recalled prompt was sent: what was being written comes back.
+        _forgetHistory();
+        if (draft != null) {
+          _put(draft, atEnd: true, selection: draftSelection);
+        }
+      } finally {
+        _restoringDraft = false;
+      }
+      if (draft != null) {
+        _saveDraft();
+      } else {
+        _drafts.removeAgent(_agentKey);
+      }
+      attachTick.poke();
       // What was just sent is seen, wherever the reader was.
       _letGo();
       _pinned = true;
@@ -2687,8 +2916,8 @@ class _AgentTabViewState extends State<AgentTabView>
         'The host no longer keeps this picture.',
         type: TuiToastType.warning,
       );
-    } else if (all.length > 1 && !kept.unread) {
-      // The gallery shows one still being read as loading.
+    } else if (!kept.unread && (all.length > 1 || kept.bytes == null)) {
+      // The gallery shows one still being read, or dropped, as loading.
       _openGallery(all, i);
     } else {
       unawaited(openHeldPicture(context, chat!, ref!, name));
@@ -2752,6 +2981,12 @@ class _AgentTabViewState extends State<AgentTabView>
       for (final proc in processesOf(chat))
         if (!proc.running && proc.toolUseId != null) proc.toolUseId!: proc,
     };
+    // Database requests in this conversation, so a write or failed query whose
+    // live card already shows the outcome is not drawn a second time.
+    final dbRequests = [
+      for (final entry in entries)
+        if (entry is ChatDbRequest) entry,
+    ];
     // The first message of each day carries the day's divider.
     final days = List<DateTime?>.filled(entries.length, null);
     DateTime? lastDay;
@@ -2789,6 +3024,7 @@ class _AgentTabViewState extends State<AgentTabView>
                 entries[i],
                 drawAgentEntry(
                   _linked(_withoutPictures(entries[i])),
+                  agent: replyStartsTurn(entries, i) ? t.tab.name : null,
                   header: _sentTiles(entries[i]),
                   onTapLink: _link,
                   onQuote: _quoter(entries[i]),
@@ -2808,6 +3044,7 @@ class _AgentTabViewState extends State<AgentTabView>
                           key: ObjectKey(r),
                           request: r,
                           project: t.project.name,
+                          backend: chat.backend,
                           rules: chat.rulesForRequest(r),
                           asks: _asks,
                           keys: () => _keysFor(r),
@@ -2838,12 +3075,22 @@ class _AgentTabViewState extends State<AgentTabView>
                     onOpen: t.onOpenDatabase,
                     asks: _asks,
                   ),
+                  busMessage: (m) =>
+                      AgentBusMessageCard(key: ObjectKey(m), message: m),
+                  busAsk: (a) => AgentBusAskCard(
+                    key: ObjectKey(a),
+                    ask: a,
+                    onDeliver: () => chat.resolveBusAsk(a, deliver: true),
+                    onDeny: () => chat.resolveBusAsk(a, deliver: false),
+                  ),
                   ended: (run) =>
                       _subOpener(chat, run) ??
                       adeDbResult(
                         context,
                         run,
                         databases: t.databases,
+                        tab: t.tab.id,
+                        dbRequests: dbRequests,
                         onOpen: t.onOpenDatabase,
                       ) ??
                       switch (outcomes[run.id]) {
@@ -2888,17 +3135,50 @@ class _AgentTabViewState extends State<AgentTabView>
     final body = Column(
       children: [
         _Conversation(
-          foot: switch (chat.limit) {
-            final limit? when chat.hold == null => _column(
-              LimitLine(
-                limit: limit,
-                waking: chat.sleep == 'waking',
-                busy: chat.working || chat.waitsForAnswer,
-                onChoose: chat.canChange ? chat.chooseLimit : null,
-              ),
-            ),
-            _ => null,
-          },
+          foot:
+              chat.hold == null &&
+                  (chat.busPaused ||
+                      chat.limit != null ||
+                      chat.outbox.isNotEmpty)
+              ? _column(
+                  Column(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    spacing: 6,
+                    children: [
+                      if (chat.busPaused)
+                        AgentBusPauseBanner(
+                          banner: chat.busPauseBanner ?? busPausedBannerText,
+                          reason: chat.busPauseReason,
+                          onResume: chat.resumeBus,
+                          onStopAllWorkers: chat.stopAllBusWorkers,
+                        ),
+                      if (chat.limit case final limit?)
+                        LimitLine(
+                          limit: limit,
+                          waking: chat.sleep == 'waking',
+                          busy: chat.working || chat.waitsForAnswer,
+                          onChoose: chat.canChange ? chat.chooseLimit : null,
+                        ),
+                      if (chat.outbox.isNotEmpty ||
+                          (chat.limit != null && chat.supportsOutbox))
+                        OutboxStrip(
+                          items: chat.outbox,
+                          sendingId: chat.outboxSendingId,
+                          rateLimited: chat.limit != null,
+                          busy:
+                              chat.working ||
+                              chat.waitsForAnswer ||
+                              chat.switchingBackend,
+                          canAct: chat.canChange,
+                          onEdit: chat.editOutbox,
+                          onDelete: chat.removeOutbox,
+                          onSendNow: chat.sendOutboxNow,
+                        ),
+                    ],
+                  ),
+                )
+              : null,
           child: Stack(
             children: [
               Listener(
@@ -3067,7 +3347,12 @@ class _AgentTabViewState extends State<AgentTabView>
             key: const ValueKey('login-card'),
             host: t.session.host.displayName,
             kind: loginHostOf(t.session.host.os),
-            claude: describeClaude(chat.claudePath, chat.claudeVersion),
+            backend: chat.backend,
+            claude: describeBackendCli(
+              chat.claudePath,
+              chat.claudeVersion,
+              backend: chat.backend,
+            ),
             startedVersion: cleanClaudeVersion(chat.claudeVersion),
             onType: t.onTypeInTerminal,
             open: t.openChannel ?? t.session.openChannel,
@@ -3175,11 +3460,15 @@ class _AgentTabViewState extends State<AgentTabView>
   Widget _composer(BuildContext context, AgentChat chat) {
     final t = widget.tabContext;
     final phone = MediaQuery.sizeOf(context).width < composerSheetBelow;
+    final backendInfo = chat.backendInfo;
+    final supportsCompact =
+        AgentBackend.isClaudeFamily(backendInfo.backend) ||
+        (chat.slashCommands?.any((c) => c.name == 'compact') ?? false);
     ComposerInfo info() {
       final reported = chat.modelId;
       final launched = t.tab.model;
-      // What the agent was launched on is its pick until Claude says it runs
-      // another: nothing else names a launch's window.
+      // What the agent was launched on is its pick until the backend says it
+      // runs another: nothing else names a launch's window.
       final pick =
           chat.modelAlias ??
           (launched != null &&
@@ -3188,16 +3477,20 @@ class _AgentTabViewState extends State<AgentTabView>
               ? launched
               : null);
       final id = reported ?? launched;
+      final supportsEffort = backendInfo.supportsEffort;
       return ComposerInfo(
         modelId: id,
         modelName:
-            ChatModel.shortName(id) ?? ChatModel.shortName(chat.modelAlias),
+            ChatModel.shortName(id) ??
+            chat.catalog.of(id)?.name ??
+            ChatModel.shortName(chat.modelAlias) ??
+            chat.catalog.of(chat.modelAlias)?.name,
         modelAlias: pick,
-        effort: chat.effort,
+        effort: supportsEffort ? chat.effort : null,
         catalog: chat.catalog,
-        recommendedEffort: chat.recommendedEffort,
-        appliedEffort: chat.appliedEffort,
-        ultracode: chat.ultracode,
+        recommendedEffort: supportsEffort ? chat.recommendedEffort : null,
+        appliedEffort: supportsEffort ? chat.appliedEffort : null,
+        ultracode: backendInfo.supportsUltracode ? chat.ultracode : null,
         contextTokens: chat.context?.recounting ?? false
             ? null
             : chat.context?.tokens,
@@ -3207,8 +3500,8 @@ class _AgentTabViewState extends State<AgentTabView>
         costUsd: chat.costUsd,
         limits: chat.quota?.windows ?? const [],
         canPickModel: chat.canChange,
-        canPickEffort: chat.canChange,
-        canCompact: chat.canChange && !chat.working,
+        canPickEffort: chat.canChange && supportsEffort,
+        canCompact: supportsCompact && chat.canChange && !chat.working,
       );
     }
 
@@ -3218,26 +3511,30 @@ class _AgentTabViewState extends State<AgentTabView>
       box: _focus,
       listenable: chat,
       onPickModel: (alias) => chat.setModel(alias),
-      onPickEffort: (level) => chat.setEffort(level ?? ChatEffort.defaultLabel),
-      onUltracode: chat.setUltracode,
-      onCompact: () => chat.send('/compact'),
+      onPickEffort: backendInfo.supportsEffort
+          ? (level) => chat.setEffort(level ?? ChatEffort.defaultLabel)
+          : null,
+      onUltracode: backendInfo.supportsUltracode ? chat.setUltracode : null,
+      onCompact: supportsCompact ? () => chat.send('/compact') : null,
       info: info,
     );
-    // Claude's mode, changed for every device: live, or for Bypass by the
-    // relay starting Claude again with --resume.
+    final allowedModes = backendInfo.modes;
+    // The agent's mode, changed for every device: live, or for Bypass (when
+    // supported) by the relay starting again with --resume.
     Widget? modeChip(bool compact) => chat.permission == null
         ? null
         : ModeChip(
             box: _focus,
             compact: compact,
             mode: chat.permission!,
+            modes: allowedModes,
             enabled: chat.canChange,
             disabledHint: 'Not attached to the agent.',
             onPick: (mode) async {
               if (mode == chat.permission) return;
-              if (mode == ChatPermission.bypass &&
-                  !await confirmBypass(context, restarts: true)) {
-                return;
+              if (mode == ChatPermission.bypass) {
+                if (!backendInfo.supportsBypass) return;
+                if (!await confirmBypass(context, restarts: true)) return;
               }
               if (!chat.setPermission(mode) && context.mounted) {
                 showToast(
@@ -3248,16 +3545,36 @@ class _AgentTabViewState extends State<AgentTabView>
               }
             },
           );
+    final waitingPermission = _oldestAsk != null;
+    final canSwitchBackend =
+        chat.canChange &&
+        chat.supportsSwitchBackend &&
+        !chat.working &&
+        !waitingPermission &&
+        !chat.switchingBackend;
+    final backendDisabledHint = !chat.canChange
+        ? 'Not attached to the agent.'
+        : !chat.supportsSwitchBackend
+        ? 'Update jeansh-agent on this host to switch backends mid-conversation.'
+        : chat.drainingForSwitch
+        ? 'Draining subagents for switch…'
+        : chat.switchingBackend
+        ? 'Switching backend…'
+        : waitingPermission
+        ? 'Answer the pending permission request before switching backend.'
+        : chat.working
+        ? 'Wait for the current turn to finish before switching backend.'
+        : null;
     // A phone has no ↑: its history, right of the mode.
     Widget? history() => !phone || _prompts.isEmpty
         ? null
-        : IconButton(
+        : TuiIconButton(
             key: const ValueKey('history-button'),
             tooltip: 'Prompt history',
-            visualDensity: VisualDensity.compact,
-            iconSize: 20,
+            size: isDesktop ? TermulButtons.square : TermulButtons.phoneSquare,
+            icon: 'history',
+            data: Icons.history,
             onPressed: () => unawaited(_historyList()),
-            icon: const Icon(Icons.history),
           );
     // Out of sight, as under another tab or a panel laid over it: listening
     // ends, the words kept. Asked for on every build, as dictating starts
@@ -3291,18 +3608,31 @@ class _AgentTabViewState extends State<AgentTabView>
               builder: (context, _) => SlashCommandMenu(
                 card: true,
                 controller: _text,
-                commands: chat.slashCommands == null
-                    ? const AsyncSnapshot.nothing()
-                    : AsyncSnapshot.withData(
-                        ConnectionState.done,
-                        chat.slashCommands!,
-                      ),
+                commands: _slashCommandsSnapshot(chat),
+                onOpen: () {
+                  if (chat.slashCommands == null &&
+                      (chat.sleep == 'sleeping' || chat.sleep == 'waking')) {
+                    chat.requestSlashCommands();
+                  }
+                },
+                onRefresh:
+                    chat.sleep == 'sleeping' || chat.slashCommandsError != null
+                    ? () => chat.requestSlashCommands(refresh: true)
+                    : null,
                 child: AgentComposer(
                   boxKey: _composerKey,
                   focus: _focus,
                   folder: t.project.name,
                   folderPath: t.project.path,
                   machine: t.session.host.displayName,
+                  backend: AgentBackendChip(
+                    backend: chat.backend,
+                    backends: t.backends,
+                    canSwitch: canSwitchBackend,
+                    disabledHint: backendDisabledHint,
+                    onSwitch: (target) => unawaited(_switchBackend(target)),
+                    box: _focus,
+                  ),
                   ring: chip(InfoChipPart.ring),
                   attachments: AttachStrip(
                     items: attachItems,
@@ -3340,13 +3670,15 @@ class _AgentTabViewState extends State<AgentTabView>
                     ),
                   ),
                   lead: [
-                    IconButton(
+                    TuiIconButton(
                       key: const ValueKey('attach-button'),
                       tooltip: 'Attach a file or picture',
-                      visualDensity: VisualDensity.compact,
-                      iconSize: 20,
+                      size: isDesktop
+                          ? TermulButtons.square
+                          : TermulButtons.phoneSquare,
+                      icon: '+',
+                      data: Icons.add,
                       onPressed: pickAttachments,
-                      icon: const Icon(Icons.add),
                     ),
                     const SizedBox(width: 4),
                   ],
@@ -3543,11 +3875,15 @@ class _SignInCard extends StatefulWidget {
     required this.open,
     required this.signIn,
     required this.onSignIn,
+    this.backend = AgentBackend.defaultId,
     this.claude = '',
     this.startedVersion,
   });
 
-  /// The claude the relay started, as it reported it: path and version.
+  /// Which backend this sign-in card is for (`claude` or `agy`).
+  final String backend;
+
+  /// The CLI the relay started, as it reported it: path and version.
   final String claude;
 
   /// The version this agent was started with, to say when a fresh start would
@@ -3577,12 +3913,14 @@ class _SignInCardState extends State<_SignInCard> {
   /// still says it is signed out.
   late final bool _signedInBefore;
 
+  bool get _isAgy => widget.backend == AgentBackend.agy;
+
   @override
   void initState() {
     super.initState();
     _signedInBefore = widget.signIn.phase == SignInPhase.done;
     if (widget.startedVersion != null) {
-      currentClaudeVersion(widget.open).then((v) {
+      currentBackendVersion(widget.open, backend: widget.backend).then((v) {
         if (mounted) setState(() => _current = v);
       });
     }
@@ -3640,11 +3978,18 @@ class _SignInCardState extends State<_SignInCard> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          TuiText("Claude isn't signed in on ${widget.host}", bold: true),
+          TuiText(
+            _isAgy
+                ? "Antigravity isn't signed in on ${widget.host}"
+                : "Claude isn't signed in on ${widget.host}",
+            bold: true,
+          ),
           const SizedBox(height: 4),
           TuiText(
             widget.claude.isEmpty
-                ? 'The claude on the host says it is not signed in.'
+                ? (_isAgy
+                      ? 'Antigravity (agy) on the host says it is not signed in.'
+                      : 'The claude on the host says it is not signed in.')
                 : '${widget.claude} says it is not signed in.',
             tone: TuiTextTone.muted,
             size: 12,
@@ -3654,8 +3999,11 @@ class _SignInCardState extends State<_SignInCard> {
               _current != widget.startedVersion) ...[
             const SizedBox(height: 4),
             TuiText(
-              'Started with ${widget.startedVersion}; Retry restarts with the '
-              'current claude ($_current).',
+              _isAgy
+                  ? 'Started with ${widget.startedVersion}; Retry restarts with '
+                        'the current agy ($_current).'
+                  : 'Started with ${widget.startedVersion}; Retry restarts with '
+                        'the current claude ($_current).',
               tone: TuiTextTone.muted,
               size: 12,
               key: const ValueKey('claude-version-differs'),
@@ -3664,19 +4012,23 @@ class _SignInCardState extends State<_SignInCard> {
           const SizedBox(height: 4),
           if (running) ...[
             const SizedBox(height: 6),
-            SignInFlow(signIn: signIn),
+            SignInFlow(signIn: signIn, backend: widget.backend),
           ] else ...[
             TuiText(
-              'Sign in runs claude auth login on ${widget.host} and shows its '
-              'address here. Every agent on this host then starts again, a '
-              'busy one when its turn ends.',
+              _isAgy
+                  ? 'Sign in runs agy login --no-browser on ${widget.host} and '
+                        'shows its address here, or run agy login in the '
+                        'terminal.'
+                  : 'Sign in runs claude auth login on ${widget.host} and shows '
+                        'its address here. Every agent on this host then starts '
+                        'again, a busy one when its turn ends.',
               tone: TuiTextTone.muted,
               size: 12,
             ),
             if (failed) ...[
               const SizedBox(height: 6),
               TuiText(
-                signIn.stillSignedOut && mac
+                !_isAgy && signIn.stillSignedOut && mac
                     ? '${signIn.reason} Over SSH a Mac may not be able to '
                           'reach its Keychain: use a long-lived token, below.'
                     : signIn.reason!,
@@ -3704,6 +4056,13 @@ class _SignInCardState extends State<_SignInCard> {
                   logName: 'Agent sign in',
                   onPressed: widget.onSignIn,
                 ),
+                if (_isAgy && widget.onType != null)
+                  TuiButton(
+                    label: 'Run agy login in terminal',
+                    variant: TuiButtonVariant.secondary,
+                    logName: 'Agent agy login terminal',
+                    onPressed: () => widget.onType!(agyLoginCommand),
+                  ),
                 TuiButton(
                   label: 'Retry',
                   variant: TuiButtonVariant.secondary,
@@ -3713,7 +4072,7 @@ class _SignInCardState extends State<_SignInCard> {
               ],
             ),
           ],
-          if (mac && !running) ...[
+          if (mac && !running && !_isAgy) ...[
             const SizedBox(height: 12),
             Row(
               children: [
@@ -3823,16 +4182,20 @@ class _InstallCard extends StatelessWidget {
     required this.windows,
     required this.onType,
     required this.onRetry,
+    this.backend = AgentBackend.defaultId,
     this.onTerminal,
   });
 
   final String host;
   final bool windows;
+  final String backend;
   final void Function(String text)? onType;
   final VoidCallback? onRetry;
 
   /// The host's plain terminal, where one can be opened.
   final VoidCallback? onTerminal;
+
+  bool get _isAgy => backend == AgentBackend.agy;
 
   Future<void> _install(BuildContext context) async {
     final ok = await confirmClaudeInstall(
@@ -3850,11 +4213,19 @@ class _InstallCard extends StatelessWidget {
       mainAxisSize: MainAxisSize.min,
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        TuiText("Claude Code isn't installed on $host", bold: true),
+        TuiText(
+          _isAgy
+              ? "Antigravity (agy) wasn't found on $host"
+              : "Claude Code isn't installed on $host",
+          bold: true,
+        ),
         const SizedBox(height: 6),
         TuiText(
-          'The agent runs the claude your own shell runs, and finds none. '
-          '$appName does not bring one.',
+          _isAgy
+              ? 'The agent runs the agy your own shell runs, and finds none. '
+                    '$appName does not bring one.'
+              : 'The agent runs the claude your own shell runs, and finds none. '
+                    '$appName does not bring one.',
           tone: TuiTextTone.muted,
           size: 12,
         ),
@@ -3863,14 +4234,17 @@ class _InstallCard extends StatelessWidget {
           spacing: 8,
           runSpacing: 8,
           children: [
-            TuiButton(
-              label: 'Install Claude Code',
-              logName: 'Agent install claude',
-              onPressed: onType == null ? null : () => _install(context),
-            ),
+            if (!_isAgy)
+              TuiButton(
+                label: 'Install Claude Code',
+                logName: 'Agent install claude',
+                onPressed: onType == null ? null : () => _install(context),
+              ),
             TuiButton(
               label: 'Retry',
-              variant: TuiButtonVariant.secondary,
+              variant: _isAgy
+                  ? TuiButtonVariant.primary
+                  : TuiButtonVariant.secondary,
               logName: 'Agent retry install',
               onPressed: onRetry,
             ),
@@ -3934,6 +4308,22 @@ class _QueuedLine extends StatelessWidget {
       ],
     );
   }
+}
+
+AsyncSnapshot<List<SlashCommand>> _slashCommandsSnapshot(AgentChat chat) {
+  if (chat.slashCommandsError != null && !chat.loadingSlashCommands) {
+    return AsyncSnapshot<List<SlashCommand>>.withError(
+      ConnectionState.done,
+      chat.slashCommandsError!,
+    );
+  }
+  if (chat.loadingSlashCommands) {
+    return const AsyncSnapshot.waiting();
+  }
+  if (chat.slashCommands != null) {
+    return AsyncSnapshot.withData(ConnectionState.done, chat.slashCommands!);
+  }
+  return const AsyncSnapshot.nothing();
 }
 
 class _StatusLine extends StatelessWidget {

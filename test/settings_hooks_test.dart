@@ -481,10 +481,15 @@ void main() {
       expect(says('needs a newer jeansh-agent'), findsOneWidget);
       expect(toggle, findsNothing);
       // Only such a helper is asked what it has.
-      expect(link.agent.commands.where((c) => !c.contains(' hook ')), [
-        endsWith(' limit'),
-        endsWith(' version'),
-      ]);
+      expect(
+        link.agent.commands.where(
+          (c) =>
+              !c.contains(' hook ') &&
+              !c.contains(' providers ') &&
+              !c.contains(' daemon '),
+        ),
+        [endsWith(' limit'), endsWith(' version')],
+      );
     });
 
     testWidgets('a host with no connection is not asked, and gets none', (

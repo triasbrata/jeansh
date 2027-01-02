@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -5,6 +6,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:sshbox/src/db/history/mongo_query_history.dart';
 import 'package:sshbox/src/db/mongo_engine.dart';
 import 'package:sshbox/src/db/wire.dart' show DbException;
+import 'package:sshbox/src/telemetry/app_log.dart';
 import 'package:sshbox/src/ui/mongo/mongo_history_panel.dart';
 import 'package:sshbox/src/ui/mongo/mongo_workspace.dart';
 import 'package:sshbox/src/ui/termul/components.dart';
@@ -134,6 +136,47 @@ void main() {
   });
 
   group('the History panel', () {
+    testWidgets(
+      'its cards are blocks, the picked one edged green; their buttons are '
+      'the shared icon button and a press is logged',
+      (t) async {
+        final r = Rig(t);
+        await r.open();
+        await r.run('{"status":"done"}');
+        await r.run('{"city":"Bandung"}');
+        await r.openHistory();
+        final [other, picked] = [for (final q in await r.recents()) q.id];
+        final card = find.byKey(ValueKey('history-card-$picked'));
+        TuiBlock block(String id) =>
+            t.widget(find.byKey(ValueKey('history-card-$id')));
+        expect(block(picked).edge, isNull);
+        await t.tap(card);
+        await t.pumpAndSettle();
+        final palette = TermulThemeData.of(t.element(card)).palette;
+        expect(block(picked).edge, palette.green);
+        expect(block(picked).color, palette.selection);
+        expect(block(other).edge, isNull);
+        final side = defaultTargetPlatform == TargetPlatform.macOS ? 32 : 48;
+        for (final name in ['star', 'copy', 'delete']) {
+          final button = find.byKey(ValueKey('history-$name-$picked'));
+          expect(t.widget(button), isA<TuiIconButton>());
+          expect(t.getSize(button), Size.square(side.toDouble()));
+        }
+        final mark = appLog.length;
+        await t.tap(find.byKey(ValueKey('history-delete-$picked')));
+        await t.pumpAndSettle();
+        expect(card, findsNothing);
+        expect(
+          appLog.current.split('\n').skip(mark).join('\n'),
+          contains('tap Mongo history delete'),
+        );
+      },
+      variant: const TargetPlatformVariant({
+        TargetPlatform.android,
+        TargetPlatform.macOS,
+      }),
+    );
+
     testWidgets('lists recents with their time and parts; a card fills the '
         'bar, a second tap runs it', (t) async {
       final r = Rig(t);

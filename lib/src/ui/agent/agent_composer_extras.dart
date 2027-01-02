@@ -262,19 +262,27 @@ class _MoreChip extends StatelessWidget {
       button: true,
       label: '$count more attachments',
       excludeSemantics: true,
-      child: InkWell(
-        key: const ValueKey('attach-more'),
-        hoverColor: p.selection,
-        onTap: onTap,
-        child: Container(
-          height: height,
-          padding: const EdgeInsets.symmetric(horizontal: 12),
-          alignment: Alignment.center,
-          decoration: BoxDecoration(
-            color: p.panel,
-            border: Border.all(color: p.border),
+      child: Material(
+        color: p.panel,
+        clipBehavior: Clip.antiAlias,
+        shape: RoundedRectangleBorder(
+          borderRadius: TermulInputs.radius,
+          side: BorderSide(color: p.border),
+        ),
+        child: InkWell(
+          key: const ValueKey('attach-more'),
+          hoverColor: p.selection,
+          onTap: onTap,
+          child: SizedBox(
+            height: height,
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 12),
+              child: Center(
+                widthFactor: 1,
+                child: TuiText('+$count more', size: 12),
+              ),
+            ),
           ),
-          child: TuiText('+$count more', size: 12),
         ),
       ),
     );
@@ -433,13 +441,12 @@ class _AttachmentListState extends State<_AttachmentList> {
                       ),
                       if (rows[i].onRetry != null) _Retry(rows[i]),
                       if (rows[i].onRemove != null)
-                        IconButton(
+                        TuiIconButton(
                           key: ValueKey('attach-row-remove-${rows[i].name}'),
                           tooltip: rows[i].removeLabel,
-                          visualDensity: VisualDensity.compact,
-                          iconSize: 16,
+                          icon: '×',
+                          data: Icons.close,
                           onPressed: rows[i].onRemove,
-                          icon: const Icon(Icons.close),
                         ),
                     ],
                   ),
@@ -511,15 +518,16 @@ class _Chip extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final p = TermulThemeData.of(context).palette;
-    return Container(
-      key: ValueKey('attach-${item.name}'),
+    return ConstrainedBox(
       constraints: const BoxConstraints(maxWidth: 260),
-      decoration: BoxDecoration(
-        color: p.panel,
-        border: Border.all(color: p.border),
-      ),
       child: Material(
-        type: MaterialType.transparency,
+        key: ValueKey('attach-${item.name}'),
+        color: p.panel,
+        clipBehavior: Clip.antiAlias,
+        shape: RoundedRectangleBorder(
+          borderRadius: TermulInputs.radius,
+          side: BorderSide(color: p.border),
+        ),
         // The chip opens its preview; the ✕ beside it only takes it out.
         child: InkWell(
           onTap: item.onOpen,
@@ -559,12 +567,11 @@ class _Chip extends StatelessWidget {
               ),
               if (item.onRetry != null) _Retry(item),
               if (item.onRemove != null)
-                IconButton(
+                TuiIconButton(
                   tooltip: item.removeLabel,
-                  visualDensity: VisualDensity.compact,
-                  iconSize: 16,
+                  icon: '×',
+                  data: Icons.close,
                   onPressed: item.onRemove,
-                  icon: const Icon(Icons.close),
                 ),
             ],
           ),
@@ -585,24 +592,22 @@ class _Tile extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final p = TermulThemeData.of(context).palette;
-    final radius = BorderRadius.circular(8);
-    return Container(
-      key: ValueKey('attach-${item.name}'),
+    return SizedBox(
       width: width,
       height: height,
-      decoration: BoxDecoration(
+      child: Material(
+        key: ValueKey('attach-${item.name}'),
         color: p.panel,
-        border: Border.all(color: p.border),
-        borderRadius: radius,
-      ),
-      child: Stack(
-        children: [
-          Positioned.fill(
-            child: Material(
-              type: MaterialType.transparency,
+        clipBehavior: Clip.antiAlias,
+        shape: RoundedRectangleBorder(
+          borderRadius: TermulInputs.radius,
+          side: BorderSide(color: p.border),
+        ),
+        child: Stack(
+          children: [
+            Positioned.fill(
               // The tile opens its preview; the ✕ on it only takes it out.
               child: InkWell(
-                borderRadius: radius,
                 onTap: item.onOpen,
                 child: Padding(
                   padding: const EdgeInsets.all(5),
@@ -638,28 +643,22 @@ class _Tile extends StatelessWidget {
                 ),
               ),
             ),
-          ),
-          if (item.onRemove != null)
-            Positioned(
-              top: 0,
-              right: 0,
-              child: IconButton(
-                tooltip: item.removeLabel,
-                padding: const EdgeInsets.all(2),
-                constraints: const BoxConstraints(),
-                style: IconButton.styleFrom(
-                  backgroundColor: p.surface,
-                  // A mark on the picture's corner, not a button's square.
-                  minimumSize: Size.zero,
-                  fixedSize: const Size.square(18),
-                  tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+            if (item.onRemove != null)
+              Positioned(
+                top: 0,
+                right: 0,
+                child: TuiIconButton(
+                  tooltip: item.removeLabel,
+                  icon: '×',
+                  data: Icons.close,
+                  size: 18,
+                  iconSize: 14,
+                  framed: true,
+                  onPressed: item.onRemove,
                 ),
-                iconSize: 14,
-                onPressed: item.onRemove,
-                icon: const Icon(Icons.close),
               ),
-            ),
-        ],
+          ],
+        ),
       ),
     );
   }

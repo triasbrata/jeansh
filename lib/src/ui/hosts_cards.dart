@@ -6,7 +6,6 @@ import '../db/safety/safety_settings.dart' show DbEnvironment;
 import '../models/host_profile.dart';
 import '../models/profile.dart';
 import '../session/session_manager.dart';
-import '../telemetry/tap_log.dart';
 import 'db_editor_page.dart' show DbBadge;
 import 'os_icon.dart';
 import 'settings_page.dart' show nerdFontFamily;
@@ -66,42 +65,13 @@ class HostsSearchField extends StatelessWidget {
     final chord = defaultTargetPlatform == TargetPlatform.macOS
         ? '⌘K'
         : 'Ctrl+K';
-    return Semantics(
-      container: true,
-      button: true,
-      label: 'Search hosts, sessions and agents',
-      excludeSemantics: true,
+    return TuiSearchButton(
+      buttonKey: const ValueKey('hosts-search'),
+      hint: 'Search hosts, sessions and agents',
       onTap: onTap,
-      child: InkWell(
-        key: const ValueKey('hosts-search'),
-        onTap: onTap,
-        borderRadius: BorderRadius.circular(8),
-        child: Container(
-          height: 44,
-          padding: const EdgeInsets.symmetric(horizontal: 14),
-          decoration: BoxDecoration(
-            color: p.panel,
-            border: Border.all(color: p.border),
-            borderRadius: BorderRadius.circular(8),
-          ),
-          child: Row(
-            children: [
-              Icon(Icons.search, size: 18, color: p.dim),
-              const SizedBox(width: 10),
-              Expanded(
-                child: Text(
-                  'Search hosts, sessions and agents',
-                  overflow: TextOverflow.ellipsis,
-                  style: theme.textTheme.bodyMedium!.copyWith(color: p.dim),
-                ),
-              ),
-              Text(
-                chord,
-                style: theme.textTheme.labelSmall!.copyWith(color: p.dim),
-              ),
-            ],
-          ),
-        ),
+      trailing: Text(
+        chord,
+        style: theme.textTheme.labelSmall!.copyWith(color: p.dim),
       ),
     );
   }
@@ -142,85 +112,25 @@ class HostsLink extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final p = TermulThemeData.of(context).palette;
-    final theme = Theme.of(context);
-    void tap() {
-      logTap(context, logName ?? title, 'row');
-      onTap();
-    }
-
-    final row = Padding(
+    final button = Padding(
       padding: const EdgeInsets.only(bottom: 8),
-      child: Material(
-        color: p.surface,
-        borderRadius: BorderRadius.circular(8),
-        child: InkWell(
-          onTap: tap,
-          onLongPress: onLongPress,
-          onSecondaryTapUp: onSecondaryTapUp,
-          borderRadius: BorderRadius.circular(8),
-          child: Padding(
-            padding: const EdgeInsets.all(12),
-            child: Row(
-              children: [
-                Icon(icon, size: 20, color: p.accent),
-                const SizedBox(width: 12),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        title,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: theme.textTheme.bodyMedium!.copyWith(
-                          color: p.text,
-                          fontWeight: FontWeight.w700,
-                        ),
-                      ),
-                      Text(
-                        subtitle,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: theme.textTheme.labelSmall!.copyWith(
-                          color: p.dim,
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-                const SizedBox(width: 8),
-                ?menu,
-                if (trailing case final trailing?)
-                  Text(
-                    trailing,
-                    style: theme.textTheme.labelSmall!.copyWith(
-                      color: live || trailing == 'Connected' ? p.green : p.dim,
-                    ),
-                  )
-                else
-                  Icon(Icons.chevron_right, size: 18, color: p.dim),
-              ],
-            ),
-          ),
-        ),
+      child: TuiButton.row(
+        icon: icon,
+        label: title,
+        subtitle: subtitle,
+        trailing: trailing,
+        live: live,
+        menu: menu,
+        logName: logName ?? title,
+        keepChildSemantics: logName != null,
+        onPressed: onTap,
+        onLongPress: onLongPress,
+        onSecondaryTapUp: onSecondaryTapUp,
       ),
     );
     // A shortcut is named for where it goes, with nothing of the line under
     // it: the name the header's icons had.
-    return logName != null
-        ? Semantics(container: true, child: row)
-        : TuiTooltip(
-            message: title,
-            child: Semantics(
-              container: true,
-              button: true,
-              label: title,
-              excludeSemantics: true,
-              onTap: tap,
-              child: row,
-            ),
-          );
+    return logName != null ? button : TuiTooltip(message: title, child: button);
   }
 }
 
@@ -668,63 +578,21 @@ class HostsEmpty extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final p = TermulThemeData.of(context).palette;
-    final theme = Theme.of(context);
-    return Container(
-      padding: const EdgeInsets.all(20),
-      decoration: BoxDecoration(
-        color: p.surface,
-        border: Border.all(color: p.border),
-        borderRadius: BorderRadius.circular(12),
-      ),
-      child: Column(
-        children: [
-          Icon(Icons.dns_outlined, size: 32, color: p.accent),
-          const SizedBox(height: 10),
-          Text(
-            'No hosts yet',
-            style: theme.textTheme.titleMedium!.copyWith(
-              color: p.text,
-              fontWeight: FontWeight.w700,
-            ),
-          ),
-          const SizedBox(height: 6),
-          Text(
-            'Add a server to connect over SSH with a password, a private key '
-            'or Tailscale.',
-            textAlign: TextAlign.center,
-            style: theme.textTheme.bodyMedium!.copyWith(
-              color: p.muted,
-              height: 1.5,
-            ),
-          ),
-          const SizedBox(height: 14),
-          Wrap(
-            alignment: WrapAlignment.center,
-            spacing: 8,
-            runSpacing: 8,
-            children: [
-              Semantics(
-                container: true,
-                child: TuiButton(
-                  label: 'Add host',
-                  logName: 'Add host',
-                  onPressed: onHost,
-                ),
-              ),
-              Semantics(
-                container: true,
-                child: TuiButton(
-                  label: 'Add database',
-                  logName: 'Add database',
-                  variant: TuiButtonVariant.secondary,
-                  onPressed: onDatabase,
-                ),
-              ),
-            ],
-          ),
-        ],
-      ),
+    return TuiEmptyCard(
+      icon: Icons.dns_outlined,
+      title: 'No hosts yet',
+      detail:
+          'Add a server to connect over SSH with a password, a private key '
+          'or Tailscale.',
+      actions: [
+        TuiButton(label: 'Add host', logName: 'Add host', onPressed: onHost),
+        TuiButton(
+          label: 'Add database',
+          logName: 'Add database',
+          variant: TuiButtonVariant.secondary,
+          onPressed: onDatabase,
+        ),
+      ],
     );
   }
 }

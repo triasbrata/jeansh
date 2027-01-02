@@ -1,5 +1,7 @@
 import 'dart:convert';
 
+import '../agent/workspace.dart';
+
 /// Where a slash command comes from, in the order the list shows them.
 enum SlashGroup {
   builtIn('Built-in'),
@@ -25,6 +27,7 @@ class SlashCommand {
     required this.group,
     this.argumentHint = '',
     this.aliases = const [],
+    this.backend = AgentBackend.defaultId,
   });
 
   final String name;
@@ -32,17 +35,33 @@ class SlashCommand {
   final String argumentHint;
   final SlashGroup group;
   final List<String> aliases;
+  final String backend;
+
+  /// Whether chat offers it for [backend] (defaulting to [this.backend]):
+  /// for Antigravity, commands advertised by `available_commands_update` are
+  /// not blocked by Claude's terminal-dialog list; for Claude, anything but a
+  /// built-in is a prompt, and a built-in only when it is one of [_runs].
+  bool offeredFor([String? backend]) {
+    final effective = AgentBackend.normalize(backend ?? this.backend);
+    if (effective == AgentBackend.agy) return true;
+    return !_dialogs.contains(name) &&
+        (group != SlashGroup.builtIn || _runs.contains(name));
+  }
 
   /// Whether chat offers it: anything but a built-in is a prompt Claude is
   /// given — a skill, a command file, a plugin's — and a built-in only when
   /// it is one of [_runs].
-  bool get offered =>
-      !_dialogs.contains(name) &&
-      (group != SlashGroup.builtIn || _runs.contains(name));
+  bool get offered => offeredFor();
 
   /// Whether `/name` is one the CLI keeps for its terminal (a dialog), which a
   /// stream session cannot take: never sent from an agent tab either.
-  static bool opensDialog(String name) => _dialogs.contains(name);
+  /// Antigravity does not use Claude's dialog list.
+  static bool opensDialog(
+    String name, {
+    String backend = AgentBackend.defaultId,
+  }) =>
+      AgentBackend.normalize(backend) != AgentBackend.agy &&
+      _dialogs.contains(name);
 
   /// Whether [name] is one of the CLI's own commands that this knows.
   static bool isKnownBuiltIn(String name) =>
@@ -90,6 +109,95 @@ class SlashCommand {
               : SlashGroup.yours,
         ),
       );
+    }
+    return out;
+  }
+
+  /// The commands from the relay's `available_commands` event (Claude's
+  /// `initialize` control response, ACP `available_commands_update`, or
+  /// cached `meta.json` / `tailstate`). Null when [raw] is not a list.
+  static List<SlashCommand>? fromAvailableCommands(
+    Object? raw, {
+    String backend = AgentBackend.defaultId,
+  }) {
+    if (raw is! List) return null;
+    final normalized = AgentBackend.normalize(backend);
+    final isAgy = normalized == AgentBackend.agy;
+    final out = <SlashCommand>[];
+    final seen = <String>{};
+    for (final row in raw) {
+      if (row is! Map) continue;
+      final name = row['name'];
+      if (name is! String || !_nameShape.hasMatch(name)) continue;
+      if (!seen.add(name)) continue;
+      final builtin = isAgy
+          ? row['builtin'] == true
+          : (row['builtin'] == true || isKnownBuiltIn(name));
+      final group = builtin
+          ? SlashGroup.builtIn
+          : name.contains(':')
+          ? SlashGroup.plugins
+          : row['skill'] == true
+          ? SlashGroup.skills
+          : SlashGroup.yours;
+      final desc = _text(row['description']);
+      out.add(
+        SlashCommand(
+          name: name,
+          description: desc.isNotEmpty
+              ? desc
+              : (!isAgy && group == SlashGroup.builtIn
+                    ? (_known[name] ?? '')
+                    : ''),
+          argumentHint: _text(row['argumentHint']),
+          aliases: [
+            if (row['aliases'] case final List aliases)
+              for (final alias in aliases)
+                if (alias is String && _nameShape.hasMatch(alias)) alias,
+          ],
+          group: group,
+          backend: normalized,
+        ),
+      );
+    }
+    return out;
+  }
+
+  /// Enriches [incoming] with any richer descriptions, hints, or aliases from
+  /// [existing], and keeps any non-init commands already listed (such as
+  /// built-in commands from `initialize` not repeated in `system/init`).
+  static List<SlashCommand> merge(
+    List<SlashCommand>? existing,
+    List<SlashCommand> incoming,
+  ) {
+    if (existing == null || existing.isEmpty) return incoming;
+    final byName = {for (final c in existing) c.name: c};
+    final seen = <String>{};
+    final out = <SlashCommand>[];
+    for (final c in incoming) {
+      seen.add(c.name);
+      final prev = byName[c.name];
+      if (prev == null) {
+        out.add(c);
+        continue;
+      }
+      out.add(
+        SlashCommand(
+          name: c.name,
+          description: prev.description.isNotEmpty
+              ? prev.description
+              : c.description,
+          argumentHint: prev.argumentHint.isNotEmpty
+              ? prev.argumentHint
+              : c.argumentHint,
+          aliases: prev.aliases.isNotEmpty ? prev.aliases : c.aliases,
+          group: c.group,
+          backend: c.backend,
+        ),
+      );
+    }
+    for (final prev in existing) {
+      if (seen.add(prev.name)) out.add(prev);
     }
     return out;
   }
@@ -245,13 +353,17 @@ class SlashCommand {
   /// What the list shows for [query], the text after the `/`: the commands
   /// chat offers, in their groups, those whose name starts with it first and
   /// then those that hold it, each group in the CLI's order.
-  static List<SlashCommand> matching(List<SlashCommand> all, String query) {
+  static List<SlashCommand> matching(
+    List<SlashCommand> all,
+    String query, {
+    String? backend,
+  }) {
     final q = query.toLowerCase();
     bool starts(SlashCommand c) =>
         c.name.toLowerCase().startsWith(q) ||
         c.aliases.any((a) => a.toLowerCase().startsWith(q));
     bool holds(SlashCommand c) => c.name.toLowerCase().contains(q);
-    final offered = all.where((c) => c.offered);
+    final offered = all.where((c) => c.offeredFor(backend));
     return [
       for (final group in SlashGroup.values) ...[
         ...offered.where((c) => c.group == group && starts(c)),
@@ -269,9 +381,23 @@ class SlashCommand {
   /// chat does not offer, or one the host does not list — a terminal-only
   /// one such as /permissions or /rewind, all of them dialogs. With no list
   /// read yet only the built-ins known to run go through.
-  static String? refusal(String text, List<SlashCommand>? all) {
+  static String? refusal(
+    String text,
+    List<SlashCommand>? all, {
+    String backend = AgentBackend.defaultId,
+  }) {
     final name = named(text.trimLeft());
     if (name == null) return null;
+    final effective = AgentBackend.normalize(backend);
+    if (effective == AgentBackend.agy) {
+      if (name == 'login' || all == null) return null;
+      final command = all
+          .where((c) => c.name == name || c.aliases.contains(name))
+          .firstOrNull;
+      if (command != null && command.offeredFor(effective)) return null;
+      return '/$name is not one of the commands Antigravity listed — '
+          'run it in the terminal instead.';
+    }
     final command = all == null
         ? (_runs.contains(name)
               ? SlashCommand(
@@ -283,7 +409,9 @@ class SlashCommand {
         : all
               .where((c) => c.name == name || c.aliases.contains(name))
               .firstOrNull;
-    if (command != null && command.offered && !_dialogs.contains(name)) {
+    if (command != null &&
+        command.offeredFor(effective) &&
+        !_dialogs.contains(name)) {
       return null;
     }
     return '/$name opens a dialog chat cannot answer, or is not one chat '

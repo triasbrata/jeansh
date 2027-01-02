@@ -29,6 +29,32 @@ typedef OpenGitTerminal = Future<int?> Function(
   int? tab,
 );
 
+/// Asks for a folder of the host and has [git] look from it.
+Future<void> pickGitFolder(
+  BuildContext context,
+  GitModeController git,
+  FileBrowser? browser,
+) async {
+  String? home;
+  try {
+    home = await browser?.resolveHome();
+  } on Object {
+    // The picker asks for it itself.
+  }
+  if (!context.mounted) return;
+  final picked = await showDialog<String>(
+    context: context,
+    builder: (_) => FolderPicker(
+      title: 'Look for repositories in',
+      start: git.folder,
+      browser: browser,
+      recent: const [],
+      home: home,
+    ),
+  );
+  if (picked != null) git.lookIn(picked);
+}
+
 /// The sidebar's Git mode on the host and workspace Home picks: the header,
 /// then [GitMode] on the workspace's projects, with a controller for each, kept
 /// while the window is.
@@ -230,32 +256,6 @@ class GitModeBody extends SidebarModeBody {
     },
   );
 
-  /// Asks for a folder of the host and has [git] look from it.
-  Future<void> _pickFolder(
-    BuildContext context,
-    GitModeController git,
-    FileBrowser? browser,
-  ) async {
-    String? home;
-    try {
-      home = await browser?.resolveHome();
-    } on Object {
-      // The picker asks for it itself.
-    }
-    if (!context.mounted) return;
-    final picked = await showDialog<String>(
-      context: context,
-      builder: (_) => FolderPicker(
-        title: 'Look for repositories in',
-        start: git.folder,
-        browser: browser,
-        recent: const [],
-        home: home,
-      ),
-    );
-    if (picked != null) git.lookIn(picked);
-  }
-
   /// [GitMode] on every project of [workspace], [picked] the one the sidebar
   /// is on.
   Widget _mode(
@@ -266,6 +266,29 @@ class GitModeBody extends SidebarModeBody {
   ) {
     final list = '${host.id}/$workspace';
     final shown = store.panelProjects;
+    final agentRoots = <String>{};
+    for (final project in store.workspace?.projects ?? const []) {
+      final hasActive = project.tabs.any((tab) {
+        final status = store.statusOf(tab);
+        if (status == HomeAgentStatus.working ||
+            status == HomeAgentStatus.needsYou ||
+            status == HomeAgentStatus.running) {
+          return true;
+        }
+        return sessions.agentTabs.any(
+          (t) =>
+              t.hostId == host.id &&
+              t.workspaceId == workspace &&
+              t.agentTabId == tab.id,
+        );
+      });
+      if (hasActive) {
+        agentRoots.add(project.path);
+        final checkout =
+            _controllers[_key(host, workspace, project.path)]?.checkout;
+        if (checkout != null) agentRoots.add(checkout);
+      }
+    }
     return GitMode(
       key: ValueKey(list),
       projects: [
@@ -296,8 +319,10 @@ class GitModeBody extends SidebarModeBody {
       onPanel: ShellScope.phone(context) ? panel?.call() : null,
       activeKey: _shownDiff(host),
       edited: editedByAgent?.call(host.id) ?? const {},
-      onPickFolder: (git) =>
-          unawaited(_pickFolder(context, git, store.linkTo(host.id)?.browser)),
+      agentRoots: agentRoots,
+      onPickFolder: (git) => unawaited(
+        pickGitFolder(context, git, store.linkTo(host.id)?.browser),
+      ),
     );
   }
 
@@ -335,7 +360,7 @@ class GitModeBody extends SidebarModeBody {
         onPanel: ShellScope.phone(context) ? panel?.call() : null,
         edited: editedByAgent?.call(host.id) ?? const {},
         onPickFolder: (git) => unawaited(
-          _pickFolder(
+          pickGitFolder(
             context,
             git,
             shell.canBrowseFiles ? shell.fileBrowser : null,

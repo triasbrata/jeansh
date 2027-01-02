@@ -124,6 +124,90 @@ func TestParseNextRun(t *testing.T) {
 	}
 }
 
+func TestSchedTracksAgyScheduleAndManageTaskKill(t *testing.T) {
+	now := time.Date(2026, 12, 22, 0, 17, 0, 0, time.Local)
+	var c sched
+	do := func(id, name string, in map[string]any, answer string) {
+		c.observe(schedLine("assistant", callBlock(id, name, in)), now)
+		c.observe(schedLine("user", resBlock(id, answer)), now)
+	}
+
+	// 1. One-shot duration timer via agy `Run schedule`
+	do("call_timer_1", "Run schedule", map[string]any{
+		"DurationSeconds": 180,
+		"Prompt":          "check deploy",
+	}, "Scheduled in background (180s)")
+	// 2. Recurring cron via agy `Run schedule`
+	do("call_cron_1", "Run schedule", map[string]any{
+		"CronExpression": "*/5 * * * *",
+		"Prompt":         "poll CI",
+	}, "Scheduled in background (*/5 * * * *)")
+
+	if n := c.active(now); n != 2 {
+		t.Fatalf("expected 2 active agy schedules, got %d", n)
+	}
+	timerJob := c.jobs["call_timer_1"]
+	if timerJob == nil || timerJob.kind != "wakeup" || timerJob.recurring || timerJob.prompt != "check deploy" || timerJob.human != "in 180 s" {
+		t.Fatalf("timer job = %+v", timerJob)
+	}
+	if !timerJob.next.Equal(now.Add(180 * time.Second)) {
+		t.Fatalf("timer next = %v, want %v", timerJob.next, now.Add(180*time.Second))
+	}
+	cronJob := c.jobs["call_cron_1"]
+	if cronJob == nil || cronJob.kind != "cron" || !cronJob.recurring || cronJob.pattern != "*/5 * * * *" || cronJob.prompt != "poll CI" {
+		t.Fatalf("cron job = %+v", cronJob)
+	}
+	if wantNext := time.Date(2026, 12, 22, 0, 20, 0, 0, time.Local); !cronJob.next.Equal(wantNext) {
+		t.Fatalf("cron next = %v, want %v", cronJob.next, wantNext)
+	}
+
+	// 3. Cron fires via completeACP -> records a run, stays active, advances next.
+	fireAt := time.Date(2026, 12, 22, 0, 20, 1, 0, time.Local)
+	if !c.completeACP("call_cron_1", false, fireAt, 42) {
+		t.Fatalf("completeACP(call_cron_1, false) = false")
+	}
+	if len(cronJob.runs) != 1 || cronJob.runs[0].Seq != 42 {
+		t.Fatalf("cron runs = %+v", cronJob.runs)
+	}
+	if wantNext := time.Date(2026, 12, 22, 0, 25, 0, 0, time.Local); !cronJob.next.Equal(wantNext) {
+		t.Fatalf("cron next after fire = %v, want %v", cronJob.next, wantNext)
+	}
+
+	// 4. Cancel cron via manage_task(Action: "kill", TaskId: "call_cron_1").
+	do("call_kill_1", "Run manage_task", map[string]any{
+		"Action": "kill",
+		"TaskId": "call_cron_1",
+	}, "killed")
+	if _, ok := c.jobs["call_cron_1"]; ok {
+		t.Fatalf("cron job still active after manage_task kill")
+	}
+	if n := c.active(now); n != 1 {
+		t.Fatalf("active after kill = %d, want 1", n)
+	}
+	if got := c.past[len(c.past)-1]; got.id != "call_cron_1" || got.state != "cancelled" {
+		t.Fatalf("cancelled cron in past = %+v", got)
+	}
+
+	// 5. One-shot timer fires via completeACP -> retires to past as "fired".
+	if !c.completeACP("call_timer_1", false, now.Add(180*time.Second), 99) {
+		t.Fatalf("completeACP(call_timer_1, false) = false")
+	}
+	if n := c.active(now); n != 0 {
+		t.Fatalf("active after one-shot fire = %d, want 0", n)
+	}
+	if got := c.past[len(c.past)-1]; got.id != "call_timer_1" || got.state != "fired" || len(got.runs) != 1 || got.runs[0].Seq != 99 {
+		t.Fatalf("fired timer in past = %+v", got)
+	}
+
+	// 6. sanitizeSchedID keeps valid IDs and strips disallowed characters.
+	if got := sanitizeSchedID("call_8255562303195024006"); got != "call_8255562303195024006" {
+		t.Errorf("sanitizeSchedID valid = %q", got)
+	}
+	if got := sanitizeSchedID("sess/task:1"); got != "sesstask1" {
+		t.Errorf("sanitizeSchedID strip = %q", got)
+	}
+}
+
 func TestParseIdleSetting(t *testing.T) {
 	for _, c := range []struct {
 		in           string

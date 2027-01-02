@@ -190,17 +190,41 @@ func expandHome(p string) string {
 	return p
 }
 
+type slashCommandInfo struct {
+	Name         string   `json:"name"`
+	Description  string   `json:"description,omitempty"`
+	ArgumentHint string   `json:"argumentHint,omitempty"`
+	Aliases      []string `json:"aliases,omitempty"`
+	Builtin      bool     `json:"builtin,omitempty"`
+}
+
+type backendStateEntry struct {
+	SessionID     string             `json:"session_id,omitempty"`
+	DeliveredSeq  int64              `json:"delivered_seq,omitempty"`
+	CompletedSeq  int64              `json:"completed_seq,omitempty"`
+	Model         string             `json:"model,omitempty"`
+	PermMode      string             `json:"permission_mode,omitempty"`
+	Effort        string             `json:"effort,omitempty"`
+	Ultracode     *bool              `json:"ultracode,omitempty"`
+	ContextWindow int                `json:"context_window,omitempty"`
+	ContextUsed   int                `json:"context_used,omitempty"`
+	SlashCommands []slashCommandInfo `json:"slash_commands,omitempty"`
+}
+
 type meta struct {
-	Ws        string `json:"ws"`
-	Tab       string `json:"tab"`
-	SessionID string `json:"session_id"`
-	Cwd       string `json:"cwd"`
-	Name      string `json:"name,omitempty"`
-	Model     string `json:"model,omitempty"`
-	PermMode  string `json:"permission_mode,omitempty"`
-	Effort    string `json:"effort,omitempty"`
-	Ultracode bool   `json:"ultracode,omitempty"`
-	Started   string `json:"started"`
+	Ws              string                        `json:"ws"`
+	Tab             string                        `json:"tab"`
+	Backend         string                        `json:"backend,omitempty"`
+	SessionID       string                        `json:"session_id"`
+	BackendSessions map[string]string             `json:"backend_sessions,omitempty"`
+	BackendState    map[string]*backendStateEntry `json:"backend_state,omitempty"`
+	Cwd             string                        `json:"cwd"`
+	Name            string                        `json:"name,omitempty"`
+	Model           string                        `json:"model,omitempty"`
+	PermMode        string                        `json:"permission_mode,omitempty"`
+	Effort          string                        `json:"effort,omitempty"`
+	Ultracode       bool                          `json:"ultracode,omitempty"`
+	Started         string                        `json:"started"`
 	// The jeansh-agent the relay runs; none from a relay older than reloads.
 	HelperVersion string `json:"helper_version,omitempty"`
 	ClaudeVersion string `json:"claude_version,omitempty"`
@@ -234,6 +258,9 @@ type meta struct {
 	// pointer so that a relay from before it reads as unknown, not as idle.
 	Turn     *bool `json:"turn,omitempty"`   // a turn is running
 	Asking   int   `json:"asking,omitempty"` // permission asks nobody has answered
+	// Bus worker isolation flags (#1416): set on tabs spawned via bus_spawn.
+	SpawnedByBus bool `json:"spawned_by_bus,omitempty"`
+	BusReadOnly  bool `json:"bus_read_only,omitempty"`
 	Exited   bool  `json:"exited,omitempty"`
 	ExitCode *int  `json:"exit_code,omitempty"`
 	// The agent's sessions before this one, oldest first, for `prompts`.
@@ -241,6 +268,9 @@ type meta struct {
 	// What claude last had of each setting ("model", "effort", "ultracode")
 	// picked while it could not be told (picks.go): there until claude answers.
 	PickedFrom map[string]string `json:"picked_from,omitempty"`
+	// Last known slash commands for the active backend, persisted across sleep
+	// and relay restarts so clients can render `/` without waiting.
+	SlashCommands []slashCommandInfo `json:"slash_commands,omitempty"`
 }
 
 // readFileRetry reads a file that writeFileAtomic rewrites. On Windows a read
@@ -265,6 +295,7 @@ func readMeta(dir string) (*meta, error) {
 	if err := json.Unmarshal(b, &m); err != nil {
 		return nil, err
 	}
+	m.Backend = normalizeBackend(m.Backend)
 	return &m, nil
 }
 
@@ -274,6 +305,183 @@ func writeMeta(dir string, m *meta) error {
 	}
 	b, _ := json.MarshalIndent(m, "", " ")
 	return writeFileAtomic(filepath.Join(dir, "meta.json"), append(b, '\n'))
+}
+
+// backendState returns the persisted per-backend state entry for backend,
+// creating and seeding it if absent.
+func (m *meta) backendState(backend string) *backendStateEntry {
+	backend = normalizeBackend(backend)
+	if m.BackendState == nil {
+		m.BackendState = map[string]*backendStateEntry{}
+	}
+	st := m.BackendState[backend]
+	if st == nil {
+		st = &backendStateEntry{}
+		if m.BackendSessions != nil && m.BackendSessions[backend] != "" {
+			st.SessionID = m.BackendSessions[backend]
+		}
+		if normalizeBackend(m.Backend) == backend {
+			if st.SessionID == "" {
+				st.SessionID = m.SessionID
+			}
+			st.Model = m.Model
+			st.PermMode = m.PermMode
+			st.Effort = m.Effort
+			u := m.Ultracode
+			st.Ultracode = &u
+			if len(m.SlashCommands) > 0 {
+				st.SlashCommands = append([]slashCommandInfo(nil), m.SlashCommands...)
+			}
+		}
+		m.BackendState[backend] = st
+	}
+	return st
+}
+
+// syncActiveBackendState copies top-level active settings (SessionID, Model,
+// PermMode, Effort, Ultracode) into BackendState[active] and BackendSessions
+// so per-backend state and top-level legacy fields stay in sync.
+func (m *meta) syncActiveBackendState() {
+	active := normalizeBackend(m.Backend)
+	st := m.backendState(active)
+	if m.SessionID != "" {
+		st.SessionID = m.SessionID
+		if m.BackendSessions == nil {
+			m.BackendSessions = map[string]string{}
+		}
+		m.BackendSessions[active] = m.SessionID
+	}
+	st.Model = m.Model
+	st.PermMode = m.PermMode
+	st.Effort = m.Effort
+	u := m.Ultracode
+	st.Ultracode = &u
+	if len(m.SlashCommands) > 0 {
+		st.SlashCommands = append([]slashCommandInfo(nil), m.SlashCommands...)
+	}
+}
+
+// applyBackendStateToTopLevel switches m.Backend to backend and restores its
+// stored per-backend settings into the top-level compatibility fields.
+func (m *meta) applyBackendStateToTopLevel(backend string) {
+	backend = normalizeBackend(backend)
+	m.Backend = backend
+	st := m.backendState(backend)
+	m.SessionID = st.SessionID
+	if st.SessionID != "" {
+		if m.BackendSessions == nil {
+			m.BackendSessions = map[string]string{}
+		}
+		m.BackendSessions[backend] = st.SessionID
+	}
+	m.Model = st.Model
+	m.PermMode = st.PermMode
+	m.Effort = st.Effort
+	if st.Ultracode != nil {
+		m.Ultracode = *st.Ultracode
+	} else {
+		m.Ultracode = false
+	}
+	if len(st.SlashCommands) > 0 {
+		m.SlashCommands = append([]slashCommandInfo(nil), st.SlashCommands...)
+	} else {
+		m.SlashCommands = nil
+	}
+}
+
+// resetBackendWatermarks zeroes DeliveredSeq, CompletedSeq, and ContextUsed
+// for backend when starting or re-seeding a fresh native session.
+func (m *meta) resetBackendWatermarks(backend string) {
+	st := m.backendState(backend)
+	st.DeliveredSeq = 0
+	st.CompletedSeq = 0
+	st.ContextUsed = 0
+}
+
+// setBackendSession records sid as the session ID for backend and keeps
+// BackendState, BackendSessions, and top-level SessionID synced.
+func (m *meta) setBackendSession(backend, sid string) {
+	backend = normalizeBackend(backend)
+	if sid == "" {
+		return
+	}
+	if m.BackendSessions == nil {
+		m.BackendSessions = map[string]string{}
+	}
+	m.BackendSessions[backend] = sid
+	st := m.backendState(backend)
+	st.SessionID = sid
+	if normalizeBackend(m.Backend) == backend {
+		m.SessionID = sid
+	}
+}
+
+// sessionForBackend returns the persisted session ID for backend, falling back
+// to BackendSessions and top-level SessionID for legacy meta.json files.
+func (m *meta) sessionForBackend(backend string) string {
+	backend = normalizeBackend(backend)
+	if m.BackendState != nil {
+		if st := m.BackendState[backend]; st != nil && st.SessionID != "" {
+			return st.SessionID
+		}
+	}
+	if m.BackendSessions != nil {
+		if sid := m.BackendSessions[backend]; sid != "" {
+			return sid
+		}
+	}
+	if normalizeBackend(m.Backend) == backend {
+		return m.SessionID
+	}
+	return ""
+}
+
+// ownsSession reports whether session is owned by this tab on any backend
+// (top-level SessionID, BackendSessions, or BackendState).
+func (m *meta) ownsSession(session string) bool {
+	if m == nil || session == "" {
+		return false
+	}
+	if m.SessionID == session {
+		return true
+	}
+	for _, sid := range m.BackendSessions {
+		if sid == session {
+			return true
+		}
+	}
+	for _, st := range m.BackendState {
+		if st != nil && st.SessionID == session {
+			return true
+		}
+	}
+	return false
+}
+
+// allSessionIDs returns all non-empty session IDs owned by this tab across
+// top-level SessionID, BackendSessions, and BackendState (deduplicated).
+func (m *meta) allSessionIDs() []string {
+	if m == nil {
+		return nil
+	}
+	seen := map[string]bool{}
+	var out []string
+	add := func(sid string) {
+		if sid != "" && !seen[sid] {
+			seen[sid] = true
+			out = append(out, sid)
+		}
+	}
+	add(m.SessionID)
+	for _, sid := range m.BackendSessions {
+		add(sid)
+	}
+	for _, st := range m.BackendState {
+		if st != nil {
+			add(st.SessionID)
+		}
+	}
+	return out
 }
 
 // sftpDrivePath: Windows OpenSSH's SFTP names a drive as /C:/Users/me, which

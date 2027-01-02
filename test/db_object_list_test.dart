@@ -3,7 +3,9 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:sshbox/src/db/db_session.dart';
 import 'package:sshbox/src/db/redis.dart';
 import 'package:sshbox/src/ui/db_browser_page.dart';
+import 'package:sshbox/src/ui/termul/components.dart';
 import 'package:sshbox/src/ui/tui.dart';
+import 'package:sshbox/src/ui/v2/sidebar_row.dart';
 
 /// A [kind] of database that keeps each read of its side list, and answers
 /// a filter the way the real ones do. Each name is a table, a collection or
@@ -117,12 +119,20 @@ void main() {
     });
     await _show(tester, session);
     expect(session.reads, ['']);
+    expect(find.byType(TuiSearchBox), findsOneWidget);
+    expect(find.widgetWithText(SidebarRow, 'public'), findsOneWidget);
+    expect(find.widgetWithText(SidebarRow, 'people'), findsOneWidget);
 
     await tester.enterText(_filter, 'PEO');
     await tester.pump();
-    expect(find.text('people'), findsOneWidget);
+    expect(find.widgetWithText(SidebarRow, 'people'), findsOneWidget);
     expect(find.text('orders'), findsNothing);
     expect(find.text('log'), findsNothing);
+
+    await tester.tap(find.byTooltip('Clear'));
+    await tester.pump();
+    expect(find.widgetWithText(SidebarRow, 'orders'), findsOneWidget);
+    expect(find.widgetWithText(SidebarRow, 'log'), findsOneWidget);
 
     // A group's own name keeps all of it.
     await tester.enterText(_filter, 'aud');
@@ -152,7 +162,7 @@ void main() {
     await tester.enterText(_filter, 'zz');
     await tester.pumpAndSettle(const Duration(milliseconds: 500));
     expect(session.reads, ['', 'zz']);
-    expect(find.widgetWithText(ListTile, 'zz'), findsOneWidget);
+    expect(find.widgetWithText(SidebarRow, 'zz'), findsOneWidget);
   });
 
   testWidgets('SQL view: schema.table narrows to that schema', (tester) async {
@@ -288,8 +298,8 @@ void main() {
       types: {'user:1': 'hash', 'user:2': 'hash', 'cart:1': 'zset'},
     );
     await _show(tester, session);
-    expect(find.widgetWithText(ListTile, 'zset'), findsOneWidget);
-    expect(find.widgetWithText(ListTile, 'hash'), findsNWidgets(2));
+    expect(find.widgetWithText(SidebarRow, 'zset'), findsOneWidget);
+    expect(find.widgetWithText(SidebarRow, 'hash'), findsNWidgets(2));
     expect(_chip('Hash 2'), findsOneWidget);
     expect(_chip('Sorted set 1'), findsOneWidget);
     // Nothing of those here.

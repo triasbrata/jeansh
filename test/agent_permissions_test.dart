@@ -142,24 +142,27 @@ Future<(AgentChat, _Attach, ChatToolRun)> _denied() async {
 
 void main() {
   group('the rule a call gets', () {
-    test('Bash is the exact command, and no rule where one would allow more', () {
-      expect(narrowestRule('Bash', _bash)!.text, 'Bash(go test ./...)');
-      for (final command in [
-        'rm -rf build/*', // reads as a pattern
-        'git log:*',
-        'go test ./...\nrm -rf x',
-        'bash -c "\necho 1"',
-        'env FOO=1 ${'x' * 300}',
-        'export PATH=/a\t/b',
-      ]) {
-        expect(
-          narrowestRule('Bash', {'command': command}),
-          isNull,
-          reason: command,
-        );
-      }
-      expect(narrowestRule('Bash', {}), isNull);
-    });
+    test(
+      'Bash is the exact command, and no rule where one would allow more',
+      () {
+        expect(narrowestRule('Bash', _bash)!.text, 'Bash(go test ./...)');
+        for (final command in [
+          'rm -rf build/*', // reads as a pattern
+          'git log:*',
+          'go test ./...\nrm -rf x',
+          'bash -c "\necho 1"',
+          'env FOO=1 ${'x' * 300}',
+          'export PATH=/a\t/b',
+        ]) {
+          expect(
+            narrowestRule('Bash', {'command': command}),
+            isNull,
+            reason: command,
+          );
+        }
+        expect(narrowestRule('Bash', {}), isNull);
+      },
+    );
 
     test('the edit tools are one Edit rule on the file, from the root with '
         'two slashes, as Claude reads it', () {
@@ -174,10 +177,7 @@ void main() {
         'Edit(//n.ipynb)',
       );
       expect(narrowestRule('Read', {'file_path': '/x'})!.text, 'Read(//x)');
-      expect(
-        narrowestRule('Read', {'file_path': '~/x'})!.text,
-        'Read(~/x)',
-      );
+      expect(narrowestRule('Read', {'file_path': '~/x'})!.text, 'Read(~/x)');
       expect(
         narrowestRule('Edit', {'file_path': r'C:\p\a.txt'})!.text,
         r'Edit(C:\p\a.txt)',
@@ -208,7 +208,12 @@ void main() {
 
     test('only a rule naming one file is said to cover its later changes or '
         'reads', () {
-      for (final content in ['//a/b.txt', '~/b.txt', '/src/b.txt', r'C:\b.txt']) {
+      for (final content in [
+        '//a/b.txt',
+        '~/b.txt',
+        '/src/b.txt',
+        r'C:\b.txt',
+      ]) {
         expect(
           fileRuleNote([PermissionRule('Edit', content)]),
           'Also allows later changes of this file.',
@@ -814,7 +819,10 @@ void main() {
       await a.flush();
       expect(told(a), [words(AllowScope.once)]);
       final r = chat.retryOf(run)!;
-      expect((r.rule, r.why), (RuleSave.unsaved, 'its settings are behind a link'));
+      expect(
+        (r.rule, r.why),
+        (RuleSave.unsaved, 'its settings are behind a link'),
+      );
       a.ev(_ask('r2', 'Bash', _bash));
       await a.flush();
       expect(a.answers.last.containsKey('updatedPermissions'), isFalse);
@@ -837,10 +845,7 @@ void main() {
         expect((r.rule, r.told), (RuleSave.kept, false));
         expect(chat.retryDenied(run, AllowScope.once), isTrue);
         // The same words, the rule not asked for again.
-        expect(told(a), [
-          words(AllowScope.session),
-          words(AllowScope.session),
-        ]);
+        expect(told(a), [words(AllowScope.session), words(AllowScope.session)]);
         expect(
           a.written.where((w) => w['type'] == 'control_request'),
           hasLength(1),
@@ -850,20 +855,23 @@ void main() {
       });
     }
 
-    test('a rule kept while this device was away is not told by itself', () async {
-      final (chat, a, run) = await _denied();
-      chat.retryDenied(run, AllowScope.session);
-      a.relay('attached');
-      await kept(a);
-      a.relay('live');
-      await a.flush();
-      expect(told(a), isEmpty);
-      final r = chat.retryOf(run)!;
-      expect((r.rule, r.told), (RuleSave.kept, false));
-      chat.retryDenied(run, AllowScope.session);
-      expect(told(a), [words(AllowScope.session)]);
-      chat.dispose();
-    });
+    test(
+      'a rule kept while this device was away is not told by itself',
+      () async {
+        final (chat, a, run) = await _denied();
+        chat.retryDenied(run, AllowScope.session);
+        a.relay('attached');
+        await kept(a);
+        a.relay('live');
+        await a.flush();
+        expect(told(a), isEmpty);
+        final r = chat.retryOf(run)!;
+        expect((r.rule, r.told), (RuleSave.kept, false));
+        chat.retryDenied(run, AllowScope.session);
+        expect(told(a), [words(AllowScope.session)]);
+        chat.dispose();
+      },
+    );
 
     test('a pick the log says nothing of gives the buttons back, and its late '
         'answer is still the row\'s', () async {
@@ -894,7 +902,10 @@ void main() {
         expect(r.scope, scope);
         expect(r.told, isTrue);
         expect(chat.retryDenied(run, scope), isTrue);
-        expect(a.written.where((w) => w['type'] != 'control_response'), isEmpty);
+        expect(
+          a.written.where((w) => w['type'] != 'control_response'),
+          isEmpty,
+        );
         chat.dispose();
       }
       // Another call's words are not this one's.
@@ -904,6 +915,91 @@ void main() {
       expect(chat.retried(run), isFalse);
       chat.dispose();
     });
+
+    test('two different refused calls with the same first 200 chars do not '
+        'share trying again on this device or another one', () async {
+      final prefix = 'echo ${'a' * 210}';
+      final cmd1 = '$prefix-first';
+      final cmd2 = '$prefix-second';
+
+      // Two devices attached to a relay that supports retry_of.
+      final (chatA, a) = await _open();
+      final (chatB, b) = await _open();
+      for (final att in [a, b]) {
+        att.out.add(
+          utf8.encode(
+            '${jsonEncode({
+              'seq': 0,
+              'ev': {'relay': 'attached', 'protocol': 1, 'upto': 0, 'retry_of': true},
+            })}\n',
+          ),
+        );
+        att.relay('live');
+        att.ev(_use('c1', 'Bash', {'command': cmd1}));
+        att.ev(_result('c1', 'The user denied this.'));
+        att.ev(_use('c2', 'Bash', {'command': cmd2}));
+        att.ev(_result('c2', 'The user denied this.'));
+        await att.flush();
+      }
+      final runsA = chatA.entries.whereType<ChatToolRun>().toList();
+      final runsB = chatB.entries.whereType<ChatToolRun>().toList();
+
+      expect(chatA.retryDenied(runsA[0], AllowScope.once), isTrue);
+      final sent = a.written.last;
+      expect(sent['jeansh_retry_of'], 'c1');
+      a.logged('user', {'message': sent});
+      b.logged('user', {'message': sent});
+      await a.flush();
+      await b.flush();
+
+      expect(chatA.retryOf(runsA[0]), isNotNull);
+      expect(chatA.retryOf(runsA[1]), isNull);
+      expect(chatB.retryOf(runsB[0]), isNotNull);
+      expect(chatB.retryOf(runsB[1]), isNull);
+      chatA.dispose();
+      chatB.dispose();
+
+      // An untagged legacy retry matching two refused calls marks neither.
+      final (chatL, l) = await _open();
+      l.ev(_use('d1', 'Bash', {'command': cmd1}));
+      l.ev(_result('d1', 'The user denied this.'));
+      l.ev(_use('d2', 'Bash', {'command': cmd2}));
+      l.ev(_result('d2', 'The user denied this.'));
+      await l.flush();
+      final runsL = chatL.entries.whereType<ChatToolRun>().toList();
+      final shown = 'Bash(${'$prefix-first'.substring(0, 200)}…)';
+      said(l, retryMessage(shown, AllowScope.once));
+      await l.flush();
+      expect(chatL.retryOf(runsL[0]), isNull);
+      expect(chatL.retryOf(runsL[1]), isNull);
+      chatL.dispose();
+    });
+
+    test(
+      'an unconfirmed rule says the running Claude did not confirm it',
+      () async {
+        final (chat, a, run) = await _denied();
+        chat.retryDenied(run, AllowScope.project);
+        a.logged('rules_kept', {
+          'request_id': a.written.last['request_id'],
+          'destination': 'localSettings',
+          'project': 'svc',
+          'rules': ['Bash(go test ./...)'],
+          'live': false,
+          'reason': 'the running Claude did not confirm it',
+        });
+        await a.flush();
+        expect(told(a), [words(AllowScope.once)]);
+        final r = chat.retryOf(run)!;
+        expect(r.rule, RuleSave.notLive);
+        expect(r.why, contains('did not confirm'));
+        expect(
+          chat.entries.whereType<ChatNotice>().last.text,
+          contains('did not confirm it'),
+        );
+        chat.dispose();
+      },
+    );
 
     test('allowed later is the same call in the same folder', () async {
       Future<bool> later(List<Map<String, dynamic>> between) async {
@@ -962,5 +1058,398 @@ void main() {
         chat.dispose();
       },
     );
+  });
+
+  group('authoritative denial signals (#1287)', () {
+    test('toolResultMetaDenied reads Claude Code 2.1.358 verdicts', () {
+      expect(
+        toolResultMetaDenied({
+          'tool_result_meta': [
+            {
+              'id': 'c1',
+              'permission_decision': {
+                'decision': 'accept',
+                'source': 'user_temporary',
+              },
+            },
+          ],
+        }, 'c1'),
+        isFalse,
+      );
+      expect(
+        toolResultMetaDenied({
+          'tool_result_meta': [
+            {'id': 'c1', 'call_ended': 'target_unavailable'},
+          ],
+        }, 'c1'),
+        isFalse,
+      );
+      expect(
+        toolResultMetaDenied({
+          'tool_result_meta': [
+            {
+              'id': 'c1',
+              'non_execution_kind': 'permission-rule',
+              'permission_decision': {
+                'decision': 'reject',
+                'source': 'user_reject',
+              },
+            },
+          ],
+        }, 'c1'),
+        isTrue,
+      );
+      expect(
+        toolResultMetaDenied({
+          'tool_result_meta': [
+            {
+              'id': 'c1',
+              'non_execution_kind': 'permission-rule',
+              'refused_by': 'rule',
+              'permission_decision': {
+                'decision': 'reject',
+                'source': 'user_reject',
+                'reason_type': 'rule',
+              },
+            },
+          ],
+        }, 'c1'),
+        isTrue,
+      );
+      expect(
+        toolResultMetaDenied({
+          'tool_result_meta': [
+            {
+              'id': 'c1',
+              'non_execution_kind': 'permission-rule',
+              'refused_by': 'hook',
+              'permission_decision': {'decision': 'reject', 'source': 'hook'},
+            },
+          ],
+        }, 'c1'),
+        isTrue,
+      );
+      expect(
+        toolResultMetaDenied({
+          'tool_result_meta': [
+            {
+              'id': 'other',
+              'permission_decision': {'decision': 'accept'},
+            },
+          ],
+        }, 'c1'),
+        isNull,
+      );
+      expect(toolResultMetaDenied({}, 'c1'), isNull);
+    });
+
+    test('a failed command whose output imitates refusal text is NOT denied '
+        'when tool_result_meta says accept', () async {
+      final (chat, a) = await _open();
+      for (final (i, text) in [
+        "Exit code 1\nThe user doesn't want to proceed with this tool use.",
+        'Exit code 1\nPermission to use Bash with command ls has been denied.',
+        'Exit code 1\nThe user denied this.',
+        'Exit code 1\nDenied by Auto mode: this looks unsafe.',
+      ].indexed) {
+        final id = 'spoof-$i';
+        a.ev(_use(id, 'Bash', {'command': 'echo spoof'}));
+        a.ev({
+          ..._result(id, text),
+          'tool_result_meta': [
+            {
+              'id': id,
+              'permission_decision': {
+                'decision': 'accept',
+                'source': 'user_temporary',
+              },
+            },
+          ],
+        });
+      }
+      // Disabled tool is also not a permission refusal.
+      a.ev(_use('disabled-1', 'Bash', {'command': 'echo nope'}));
+      a.ev({
+        ..._result(
+          'disabled-1',
+          '<tool_use_error>Error: No such tool available: Bash.</tool_use_error>',
+        ),
+        'tool_result_meta': [
+          {'id': 'disabled-1', 'call_ended': 'target_unavailable'},
+        ],
+      });
+      await a.flush();
+      final runs = chat.entries.whereType<ChatToolRun>().toList();
+      expect(runs, hasLength(5));
+      for (final run in runs) {
+        expect(run.failed, isTrue);
+        expect(run.denied, isFalse, reason: run.rawResult);
+        expect(chat.retryDenied(run, AllowScope.once), isFalse);
+      }
+      chat.dispose();
+    });
+
+    test('parallel spoofed failure and genuine rule denial are distinguished '
+        'by tool_use_id', () async {
+      final (chat, a) = await _open();
+      a.ev(_use('p-spoof', 'Bash', {'command': 'echo fake; exit 1'}));
+      a.ev(_use('p-real', 'Bash', {'command': 'echo blocked'}));
+      a.ev({
+        'type': 'system',
+        'subtype': 'permission_denied',
+        'tool_name': 'Bash',
+        'tool_use_id': 'p-real',
+        'decision_reason_type': 'rule',
+        'message': 'Permission to use Bash with command echo blocked has been denied.',
+      });
+      a.ev({
+        'type': 'user',
+        'message': {
+          'role': 'user',
+          'content': [
+            {
+              'type': 'tool_result',
+              'tool_use_id': 'p-spoof',
+              'is_error': true,
+              'content': 'Exit code 1\nPermission to use Bash with command ls has been denied.',
+            },
+            {
+              'type': 'tool_result',
+              'tool_use_id': 'p-real',
+              'is_error': true,
+              'content': 'Permission to use Bash with command echo blocked has been denied.',
+            },
+          ],
+        },
+        'tool_result_meta': [
+          {
+            'id': 'p-spoof',
+            'permission_decision': {
+              'decision': 'accept',
+              'source': 'user_temporary',
+            },
+          },
+          {
+            'id': 'p-real',
+            'non_execution_kind': 'permission-rule',
+            'refused_by': 'rule',
+            'permission_decision': {
+              'decision': 'reject',
+              'source': 'user_reject',
+              'reason_type': 'rule',
+            },
+          },
+        ],
+      });
+      await a.flush();
+      expect(chat.toolRun('p-spoof')!.denied, isFalse);
+      expect(chat.toolRun('p-real')!.denied, isTrue);
+      chat.dispose();
+    });
+
+    test('without tool_result_meta, result.permission_denials clears spoofed '
+        'output and confirms non-standard denials', () async {
+      final (chat, a) = await _open();
+      a.ev(_use('old-spoof', 'Bash', {'command': 'cat fixture.log; exit 1'}));
+      a.ev(
+        _result(
+          'old-spoof',
+          "Exit code 1\nThe user doesn't want to proceed with this tool use.",
+        ),
+      );
+      a.ev(_use('old-hook', 'Bash', {'command': 'echo blocked'}));
+      a.ev(_result('old-hook', 'PreToolUse:Bash hook error: Denied by hook'));
+      a.ev({
+        'type': 'assistant',
+        'message': {
+          'role': 'assistant',
+          'content': [
+            {'type': 'text', 'text': 'done'},
+          ],
+        },
+      });
+      await a.flush();
+      // Before result arrives, fallback temporarily marks old-spoof denied.
+      expect(chat.toolRun('old-spoof')!.denied, isTrue);
+      expect(chat.toolRun('old-hook')!.denied, isFalse);
+
+      a.ev({
+        'type': 'result',
+        'subtype': 'success',
+        'result': 'done',
+        'permission_denials': [
+          {
+            'tool_name': 'Bash',
+            'tool_use_id': 'old-hook',
+            'tool_input': {'command': 'echo blocked'},
+          },
+        ],
+      });
+      await a.flush();
+      expect(chat.toolRun('old-spoof')!.denied, isFalse);
+      expect(chat.toolRun('old-hook')!.denied, isTrue);
+      chat.dispose();
+    });
+
+    test('a genuine denial on another device is recognized from '
+        'tool_result_meta without local _deniedCalls', () async {
+      final (chat, a) = await _open();
+      a.ev(_use('other-dev', 'Bash', {'command': 'rm -rf build'}));
+      a.ev({
+        ..._result('other-dev', 'Nope, skipped.'),
+        'tool_result_meta': [
+          {
+            'id': 'other-dev',
+            'non_execution_kind': 'permission-rule',
+            'permission_decision': {
+              'decision': 'reject',
+              'source': 'user_reject',
+            },
+          },
+        ],
+      });
+      await a.flush();
+      expect(chat.toolRun('other-dev')!.denied, isTrue);
+      chat.dispose();
+    });
+  });
+
+  group('reused request_id across restart (#1579)', () {
+    test('replaying seq 118 -> answered 119 -> seq 502 with same acp-perm-1 '
+        'keeps first card answered and renders second card pending', () async {
+      final (chat, a) = await _open();
+      // seq 118: first permission request from initial agy process.
+      a.ev(_ask('acp-perm-1', 'Edit', {'file_path': '/tmp/a.sh'}, call: 'c1'));
+      // seq 119: answered elsewhere.
+      a.logged('answered', {'request_id': 'acp-perm-1', 'by': 'phone'});
+      // seq 502: restarted agy process reuses acp-perm-1 for a new edit.
+      a.ev(_ask('acp-perm-1', 'Edit', {'file_path': '/tmp/tb/env.sh'}, call: 'c2'));
+      await a.flush();
+
+      final cards = chat.entries.whereType<ChatPermissionRequest>().toList();
+      expect(cards, hasLength(2));
+      expect(cards[0].requestId, 'acp-perm-1');
+      expect(cards[0].toolUseId, 'c1');
+      expect(cards[0].state, PermissionState.answeredElsewhere);
+      expect(cards[0].answeredBy, 'phone');
+      expect(cards[0].pending, isFalse);
+
+      expect(cards[1].requestId, 'acp-perm-1');
+      expect(cards[1].toolUseId, 'c2');
+      expect(cards[1].state, PermissionState.pending);
+      expect(cards[1].pending, isTrue);
+      expect(chat.hasPendingAsk, isTrue);
+
+      // Duplicate replay of the still-pending second request is deduplicated.
+      a.ev(_ask('acp-perm-1', 'Edit', {'file_path': '/tmp/tb/env.sh'}, call: 'c2'));
+      await a.flush();
+      expect(chat.entries.whereType<ChatPermissionRequest>(), hasLength(2));
+
+      // Allowing the second card resolves only the second card.
+      expect(chat.allow(cards[1]), isTrue);
+      expect(cards[0].state, PermissionState.answeredElsewhere);
+      expect(cards[1].state, PermissionState.allowed);
+      expect(chat.hasPendingAsk, isFalse);
+      expect(a.answers, hasLength(1));
+      expect(a.answers.single['behavior'], 'allow');
+      expect(a.answers.single['updatedInput'], {'file_path': '/tmp/tb/env.sh'});
+      chat.dispose();
+    });
+
+    test('reused acp-perm-1 can also be denied cleanly after prior '
+        'resolved card and answered event targets the new card', () async {
+      final (chat, a) = await _open();
+      a.ev(_ask('acp-perm-1', 'Bash', {'command': 'ls'}, call: 'c1'));
+      a.logged('answered', {'request_id': 'acp-perm-1', 'by': 'mac'});
+      a.ev(_ask('acp-perm-1', 'Edit', {'file_path': '/tmp/tb/env.sh'}, call: 'c2'));
+      await a.flush();
+
+      final cards = chat.entries.whereType<ChatPermissionRequest>().toList();
+      expect(cards, hasLength(2));
+      expect(chat.deny(cards[1], message: 'no thanks'), isTrue);
+      expect(cards[0].state, PermissionState.answeredElsewhere);
+      expect(cards[1].state, PermissionState.denied);
+      expect(chat.hasPendingAsk, isFalse);
+      expect(a.answers.single['behavior'], 'deny');
+      expect(a.answers.single['message'], 'no thanks');
+
+      // Another reused request after denial is still shown and cancelled by
+      // control_cancel_request without disturbing earlier cards.
+      a.ev(_ask('acp-perm-1', 'Edit', {'file_path': '/tmp/c.sh'}, call: 'c3'));
+      await a.flush();
+      final cards3 = chat.entries.whereType<ChatPermissionRequest>().toList();
+      expect(cards3, hasLength(3));
+      expect(cards3[2].pending, isTrue);
+
+      a.ev({'type': 'control_cancel_request', 'request_id': 'acp-perm-1'});
+      await a.flush();
+      expect(cards3[0].state, PermissionState.answeredElsewhere);
+      expect(cards3[1].state, PermissionState.denied);
+      expect(cards3[2].state, PermissionState.withdrawn);
+      expect(chat.hasPendingAsk, isFalse);
+      chat.dispose();
+    });
+
+    test('state banner rows (seq 118 -> answered 119) followed by open '
+        '(seq 502) with reused acp-perm-1 renders new pending card', () async {
+      final attach = _Attach();
+      final chat = AgentChat(
+        open: (_) async => attach.channel,
+        ws: 'w',
+        tab: 't',
+        device: 'mac',
+        reconnectDelay: const Duration(days: 1),
+      );
+      await chat.connect();
+      attach.out.add(
+        utf8.encode(
+          '${jsonEncode({
+            'seq': 0,
+            'ev': {
+              'relay': 'attached',
+              'protocol': 1,
+              'upto': 502,
+            },
+          })}\n'
+          '${jsonEncode({
+            'seq': 0,
+            'ev': {
+              'relay': 'state',
+              'rows': [
+                {
+                  'ts': '2026-01-01T10:00:00.000Z',
+                  'ev': [
+                    _ask('acp-perm-1', 'Edit', {'file_path': '/tmp/a.sh'}, call: 'c1'),
+                  ],
+                },
+                {
+                  'ts': '2026-01-01T10:00:05.000Z',
+                  'ev': [
+                    {'relay': 'answered', 'request_id': 'acp-perm-1', 'by': 'phone'},
+                  ],
+                },
+              ],
+              'open': [
+                _ask('acp-perm-1', 'Edit', {'file_path': '/tmp/tb/env.sh'}, call: 'c2'),
+              ],
+            },
+          })}\n',
+        ),
+      );
+      attach.relay('live');
+      await attach.flush();
+
+      final cards = chat.entries.whereType<ChatPermissionRequest>().toList();
+      expect(cards, hasLength(1));
+      expect(cards[0].requestId, 'acp-perm-1');
+      expect(cards[0].toolUseId, 'c2');
+      expect(cards[0].state, PermissionState.pending);
+      expect(chat.hasPendingAsk, isTrue);
+
+      expect(chat.allow(cards[0]), isTrue);
+      expect(cards[0].state, PermissionState.allowed);
+      expect(chat.hasPendingAsk, isFalse);
+      chat.dispose();
+    });
   });
 }

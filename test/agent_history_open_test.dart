@@ -377,7 +377,11 @@ void main() {
     await _frames(tester);
 
     final top = tester.getTopLeft(find.byType(AnchoredScrollView)).dy;
-    expect(tester.getTopLeft(_msg(0)).dy - top, lessThan(40));
+    final first = find.ancestor(
+      of: _msg(0),
+      matching: find.byType(TuiChatAnswer),
+    );
+    expect(tester.getTopLeft(first).dy - top, lessThan(40));
     await _end(tester, chat);
   });
 

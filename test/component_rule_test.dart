@@ -42,13 +42,11 @@ final _oneOffDialog = RegExp(
 /// Those still their own, none of them a form dialog of #1161. Never add to
 /// this: lower or drop a number when its file moves to the frame.
 const _oneOffDialogs = {
-  // The import of sessions, and three viewers of files and pictures.
-  'lib/src/ui/agent/agent_import.dart': 1,
+  // Three viewers of files and pictures.
   'lib/src/ui/agent/attachment_preview.dart': 2,
   'lib/src/ui/file_editor_page.dart': 1,
   'lib/src/ui/mermaid_view.dart': 1,
-  // The palettes, which the launcher (#1150) takes the place of.
-  'lib/src/ui/agent/agent_palette.dart': 2,
+  // The palette, which the launcher (#1150) takes the place of.
   'lib/src/ui/v2/palette.dart': 1,
 };
 
@@ -73,22 +71,21 @@ const _fieldsAllowed = {
 
 /// Still to do: a debt, not a permission. This list may only get shorter:
 /// lower or drop a number when its field moves to a component.
-const _fieldsToDo = {
-  'lib/src/ui/agent/agent_import.dart': 2,
-  'lib/src/ui/agent/agent_palette.dart': 1,
-  'lib/src/ui/agent/db_add_connection.dart': 1,
-  'lib/src/ui/chat_ask_card.dart': 1,
-  'lib/src/ui/db_browser_page.dart': 1,
-  'lib/src/ui/file_search_page.dart': 1,
-  'lib/src/ui/git_diff_page.dart': 1,
-  'lib/src/ui/sql/sql_editor.dart': 2,
-  'lib/src/ui/sql/sql_export_dialog.dart': 1,
-  'lib/src/ui/sql/sql_workspace.dart': 2,
-  'lib/src/ui/sql/structure_dialogs.dart': 1,
-  'lib/src/ui/v2/files_rows.dart': 1,
-  'lib/src/ui/v2/machine_picker.dart': 1,
-  'lib/src/ui/v2/palette.dart': 1,
-};
+const _fieldsToDo = <String, int>{};
+
+/// Files built from the shared components alone (#1343): no box, ink, text
+/// style or hand-made rule of their own, and no size, padding or radius
+/// written as a number.
+const _componentsOnly = ['lib/src/ui/v2/machine_picker.dart'];
+
+final _ownLook = RegExp(
+  r'(?<![\w.])(?:Container|DecoratedBox|Material|InkWell|InkResponse|Divider'
+  r'|VerticalDivider|TextStyle)\('
+  r'|\bfontSize\s*:'
+  r'|\bBorderRadius\s*\.'
+  r'|\bRadius\s*\.'
+  r'|\bEdgeInsets\s*\.\s*\w+\(\s*(?:\w+\s*:\s*)?\d',
+);
 
 /// A Material control a shared component stands for. Its theme helper,
 /// `IconButton.styleFrom`, is no control.
@@ -231,5 +228,31 @@ TuiDialog(); showDialog<int>(); Dialog.fullscreen(); _MyDialog();
           'Use TuiDialog or TuiDialogFrame, and pass no barrierColor: the '
           'theme dims with TermulCards.scrim.',
     );
+  });
+
+  test('counts the looks a components-only file would make of its own', () {
+    expect(
+      _count(_ownLook, '''
+// Container( in a comment
+Container(); DecoratedBox(); Material(); InkWell(); InkResponse(); Divider();
+VerticalDivider(); TextStyle(); copyWith(fontSize: 13); BorderRadius.circular(8);
+Radius.circular(8); EdgeInsets.all(12); EdgeInsets.fromLTRB(8, 12, 8, 8);
+EdgeInsets.symmetric(horizontal: 10);
+TuiDivider(); TuiMenuRow(); EdgeInsets.all(TuiMenuRow.inset); TermulInputs.radius;
+'''),
+      14,
+    );
+  });
+
+  test('the components-only files make no look of their own', () {
+    for (final file in _componentsOnly) {
+      expect(
+        _count(_ownLook, File(file).readAsStringSync()),
+        0,
+        reason:
+            '$file is built from the shared components: a missing look goes '
+            'into lib/src/ui/termul/ (CLAUDE.md, "Components only").',
+      );
+    }
   });
 }

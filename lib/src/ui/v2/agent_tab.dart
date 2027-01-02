@@ -42,11 +42,15 @@ class AgentPane {
     required this.onOpen,
     this.onOpenInGit,
     this.needsYou = false,
+    this.busControls,
     this.tail,
   });
 
   /// The agent waits for an answer.
   final bool needsYou;
+
+  /// Optional Worker Bus Pause/Resume and Stop All Workers kill-switch card.
+  final Widget? busControls;
 
   /// Under Changed files: on a phone, what runs in the background and what is
   /// scheduled, which a window has in its dock.
@@ -375,6 +379,7 @@ class _AgentTabBodyState extends State<AgentTabBody> {
           count: pane.peers.length,
           shut: widget.shut,
           rows: [
+            ?pane.busControls,
             for (final peer in pane.peers)
               // Two sessions nobody named read the same.
               _peer(peer, keyed: names.add(peer.peer.name)),

@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 
+import '../agent/agent_terminals.dart' show TerminalTypeGuard;
 import '../app_name.dart';
 import '../data/known_host_store.dart';
 import '../data/secret_store.dart';
@@ -41,6 +42,7 @@ Future<LiveSession?> openInSheet(
   bool pickTmux = false,
   bool filesOnly = false,
   String? tmuxName,
+  TerminalTypeGuard? typeGuard,
 }) async {
   // Resume lists the host's own tmux sessions whatever the host's setting
   // says: its sessions exist either way. The tab gets tmux for itself alone —
@@ -52,6 +54,7 @@ Future<LiveSession?> openInSheet(
     pickTmux: pickTmux,
     filesOnly: filesOnly,
     tmuxName: tmuxName,
+    typeGuard: typeGuard,
   )..tmuxForced = forced;
   var others = const <TmuxSessionInfo>[];
   final kept = await connectInSheet(

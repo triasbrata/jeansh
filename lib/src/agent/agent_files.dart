@@ -121,30 +121,24 @@ List<ChangedFile> changedFiles(List<ChatEntry> entries, {String root = '/'}) {
     final edits = <FileEdit>[];
     switch (e.name) {
       case 'Write':
-        file = _str(input['file_path']);
-        edits.add(FileEdit(before: '', after: _str(input['content']) ?? ''));
+        file = _filePath(input);
+        edits.add(FileEdit(before: '', after: _content(input) ?? ''));
       case 'Edit':
-        file = _str(input['file_path']);
-        edits.add(
-          FileEdit(
-            before: _str(input['old_string']) ?? '',
-            after: _str(input['new_string']) ?? '',
-          ),
-        );
-      case 'MultiEdit':
-        file = _str(input['file_path']);
-        if (input['edits'] case final List list) {
-          for (final x in list) {
-            if (x is Map) {
-              edits.add(
-                FileEdit(
-                  before: _str(x['old_string']) ?? '',
-                  after: _str(x['new_string']) ?? '',
-                ),
-              );
-            }
-          }
+        file = _filePath(input);
+        final list = _multiEdits(input);
+        if (list.isNotEmpty) {
+          edits.addAll(list);
+        } else if (_hasEditKeys(input)) {
+          edits.add(_editFrom(input));
+        } else if (_content(input) case final content?) {
+          // agy maps write_file to Edit (kind: "edit") with Content.
+          edits.add(FileEdit(before: '', after: content));
+        } else {
+          edits.add(const FileEdit(before: '', after: ''));
         }
+      case 'MultiEdit':
+        file = _filePath(input);
+        edits.addAll(_multiEdits(input));
       case 'NotebookEdit':
         file = _str(input['notebook_path']);
         edits.add(FileEdit(before: '', after: _str(input['new_source']) ?? ''));
@@ -164,6 +158,55 @@ List<ChangedFile> changedFiles(List<ChatEntry> entries, {String root = '/'}) {
 }
 
 String? _str(Object? v) => v is String ? v : null;
+
+String? _filePath(Map<Object?, Object?> input) {
+  for (final k in const [
+    'file_path',
+    'Path',
+    'TargetFile',
+    'AbsolutePath',
+    'filePath',
+  ]) {
+    if (input[k] case final String s when s.trim().isNotEmpty) return s;
+  }
+  return null;
+}
+
+String? _content(Map<Object?, Object?> input) =>
+    _str(input['content']) ?? _str(input['Content']);
+
+bool _hasEditKeys(Map<Object?, Object?> input) =>
+    _str(input['old_string']) != null ||
+    _str(input['new_string']) != null ||
+    _str(input['Target']) != null ||
+    _str(input['Replacement']) != null ||
+    _str(input['TargetContent']) != null ||
+    _str(input['ReplacementContent']) != null;
+
+FileEdit _editFrom(Map<Object?, Object?> input) => FileEdit(
+  before:
+      _str(input['old_string']) ??
+      _str(input['Target']) ??
+      _str(input['TargetContent']) ??
+      '',
+  after:
+      _str(input['new_string']) ??
+      _str(input['Replacement']) ??
+      _str(input['ReplacementContent']) ??
+      '',
+);
+
+List<FileEdit> _multiEdits(Map<Object?, Object?> input) {
+  for (final k in const ['edits', 'Edits', 'ReplacementChunks']) {
+    if (input[k] case final List list when list.isNotEmpty) {
+      return [
+        for (final x in list)
+          if (x is Map && _hasEditKeys(x)) _editFrom(x),
+      ];
+    }
+  }
+  return const [];
+}
 
 /// A file path found in text, and the line after a colon when it has one.
 class PathMention {

@@ -20,13 +20,17 @@ const (
 	relayAskPrefix = "jeansh-relay-"
 	// The last cleaned answers, for a device that attaches to an agent asleep
 	// after its relay was started again.
-	infoFile  = "claude_info.json"
-	maxModels = 32
+	infoFile         = "claude_info.json"
+	maxModels        = 32
+	maxSlashCommands = 512
 	// How much of claude.err is read for the lines its exit is said with.
 	stderrScanSize = 1 << 20
 )
 
-var allEfforts = []string{"low", "medium", "high", "xhigh", "max"}
+var (
+	allEfforts  = []string{"low", "medium", "high", "xhigh", "max"}
+	slashNameRe = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9:._-]{0,63}$`)
+)
 
 type claudeModel struct {
 	Value         string   `json:"value"`
@@ -52,6 +56,45 @@ type claudeInfo struct {
 
 func modelsEvent(m []claudeModel) map[string]any {
 	return map[string]any{"relay": "claude_models", "models": m}
+}
+
+func commandsEvent(cmds []slashCommandInfo) map[string]any {
+	if cmds == nil {
+		cmds = []slashCommandInfo{}
+	}
+	return map[string]any{"relay": "available_commands", "commands": cmds}
+}
+
+func acpToSlashCommands(cmds []acpSlashCommand) []slashCommandInfo {
+	out := make([]slashCommandInfo, 0, len(cmds))
+	seen := map[string]bool{}
+	for _, c := range cmds {
+		if !slashNameRe.MatchString(c.Name) || seen[c.Name] || len(out) >= maxSlashCommands {
+			continue
+		}
+		seen[c.Name] = true
+		out = append(out, slashCommandInfo{
+			Name:        c.Name,
+			Description: cleanSlashText(c.Description, 256),
+		})
+	}
+	return out
+}
+
+func (s *server) setSlashCommands(cmds []slashCommandInfo) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.setSlashCommandsLocked(cmds)
+}
+
+func (s *server) setSlashCommandsLocked(cmds []slashCommandInfo) {
+	s.wakeCmdAsked = false
+	if len(cmds) > 0 {
+		s.meta.SlashCommands = append([]slashCommandInfo(nil), cmds...)
+		s.meta.syncActiveBackendState()
+		writeMeta(s.dir, s.meta)
+	}
+	s.emitRelayLocked(commandsEvent(cmds))
 }
 
 // appliedEvent is the claude_applied event; rid, when not empty, is the
@@ -102,6 +145,9 @@ func (s *server) firstAsks() [][]byte {
 // alone says nothing about it.
 func (s *server) readBackLocked(rid string) []byte {
 	id, line := s.askLineLocked("get", map[string]any{"subtype": "get_settings"})
+	if s.readBacks == nil {
+		s.readBacks = map[string]string{}
+	}
 	s.readBacks[id] = rid
 	return line
 }
@@ -113,6 +159,13 @@ func (s *server) relayAnswerLocked(id string, body json.RawMessage) {
 	rid := s.readBacks[id]
 	delete(s.readBacks, id)
 	var a struct {
+		Commands []struct {
+			Name         string   `json:"name"`
+			Description  string   `json:"description"`
+			ArgumentHint string   `json:"argumentHint"`
+			Aliases      []string `json:"aliases"`
+			Builtin      bool     `json:"builtin"`
+		} `json:"commands"`
 		Models []struct {
 			Value                 string   `json:"value"`
 			ResolvedModel         string   `json:"resolvedModel"`
@@ -160,17 +213,43 @@ func (s *server) relayAnswerLocked(id string, body json.RawMessage) {
 		if len(models) > 0 {
 			s.emitRelayLocked(modelsEvent(models))
 		}
+		var cmds []slashCommandInfo
+		seenCmds := map[string]bool{}
+		for _, cmd := range a.Commands {
+			if !slashNameRe.MatchString(cmd.Name) || seenCmds[cmd.Name] || len(cmds) >= maxSlashCommands {
+				continue
+			}
+			seenCmds[cmd.Name] = true
+			c := slashCommandInfo{
+				Name:         cmd.Name,
+				Description:  cleanSlashText(cmd.Description, 256),
+				ArgumentHint: cleanSlashText(cmd.ArgumentHint, 128),
+				Builtin:      cmd.Builtin,
+			}
+			for _, al := range cmd.Aliases {
+				if slashNameRe.MatchString(al) && !slices.Contains(c.Aliases, al) {
+					c.Aliases = append(c.Aliases, al)
+				}
+			}
+			cmds = append(cmds, c)
+		}
+		if len(cmds) > 0 {
+			s.setSlashCommandsLocked(cmds)
+		} else if s.wakeCmdAsked {
+			s.wakeCmdAsked = false
+			s.emitRelayLocked(commandsEvent(nil))
+		}
 	case strings.HasPrefix(id, relayAskPrefix+"get-") && a.Applied != nil:
 		got := a.Applied
 		c := claudeApplied{Ultracode: got.Ultracode, UltracodeAvailable: got.UltracodeAvailable}
-		if modelRe.MatchString(got.Model) {
+		if s.modelAllowedLocked(got.Model) {
 			c.Model = got.Model
 		}
 		if effortOK[got.Effort] {
 			c.Effort = got.Effort
 		}
 		// With no level picked, what is applied is the model's own default.
-		if s.meta.Effort == "" && !hasFlag(s.extra, "--effort") && c.Model != "" && c.Effort != "" {
+		if s.meta.Effort == "" && s.childEffort == "" && !hasFlag(s.extra, "--effort") && c.Model != "" && c.Effort != "" {
 			if s.info.Defaults == nil || len(s.info.Defaults) >= maxModels {
 				s.info.Defaults = map[string]string{}
 			}
@@ -198,15 +277,53 @@ func (s *server) relayAnswerLocked(id string, body json.RawMessage) {
 	s.saveInfoLocked()
 }
 
+// setBackendInfo updates s.info (models and/or applied) from a non-Claude
+// backend (such as ACP/agy), emits the corresponding relay events, and
+// persists claude_info.json so attaching clients receive them as banners.
+func (s *server) setBackendInfo(models []claudeModel, applied *claudeApplied, rid string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	changed := false
+	if len(models) > 0 {
+		s.info.Models = models
+		s.emitRelayLocked(modelsEvent(models))
+		changed = true
+	}
+	if applied != nil {
+		c := *applied
+		s.info.Applied = &c
+		s.emitRelayLocked(appliedEvent(c, rid))
+		changed = true
+	}
+	if changed {
+		s.saveInfoLocked()
+	}
+}
+
+func infoFileForBackend(backend string) string {
+	b := normalizeBackend(backend)
+	if b == BackendClaude {
+		return infoFile
+	}
+	return "backend_info_" + strings.ReplaceAll(b, ":", "_") + ".json"
+}
+
 func (s *server) saveInfoLocked() {
 	b, _ := json.Marshal(s.info)
-	writeFileAtomic(filepath.Join(s.dir, infoFile), append(b, '\n'))
+	writeFileAtomic(filepath.Join(s.dir, infoFileForBackend(s.backendIDLocked())), append(b, '\n'))
+}
+
+func (s *server) loadInfoLocked() {
+	s.info = claudeInfo{}
+	if b, err := readFileRetry(filepath.Join(s.dir, infoFileForBackend(s.backendIDLocked()))); err == nil {
+		json.Unmarshal(b, &s.info)
+	}
 }
 
 func (s *server) loadInfo() {
-	if b, err := readFileRetry(filepath.Join(s.dir, infoFile)); err == nil {
-		json.Unmarshal(b, &s.info)
-	}
+	s.mu.Lock()
+	s.loadInfoLocked()
+	s.mu.Unlock()
 }
 
 // infoEvents are the cleaned events as they stand, for a device that attaches
@@ -221,7 +338,26 @@ func (s *server) infoEvents() []map[string]any {
 	if s.info.Applied != nil {
 		out = append(out, appliedEvent(*s.info.Applied, ""))
 	}
+	if len(s.meta.SlashCommands) > 0 {
+		out = append(out, commandsEvent(s.meta.SlashCommands))
+	}
 	return out
+}
+
+func cleanSlashText(v string, maxRunes int) string {
+	r := []rune(strings.TrimSpace(strings.Map(func(r rune) rune {
+		if r == '\t' {
+			return ' '
+		}
+		if unicode.IsControl(r) {
+			return -1
+		}
+		return r
+	}, v)))
+	if len(r) > maxRunes {
+		r = r[:maxRunes]
+	}
+	return string(r)
 }
 
 func plainName(v string) string {

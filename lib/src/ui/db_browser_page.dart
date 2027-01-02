@@ -22,6 +22,7 @@ import 'db_safety_ui.dart';
 import 'terminal_page.dart' show ConnectionError, openUrl;
 import 'toast.dart';
 import 'tui.dart';
+import 'v2/sidebar_row.dart';
 
 /// A database tab's page, asked before its tab closes whether the changes not
 /// saved in it may go.
@@ -162,6 +163,7 @@ class DbBrowserPageState extends State<DbBrowserPage>
   final _paneKey = GlobalKey();
   final _workspaceKey = GlobalKey();
   final _filter = TextEditingController();
+  final _filterFocus = FocusNode();
   Timer? _filtering;
 
   DbSession? _session;
@@ -291,6 +293,7 @@ class DbBrowserPageState extends State<DbBrowserPage>
     _filtering?.cancel();
     unawaited(_session?.close());
     _filter.dispose();
+    _filterFocus.dispose();
     super.dispose();
   }
 
@@ -626,24 +629,18 @@ class DbBrowserPageState extends State<DbBrowserPage>
       children: [
         Padding(
           padding: const EdgeInsets.fromLTRB(12, 12, 12, 4),
-          child: TextField(
+          child: TuiSearchBox(
             controller: _filter,
-            decoration: InputDecoration(
-              isDense: true,
-              hintText: view.hint,
-              prefixIcon: const Icon(Icons.search),
-              // Its own size, not stretched to the box's height.
-              suffixIcon: Center(
-                widthFactor: 1,
-                heightFactor: 1,
-                child: IconButton(
-                  tooltip: 'Refresh',
-                  onPressed: _loadObjects,
-                  icon: const Icon(Icons.refresh),
-                ),
-              ),
-            ),
+            focusNode: _filterFocus,
+            hint: view.hint,
             autocorrect: false,
+            onClear: () {
+              _filter.clear();
+              setState(() {});
+              if (!_capped) return;
+              _filtering?.cancel();
+              unawaited(_loadObjects());
+            },
             onChanged: (_) {
               setState(() {});
               if (!_capped) return;
@@ -653,6 +650,13 @@ class DbBrowserPageState extends State<DbBrowserPage>
                 _loadObjects,
               );
             },
+            trailing: TuiIconButton(
+              icon: '↻',
+              data: Icons.refresh,
+              tooltip: 'Refresh',
+              size: 28,
+              onPressed: _loadObjects,
+            ),
           ),
         ),
         if (types.length > 1 || _type != null)
@@ -686,10 +690,7 @@ class DbBrowserPageState extends State<DbBrowserPage>
           child: error != null
               ? Padding(
                   padding: const EdgeInsets.all(16),
-                  child: Text(
-                    error,
-                    style: TextStyle(color: theme.colorScheme.error),
-                  ),
+                  child: TuiText(error, tone: TuiTextTone.red),
                 )
               : objects == null
               ? const Center(child: TuiSpinner())
@@ -700,29 +701,16 @@ class DbBrowserPageState extends State<DbBrowserPage>
                   itemBuilder: (context, i) {
                     final (group, object) = entries[i];
                     if (object == null) {
-                      return ListTile(
-                        dense: true,
-                        leading: Icon(view.group),
-                        title: Text(
-                          group,
-                          style: const TextStyle(fontWeight: FontWeight.bold),
-                        ),
-                        trailing: Row(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            Text(
-                              '${objects[group]!.length}',
-                              style: TextStyle(color: mark),
-                            ),
-                            if (!filtering)
-                              Icon(
-                                _collapsed.contains(group)
-                                    ? Icons.expand_more
-                                    : Icons.expand_less,
-                                color: mark,
-                              ),
-                          ],
-                        ),
+                      return SidebarRow(
+                        label: group,
+                        icon: view.group,
+                        bold: true,
+                        chevron: filtering
+                            ? null
+                            : _collapsed.contains(group)
+                            ? SidebarChevron.closed
+                            : SidebarChevron.open,
+                        badge: '${objects[group]!.length}',
                         onTap: filtering
                             ? null
                             : () => setState(() {
@@ -735,26 +723,17 @@ class DbBrowserPageState extends State<DbBrowserPage>
                     // A table's or a collection's type shows as its icon, a
                     // key's as the word TYPE gives.
                     final icon = view.types[object.type]?.$2;
-                    return ListTile(
-                      dense: true,
-                      contentPadding: EdgeInsetsDirectional.only(
-                        start: group.isEmpty ? 16 : 32,
-                        end: 16,
-                      ),
-                      leading: icon == null ? null : Icon(icon, size: 18),
-                      title: Text(
-                        object.name,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                      ),
+                    return SidebarRow(
+                      label: object.name,
+                      depth: group.isEmpty ? 0 : 1,
+                      icon: icon,
                       trailing: icon != null || object.type.isEmpty
                           ? null
-                          : Text(
+                          : TuiText(
                               object.type,
-                              style: theme.textTheme.labelSmall?.copyWith(
-                                color: mark,
-                                fontFamily: TermulFonts.mono,
-                              ),
+                              tone: TuiTextTone.muted,
+                              size: 10,
+                              code: true,
                             ),
                       onTap: () => _open(group, object.name),
                     );

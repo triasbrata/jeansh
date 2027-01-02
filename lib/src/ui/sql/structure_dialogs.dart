@@ -106,9 +106,11 @@ class _DdlFormState extends State<_DdlForm> {
         spacing: 10,
         children: [
           for (final (i, f) in widget.fields.indexed)
-            TextField(
+            TuiField(
               key: ValueKey('ddl-${f.key}'),
-              controller: _text[f.key],
+              label: f.label,
+              controller: _text[f.key]!,
+              hint: f.hint,
               autofocus: i == 0,
               autocorrect: false,
               enableSuggestions: false,
@@ -116,12 +118,6 @@ class _DdlFormState extends State<_DdlForm> {
               onSubmitted: (_) {
                 if (_text[blank]!.text.trim().isNotEmpty) _done();
               },
-              decoration: InputDecoration(
-                labelText: f.label,
-                hintText: f.hint,
-                isDense: true,
-                border: const OutlineInputBorder(),
-              ),
             ),
           for (final t in widget.ticks)
             Row(
@@ -191,34 +187,25 @@ Future<bool> showDdlReview(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         spacing: 10,
         children: [
-          Container(
+          TuiBlock(
             key: const ValueKey('ddl-review-sql'),
-            padding: const EdgeInsets.all(10),
-            constraints: const BoxConstraints(maxHeight: 260),
-            decoration: BoxDecoration(
-              border: Border.all(color: p.border),
-              color: p.bg,
-            ),
-            child: SingleChildScrollView(
-              child: SelectableText(
-                plan.preview,
-                style: TextStyle(
-                  fontFamily: TermulFonts.mono,
-                  fontSize: 12,
-                  color: p.text,
+            color: p.bg,
+            edge: p.border,
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxHeight: 260),
+              child: SingleChildScrollView(
+                child: SelectableText(
+                  plan.preview,
+                  style: TuiText.styleOf(context, code: true, size: 12),
                 ),
               ),
             ),
           ),
           for (final note in plan.notes)
-            Container(
+            TuiBlock(
               key: const ValueKey('ddl-review-note'),
-              padding: const EdgeInsets.all(10),
-              decoration: BoxDecoration(border: Border.all(color: p.yellow)),
-              child: Text(
-                note,
-                style: TextStyle(fontSize: 12, color: p.yellow),
-              ),
+              edge: p.yellow,
+              child: TuiText(note, tone: TuiTextTone.yellow, size: 12),
             ),
         ],
       ),
@@ -228,29 +215,28 @@ Future<bool> showDdlReview(
 }
 
 /// Says how a failed apply went: how far it got, and what the server said.
-Future<void> showDdlFailure(BuildContext context, DdlOutcome outcome) {
-  final p = TermulThemeData.of(context).palette;
-  return showDialog<void>(
-    context: context,
-    builder: (context) => TuiDialog(
-      key: const ValueKey('ddl-outcome'),
-      title: 'Structure change failed',
-      maxWidth: 640,
-      actions: [
-        TuiButton(
-          label: 'Close',
-          logName: 'Close',
-          onPressed: () => Navigator.of(context).pop(),
-        ),
-      ],
-      child: SelectableText(
-        outcome.message,
-        style: TextStyle(
-          fontFamily: TermulFonts.mono,
-          fontSize: 12,
-          color: p.red,
+Future<void> showDdlFailure(BuildContext context, DdlOutcome outcome) =>
+    showDialog<void>(
+      context: context,
+      builder: (context) => TuiDialog(
+        key: const ValueKey('ddl-outcome'),
+        title: 'Structure change failed',
+        maxWidth: 640,
+        actions: [
+          TuiButton(
+            label: 'Close',
+            logName: 'Close',
+            onPressed: () => Navigator.of(context).pop(),
+          ),
+        ],
+        child: SelectableText(
+          outcome.message,
+          style: TuiText.styleOf(
+            context,
+            code: true,
+            size: 12,
+            tone: TuiTextTone.red,
+          ),
         ),
       ),
-    ),
-  );
-}
+    );

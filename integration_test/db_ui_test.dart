@@ -7,7 +7,8 @@ import 'package:integration_test/integration_test.dart';
 import 'package:sshbox/src/db/db_session.dart';
 import 'package:sshbox/src/db/safety/safety_settings.dart';
 import 'package:sshbox/src/ui/redis/redis_key_panel.dart' show StringEditor;
-import 'package:sshbox/src/ui/tui.dart' show TuiButton, TuiDialog, TuiField;
+import 'package:sshbox/src/ui/tui.dart'
+    show TuiButton, TuiDialog, TuiField, TuiIconButton;
 
 import 'db_ui_support.dart';
 
@@ -220,11 +221,11 @@ void main() {
       // The last page: no next.
       await dbUntil(
         tester,
-        () => tester.widget<IconButton>(next).onPressed == null,
+        () => tester.widget<TuiIconButton>(next).onPressed == null,
         'Next to be off on the last page (label ${pageLabel()})',
       );
       final prev = dbIconButton('Previous page');
-      expect(tester.widget<IconButton>(prev).onPressed, isNotNull);
+      expect(tester.widget<TuiIconButton>(prev).onPressed, isNotNull);
     },
   );
 
@@ -557,13 +558,13 @@ void main() {
     expect(rangeText(), startsWith('1–25'));
     final prev = find.byKey(const ValueKey('mongo-prev'));
     final next = find.byKey(const ValueKey('mongo-next'));
-    expect(tester.widget<TuiButton>(prev).onPressed, isNull);
+    expect(tester.widget<TuiIconButton>(prev).onPressed, isNull);
     await tester.tap(next);
     await dbUntil(tester, () => rangeText().startsWith('26–50'), 'page 2');
     await tester.tap(next);
     await dbUntil(tester, () => rangeText().startsWith('51–60'), 'page 3');
-    expect(tester.widget<TuiButton>(next).onPressed, isNull);
-    expect(tester.widget<TuiButton>(prev).onPressed, isNotNull);
+    expect(tester.widget<TuiIconButton>(next).onPressed, isNull);
+    expect(tester.widget<TuiIconButton>(prev).onPressed, isNotNull);
   });
 
   dbTest('Mongo: a filter that is not JSON says where and sends nothing; a '

@@ -1194,6 +1194,14 @@ void main() {
       final stopped = there(find.text('This agent is not running.'));
       expect(back, findsOneWidget);
       expect(stopped, findsOneWidget);
+      expect(
+        there(find.text('Start it to go on with the conversation.')),
+        findsOneWidget,
+      );
+      expect(
+        there(find.text('Opening it from a search does not start it.')),
+        findsNothing,
+      );
       expect(there(findTuiButton('Start one')), findsOneWidget);
       expect(starts(), 0);
 
@@ -1276,6 +1284,83 @@ void main() {
       expect(there(find.byKey(const ValueKey('start-error'))), findsNothing);
       // Started, its conversation is read and the sub-agent shown over it.
       expect(there(find.byType(SubAgentTabView)), findsOneWidget);
+    }, variant: linux);
+
+    testWidgets('with a sub-agent showing, opening another stopped agent '
+        'from search starts nothing', (tester) async {
+      final runner = _Runner();
+      final shell = await _startApp(tester, runner);
+      shell.host.files['shop']!['projects'] = [
+        _apiProject(),
+        {
+          'id': 'web',
+          'name': 'web',
+          'path': '/srv/web',
+          'tabs': [
+            {'id': 'web-first', 'name': 'web-first', 'session': 'wf'},
+            {'id': 'web-two', 'name': 'web-two', 'session': 'wt'},
+          ],
+        },
+      ];
+      await _openRow(tester, 'one');
+      final tabs = _tabsOf(tester, 0);
+      final mine = tabs.activeAgent!;
+      shell.host.states.remove('shop/two');
+      shell.host.states.remove('shop/web-first');
+      shell.host.states.remove('shop/web-two');
+
+      Future<void> showSub() async {
+        tabs.openAgent(
+          mine.host,
+          workspaceId: mine.workspaceId,
+          agentTabId: mine.agentTabId,
+          title: mine.title,
+          chain: ['s1'],
+        );
+        await _settle(tester);
+        expect(find.byType(SubAgentTabView), findsOneWidget);
+      }
+
+      // Same project: picking stopped agent `two` while `one`'s sub-agent shows
+      // leaves every agent stopped.
+      await showSub();
+      final beforeSame = shell.host.commands.length;
+      final view = tester.state(find.byType(AgentWorkspaceView));
+      (view as dynamic).openAgent('shop', 'two', 'u-1');
+      await _settle(tester);
+      expect(
+        shell.host.commands
+            .skip(beforeSame)
+            .where((c) => c.contains(' start ')),
+        isEmpty,
+      );
+      expect(find.text('This agent is not running.'), findsOneWidget);
+      expect(
+        find.text('Start it to go on with the conversation.'),
+        findsOneWidget,
+      );
+      expect(findTuiButton('Start two'), findsOneWidget);
+      expect(find.byType(SubAgentTabView), findsNothing);
+
+      // Different project with a stopped first tab (`web-first`) ahead of the
+      // hit (`web-two`): neither starts.
+      await showSub();
+      final beforeOther = shell.host.commands.length;
+      (view as dynamic).openAgent('shop', 'web-two', 'u-2');
+      await _settle(tester);
+      expect(
+        shell.host.commands
+            .skip(beforeOther)
+            .where((c) => c.contains(' start ')),
+        isEmpty,
+      );
+      expect(find.text('This agent is not running.'), findsOneWidget);
+      expect(
+        find.text('Start it to go on with the conversation.'),
+        findsOneWidget,
+      );
+      expect(findTuiButton('Start web-two'), findsOneWidget);
+      expect(find.byType(SubAgentTabView), findsNothing);
     }, variant: linux);
 
     test('one the other window has already is one tab there', () async {

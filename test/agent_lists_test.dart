@@ -1484,7 +1484,6 @@ void main() {
       await tester.tap(_k('sub-a1'));
       await _frames(tester);
       expect(field(tester), 'not sent');
-      subDrafts.clear();
       await _end(tester);
     });
 
@@ -1944,7 +1943,6 @@ void main() {
       await tester.tap(_k('sub-a2'));
       await _frames(tester);
       expect(field(tester), 'two');
-      subDrafts.clear();
       await _end(tester);
     });
 
@@ -2110,6 +2108,51 @@ void main() {
       expect(find.byType(SubAgentTabView), findsNothing);
       await _end(tester);
     });
+
+    testWidgets("a sub-agent's tab shows the sub-agent's name once per turn", (
+      tester,
+    ) async {
+      final h = _Harness();
+      await _pumpCard(tester, h);
+      h.wire.subAgent('a1', 'Explore', 'Looking', asked: 'Review auth');
+      await _frames(tester);
+      await openSubTab(tester);
+
+      h.wire.ev({
+        'type': 'assistant',
+        'parent_tool_use_id': 'a1',
+        'message': {
+          'content': [
+            {'type': 'text', 'text': 'Checking files.'},
+            {
+              'type': 'tool_use',
+              'id': 'st1',
+              'name': 'Read',
+              'input': {'file_path': '/srv/svc/auth.dart'},
+            },
+            {'type': 'text', 'text': 'Found the issue.'},
+          ],
+        },
+      });
+      await _frames(tester);
+
+      final inSubAnswers = find.descendant(
+        of: find.descendant(
+          of: find.byType(SubAgentView),
+          matching: find.byType(TuiChatAnswer),
+        ),
+        matching: find.text('Review auth'),
+      );
+      expect(inSubAnswers, findsOneWidget);
+      expect(
+        find.descendant(
+          of: find.byType(SubAgentView),
+          matching: find.byKey(const ValueKey('answer-header')),
+        ),
+        findsOneWidget,
+      );
+      await _end(tester);
+    });
   });
 
   group('selecting in the read-only views', () {
@@ -2243,6 +2286,7 @@ void main() {
   group('the processes of an agent', () {
     String outcome(WidgetTester tester) =>
         tester.widget<TuiText>(_k('process-outcome')).data;
+
     /// The colour of a process's mark.
     Color dot(WidgetTester tester, String id) => tester
         .widget<TuiBolt>(
@@ -3485,7 +3529,9 @@ void main() {
       await _end(tester);
     });
 
-    testWidgets('one held for a workspace that is gone says so', (tester) async {
+    testWidgets('one held for a workspace that is gone says so', (
+      tester,
+    ) async {
       final h = await start(tester, [row()]);
       h.host.states['other/tab'] = 'sleeping';
       h.host.agentSessions['other/tab'] = id;
@@ -3568,96 +3614,114 @@ void main() {
       h.host.beforePut = elsewhere;
     }
 
-    test('an agent another device made is not stopped when the write is lost', () async {
-      final (:h, :model) = bare([row()]);
-      final seen = await check(model);
-      // It takes the same session over between the look and the adopt.
-      h.host.beforeAdopt = () {
-        h.host.states['blur/svc-reviewer'] = 'running';
-        h.host.agentSessions['blur/svc-reviewer'] = id;
-      };
-      refuseWrites(h);
-      await expectLater(
-        model.bringIn('blur', 'svc-main', 'reviewer', seen),
-        throwsA(isA<AgentCliException>()),
-      );
-      expect(stops(h), isEmpty);
-    });
+    test(
+      'an agent another device made is not stopped when the write is lost',
+      () async {
+        final (:h, :model) = bare([row()]);
+        final seen = await check(model);
+        // It takes the same session over between the look and the adopt.
+        h.host.beforeAdopt = () {
+          h.host.states['blur/svc-reviewer'] = 'running';
+          h.host.agentSessions['blur/svc-reviewer'] = id;
+        };
+        refuseWrites(h);
+        await expectLater(
+          model.bringIn('blur', 'svc-main', 'reviewer', seen),
+          throwsA(isA<AgentCliException>()),
+        );
+        expect(stops(h), isEmpty);
+      },
+    );
 
-    test('an agent that holds another session is neither taken nor stopped', () async {
-      final (:h, :model) = bare([row()]);
-      final seen = await check(model);
-      h.host.beforeAdopt = () {
-        h.host.states['blur/svc-reviewer'] = 'running';
-        h.host.agentSessions['blur/svc-reviewer'] = 'another';
-      };
-      await expectLater(
-        model.bringIn('blur', 'svc-main', 'reviewer', seen),
-        throwsA(isA<AgentCliException>()),
-      );
-      expect(stops(h), isEmpty);
-      expect((h.host.files['blur']!['projects'] as List).single['tabs'], hasLength(1));
-    });
+    test(
+      'an agent that holds another session is neither taken nor stopped',
+      () async {
+        final (:h, :model) = bare([row()]);
+        final seen = await check(model);
+        h.host.beforeAdopt = () {
+          h.host.states['blur/svc-reviewer'] = 'running';
+          h.host.agentSessions['blur/svc-reviewer'] = 'another';
+        };
+        await expectLater(
+          model.bringIn('blur', 'svc-main', 'reviewer', seen),
+          throwsA(isA<AgentCliException>()),
+        );
+        expect(stops(h), isEmpty);
+        expect(
+          (h.host.files['blur']!['projects'] as List).single['tabs'],
+          hasLength(1),
+        );
+      },
+    );
 
-    test('one another device listed meanwhile is opened, with nothing stopped', () async {
-      final (:h, :model) = bare([row(live: true)]);
-      final seen = await check(model);
-      h.host.otherDeviceWrites('blur', (doc) {
-        ((doc['projects'] as List).first['tabs'] as List).add({
-          'id': 'svc-theirs',
-          'name': 'reviewer',
-          'session': id,
+    test(
+      'one another device listed meanwhile is opened, with nothing stopped',
+      () async {
+        final (:h, :model) = bare([row(live: true)]);
+        final seen = await check(model);
+        h.host.otherDeviceWrites('blur', (doc) {
+          ((doc['projects'] as List).first['tabs'] as List).add({
+            'id': 'svc-theirs',
+            'name': 'reviewer',
+            'session': id,
+          });
         });
-      });
-      final agent = await model.bringIn(
-        'blur',
-        'svc-main',
-        'reviewer',
-        seen,
-        stop: true,
-      );
-      expect(agent, (ws: 'blur', tab: 'svc-theirs'));
-      expect(adopts(h), isEmpty);
-      expect(stops(h), isEmpty);
-    });
+        final agent = await model.bringIn(
+          'blur',
+          'svc-main',
+          'reviewer',
+          seen,
+          stop: true,
+        );
+        expect(agent, (ws: 'blur', tab: 'svc-theirs'));
+        expect(adopts(h), isEmpty);
+        expect(stops(h), isEmpty);
+      },
+    );
 
     test('one an agent of another workspace holds is added there, and the question names it', () async {
       final (:h, :model) = bare([row()]);
-      h.host.files['two'] = {..._ws(), 'id': 'two', 'name': 'second', 'projects': <dynamic>[]};
+      h.host.files['two'] = {
+        ..._ws(),
+        'id': 'two',
+        'name': 'second',
+        'projects': <dynamic>[],
+      };
       h.host.states['two/x'] = 'sleeping';
       h.host.agentSessions['two/x'] = id;
       final seen = await check(model);
       expect(seen.state, BringState.unlisted);
       expect(seen.asks, isTrue);
       expect(seen.workspace, 'second');
-      expect(
-        await model.bringIn('blur', 'svc-main', 'reviewer', seen),
-        (ws: 'two', tab: 'x'),
-      );
+      expect(await model.bringIn('blur', 'svc-main', 'reviewer', seen), (
+        ws: 'two',
+        tab: 'x',
+      ));
       expect(adopts(h), isEmpty);
     });
 
-    testWidgets('an archived project is brought back, and the question says so', (
-      tester,
-    ) async {
-      final h = await start(tester, [row()], cwd: '/srv/old');
-      (h.host.files['blur']!['projects'] as List).add({
-        'id': 'old',
-        'name': 'old',
-        'path': '/srv/old',
-        'tabs': <dynamic>[],
-      });
-      h.host.prefs['archived'] = <String, dynamic>{
-        'blur': <dynamic>['old'],
-      };
-      await view(tester);
-      await press(tester, _k('peer-bring'));
-      expect(dialog('Brings back the archived project old.'), findsOneWidget);
-      await press(tester, find.text('Bring it in'));
-      expect((h.host.prefs['archived'] as Map)['blur'], isEmpty);
-      expect(sessionsOf(h, 'old'), [id]);
-      await _end(tester);
-    });
+    testWidgets(
+      'an archived project is brought back, and the question says so',
+      (tester) async {
+        final h = await start(tester, [row()], cwd: '/srv/old');
+        (h.host.files['blur']!['projects'] as List).add({
+          'id': 'old',
+          'name': 'old',
+          'path': '/srv/old',
+          'tabs': <dynamic>[],
+        });
+        h.host.prefs['archived'] = <String, dynamic>{
+          'blur': <dynamic>['old'],
+        };
+        await view(tester);
+        await press(tester, _k('peer-bring'));
+        expect(dialog('Brings back the archived project old.'), findsOneWidget);
+        await press(tester, find.text('Bring it in'));
+        expect((h.host.prefs['archived'] as Map)['blur'], isEmpty);
+        expect(sessionsOf(h, 'old'), [id]);
+        await _end(tester);
+      },
+    );
 
     test('a project that is not archived goes before one that is', () {
       final ws = Workspace.fromJson({
@@ -3734,14 +3798,17 @@ void main() {
       await _end(tester);
     });
 
-    test('of two sessions of one name, the one the agent talked with', () async {
-      const other = '22222222-2222-4222-8222-222222222222';
-      final (:h, :model) = bare([row(), row(session: other)]);
-      h.host.provenPeers = [other];
-      final seen = await check(model);
-      expect(seen.state, BringState.ready);
-      expect(seen.session!.sessionId, other);
-    });
+    test(
+      'of two sessions of one name, the one the agent talked with',
+      () async {
+        const other = '22222222-2222-4222-8222-222222222222';
+        final (:h, :model) = bare([row(), row(session: other)]);
+        h.host.provenPeers = [other];
+        final seen = await check(model);
+        expect(seen.state, BringState.ready);
+        expect(seen.session!.sessionId, other);
+      },
+    );
 
     /// An agent the host keeps for [session], listed in no workspace.
     void holds(_Harness h, String key, String state, [String session = id]) {
@@ -3749,58 +3816,73 @@ void main() {
       h.host.agentSessions[key] = session;
     }
 
-    test('one an agent sleeps on while a terminal runs it is not joined', () async {
-      final (:h, :model) = bare([row(), row(live: true, bg: '')]);
-      holds(h, 'blur/svc-lost', 'sleeping');
-      final seen = await check(model);
-      expect(seen.state, BringState.terminal);
-      expect(seen.why, contains('End it there first.'));
-    });
+    test(
+      'one an agent sleeps on while a terminal runs it is not joined',
+      () async {
+        final (:h, :model) = bare([row(), row(live: true, bg: '')]);
+        holds(h, 'blur/svc-lost', 'sleeping');
+        final seen = await check(model);
+        expect(seen.state, BringState.terminal);
+        expect(seen.why, contains('End it there first.'));
+      },
+    );
 
-    test('one an agent sleeps on while it runs in the background is asked about, '
-        'and taken over into that agent', () async {
-      final (:h, :model) = bare([row(live: true)]);
-      holds(h, 'blur/svc-lost', 'sleeping');
-      final seen = await check(model);
-      expect(seen.state, BringState.ready);
-      expect(seen.stops && seen.asks, isTrue);
-      expect(
-        await model.bringIn('blur', 'svc-main', 'reviewer', seen, stop: true),
-        (ws: 'blur', tab: 'svc-lost'),
-      );
-      expect(adopts(h).single, contains("--tab 'svc-lost'"));
-      expect(adopts(h).single, contains('--stop'));
-      expect(sessionsOf(h, 'svc'), ['s1', id]);
-    });
+    test(
+      'one an agent sleeps on while it runs in the background is asked about, '
+      'and taken over into that agent',
+      () async {
+        final (:h, :model) = bare([row(live: true)]);
+        holds(h, 'blur/svc-lost', 'sleeping');
+        final seen = await check(model);
+        expect(seen.state, BringState.ready);
+        expect(seen.stops && seen.asks, isTrue);
+        expect(
+          await model.bringIn('blur', 'svc-main', 'reviewer', seen, stop: true),
+          (ws: 'blur', tab: 'svc-lost'),
+        );
+        expect(adopts(h).single, contains("--tab 'svc-lost'"));
+        expect(adopts(h).single, contains('--stop'));
+        expect(sessionsOf(h, 'svc'), ['s1', id]);
+      },
+    );
 
-    test('one a sleeping agent of a gone workspace holds, running elsewhere, is '
-        'taken over as any', () async {
-      final (:h, :model) = bare([row(live: true)]);
-      holds(h, 'gone/t', 'sleeping');
-      final seen = await check(model);
-      expect(seen.state, BringState.ready);
-      expect(seen.held, isNull);
-      expect(seen.stops, isTrue);
-    });
+    test(
+      'one a sleeping agent of a gone workspace holds, running elsewhere, is '
+      'taken over as any',
+      () async {
+        final (:h, :model) = bare([row(live: true)]);
+        holds(h, 'gone/t', 'sleeping');
+        final seen = await check(model);
+        expect(seen.state, BringState.ready);
+        expect(seen.held, isNull);
+        expect(seen.stops, isTrue);
+      },
+    );
 
     test('an agent that sleeps on another session keeps its id', () async {
       final (:h, :model) = bare([row()]);
       holds(h, 'blur/svc-reviewer', 'sleeping', 'another');
       final seen = await check(model);
-      expect(
-        await model.bringIn('blur', 'svc-main', 'reviewer', seen),
-        (ws: 'blur', tab: 'svc-reviewer-2'),
-      );
+      expect(await model.bringIn('blur', 'svc-main', 'reviewer', seen), (
+        ws: 'blur',
+        tab: 'svc-reviewer-2',
+      ));
     });
 
-    test('Import keeps off the id of an agent that sleeps on another session', () async {
-      final (:h, :model) = bare([row()]);
-      holds(h, 'blur/svc-reviewer', 'sleeping', 'another');
-      final groups = await model.cli.importList();
-      final out = await model.importSessions(groups.single.sessions, wsId: 'blur');
-      expect(out.failures, isEmpty);
-      expect(adopts(h).single, contains("--tab 'svc-reviewer-2'"));
-    });
+    test(
+      'Import keeps off the id of an agent that sleeps on another session',
+      () async {
+        final (:h, :model) = bare([row()]);
+        holds(h, 'blur/svc-reviewer', 'sleeping', 'another');
+        final groups = await model.cli.importList();
+        final out = await model.importSessions(
+          groups.single.sessions,
+          wsId: 'blur',
+        );
+        expect(out.failures, isEmpty);
+        expect(adopts(h).single, contains("--tab 'svc-reviewer-2'"));
+      },
+    );
 
     Future<ImportOutcome> imports(AgentWorkspaces model) async {
       final groups = await model.cli.importList();
@@ -3837,26 +3919,32 @@ void main() {
       expect(sessionsOf(h, 'svc'), ['s1', id]);
     });
 
-    test('a write whose answer is lost, the list then unreadable, stops nothing', () async {
-      final (:h, :model) = bare([row()]);
-      final seen = await check(model);
-      h.host.losePutAnswer = true;
-      await expectLater(
-        model.bringIn('blur', 'svc-main', 'reviewer', seen),
-        throwsA(isA<AgentCliException>()),
-      );
-      expect(sessionsOf(h, 'svc'), ['s1', id]);
-      expect(stops(h), isEmpty);
-    });
+    test(
+      'a write whose answer is lost, the list then unreadable, stops nothing',
+      () async {
+        final (:h, :model) = bare([row()]);
+        final seen = await check(model);
+        h.host.losePutAnswer = true;
+        await expectLater(
+          model.bringIn('blur', 'svc-main', 'reviewer', seen),
+          throwsA(isA<AgentCliException>()),
+        );
+        expect(sessionsOf(h, 'svc'), ['s1', id]);
+        expect(stops(h), isEmpty);
+      },
+    );
 
     for (final state in ['running', 'sleeping']) {
-      test('an agent no workspace lists is $state the moment it is added', () async {
-        final (:h, :model) = bare([row()]);
-        holds(h, 'blur/svc-lost', state);
-        final seen = await check(model);
-        await model.bringIn('blur', 'svc-main', 'reviewer', seen);
-        expect(model.stateOf('blur', 'svc-lost'), state);
-      });
+      test(
+        'an agent no workspace lists is $state the moment it is added',
+        () async {
+          final (:h, :model) = bare([row()]);
+          holds(h, 'blur/svc-lost', state);
+          final seen = await check(model);
+          await model.bringIn('blur', 'svc-main', 'reviewer', seen);
+          expect(model.stateOf('blur', 'svc-lost'), state);
+        },
+      );
     }
 
     test('two copies the host cannot tell apart are several', () async {
@@ -4076,7 +4164,10 @@ void main() {
       await _frames(tester, 12);
       expect(_k('right-panel-page'), findsNothing);
       expect(
-        find.descendant(of: _k('agent-header'), matching: find.text('reviewer')),
+        find.descendant(
+          of: _k('agent-header'),
+          matching: find.text('reviewer'),
+        ),
         findsOneWidget,
       );
       await _end(tester);
@@ -4123,43 +4214,136 @@ void main() {
       await _end(tester);
     });
 
-    testWidgets('schedules are at the end of the Agent tab, cancelled by asking the agent', (
-      tester,
-    ) async {
-      final h = _Harness();
-      h.host.states['blur/svc-main'] = 'running';
-      await _pump(tester, h, size: phone);
-      h.wire.ev({
-        'relay': 'schedules',
-        'jobs': [
-          {
-            'id': 's1',
-            'kind': 'cron',
-            'recurring': true,
-            'human': 'Every 15 minutes',
-            'prompt': 'check the deploy',
-            'next': DateTime.now()
-                .add(const Duration(minutes: 3, seconds: 30))
-                .millisecondsSinceEpoch,
-            'state': 'active',
-            'runs': <Map<String, dynamic>>[],
-          },
-        ],
-        'past': <Map<String, dynamic>>[],
-      });
-      await _frames(tester);
-      expect(status(tester), 'Idle · 1 schedule · next in 4 min · svc');
-      await details(tester);
-      expect(find.text('SCHEDULES'), findsOneWidget);
-      expect(find.text('RUN HISTORY'), findsOneWidget);
-      expect(
-        find.textContaining('every 15 minutes · next in 4 min'),
-        findsOneWidget,
-      );
-      await _pick(tester, _k('schedule-cancel-s1'));
-      expect(find.text('Cancelling…'), findsOneWidget);
-      expect(h.wire.written.join(), contains('CronDelete'));
-      await _end(tester);
-    });
+    testWidgets(
+      'schedules are at the end of the Agent tab, cancelled by asking the agent',
+      (tester) async {
+        final h = _Harness();
+        h.host.states['blur/svc-main'] = 'running';
+        await _pump(tester, h, size: phone);
+        h.wire.ev({
+          'relay': 'schedules',
+          'jobs': [
+            {
+              'id': 's1',
+              'kind': 'cron',
+              'recurring': true,
+              'human': 'Every 15 minutes',
+              'prompt': 'check the deploy',
+              'next': DateTime.now()
+                  .add(const Duration(minutes: 3, seconds: 30))
+                  .millisecondsSinceEpoch,
+              'state': 'active',
+              'runs': <Map<String, dynamic>>[],
+            },
+          ],
+          'past': <Map<String, dynamic>>[],
+        });
+        await _frames(tester);
+        expect(status(tester), 'Idle · 1 schedule · next in 4 min · svc');
+        await details(tester);
+        expect(find.text('SCHEDULES'), findsOneWidget);
+        expect(find.text('RUN HISTORY'), findsOneWidget);
+        expect(
+          find.textContaining('every 15 minutes · next in 4 min'),
+          findsOneWidget,
+        );
+        await _pick(tester, _k('schedule-cancel-s1'));
+        expect(find.text('Cancelling…'), findsOneWidget);
+        expect(h.wire.written.join(), contains('CronDelete'));
+        await _end(tester);
+      },
+    );
+  });
+
+  group('Antigravity (agy) sub-agents', () {
+    testWidgets(
+      'invoke_subagent appears in Sub-agents inspector, opens metadata card '
+      'in SubAgentView without transcript error, and sends follow-up via '
+      'send_message',
+      (tester) async {
+        final h = _Harness();
+        await _pumpCard(tester, h);
+        h.wire.ev({
+          'relay': 'backend_info',
+          'backend': 'agy',
+          'modes': ['default', 'accept-edits', 'auto', 'plan'],
+          'supports_bypass': true,
+          'supports_ultracode': false,
+          'supports_effort': true,
+        });
+        h.wire.call('sub-call-1', 'invoke_subagent', {
+          'TypeName': 'research',
+          'Role': 'Codebase Researcher',
+          'Prompt': 'Find all ACP handlers',
+          'Model': 'flash',
+          'Workspace': 'inherit',
+        }, result: '{"conversationId":"sub-conv-1"}');
+        h.wire.ev({
+          'type': 'system',
+          'subtype': 'task_started',
+          'task_id': 'sub-conv-1',
+          'tool_use_id': 'sub-call-1',
+          'task_type': 'local_agent',
+          'subagent_type': 'research',
+          'description': 'Codebase Researcher',
+          'accepts_messages': true,
+        });
+        await _frames(tester);
+
+        // Listed in the right-panel Sub-agents inspector.
+        expect(_k('sub-sub-call-1'), findsOneWidget);
+        expect(
+          find.descendant(
+            of: _k('sub-sub-call-1'),
+            matching: find.text('Codebase Researcher'),
+          ),
+          findsOneWidget,
+        );
+
+        // Opens cleanly in SubAgentView with official metadata card.
+        await tester.tap(_k('sub-sub-call-1'));
+        await _frames(tester);
+        expect(_k('agy-sub-meta'), findsOneWidget);
+        expect(_k('agy-sub-id'), findsOneWidget);
+        expect(find.text('sub-conv-1'), findsOneWidget);
+        expect(
+          find.descendant(
+            of: _k('agy-sub-meta'),
+            matching: find.text('research'),
+          ),
+          findsOneWidget,
+        );
+        expect(find.text('flash'), findsOneWidget);
+        expect(find.text('inherit'), findsOneWidget);
+        expect(find.text('Find all ACP handlers'), findsOneWidget);
+        expect(find.textContaining('No transcript'), findsNothing);
+
+        // Follow-up message uses agy send_message with Recipient.
+        await tester.enterText(_k('sub-field'), 'Focus on acp_subagents.go');
+        await tester.tap(_k('sub-send'));
+        await _frames(tester);
+        final sentLine = h.wire.written.lastWhere(
+          (l) => l.contains('Focus on acp_subagents.go'),
+        );
+        expect(sentLine, contains('send_message'));
+        expect(sentLine, contains('Recipient'));
+        expect(sentLine, contains('sub-conv-1'));
+        expect(sentLine, isNot(contains('SendMessage')));
+
+        // Completion updates metadata and renders result summary card.
+        h.wire.ev({
+          'type': 'system',
+          'subtype': 'task_notification',
+          'task_id': 'sub-conv-1',
+          'tool_use_id': 'sub-call-1',
+          'status': 'completed',
+          'summary': 'Found 3 ACP files',
+        });
+        await _frames(tester);
+        expect(_k('agy-sub-result'), findsOneWidget);
+        expect(find.text('Found 3 ACP files'), findsOneWidget);
+        await _end(tester);
+      },
+    );
   });
 }

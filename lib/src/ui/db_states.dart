@@ -36,13 +36,11 @@ class DbSkeleton extends StatelessWidget {
           Row(
             children: [
               Expanded(
-                child: Text(
+                child: TuiText(
                   '○ $caption',
-                  style: TextStyle(
-                    color: p.muted,
-                    fontFamily: TermulFonts.mono,
-                    fontSize: 12.5,
-                  ),
+                  tone: TuiTextTone.muted,
+                  size: 12,
+                  code: true,
                 ),
               ),
               ?trailing,
@@ -79,6 +77,7 @@ class DbStateMessage extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final p = TermulThemeData.of(context).palette;
+    final textTheme = Theme.of(context).textTheme;
     return Center(
       child: Padding(
         padding: const EdgeInsets.all(24),
@@ -92,12 +91,12 @@ class DbStateMessage extends StatelessWidget {
               Text(
                 title,
                 textAlign: TextAlign.center,
-                style: TextStyle(color: p.text, fontSize: 14),
+                style: textTheme.bodyLarge?.copyWith(color: p.text),
               ),
               Text(
                 text,
                 textAlign: TextAlign.center,
-                style: TextStyle(color: p.muted, fontSize: 12.5),
+                style: textTheme.bodyMedium?.copyWith(color: p.muted),
               ),
               ?action,
             ],
@@ -131,14 +130,11 @@ class DbErrorBanner extends StatelessWidget {
           Icon(Icons.close, size: 14, color: p.red),
           const SizedBox(width: 8),
           Expanded(
-            child: Text(
+            child: TuiText(
               message,
               key: const ValueKey('db-error-text'),
-              style: TextStyle(
-                color: p.text,
-                fontFamily: TermulFonts.mono,
-                fontSize: 12.5,
-              ),
+              size: 12,
+              code: true,
             ),
           ),
           const SizedBox(width: 8),

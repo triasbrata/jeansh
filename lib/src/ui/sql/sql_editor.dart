@@ -849,14 +849,15 @@ class SqlEditorState extends State<SqlEditor> {
                   ),
                 ),
                 const SizedBox(width: 24),
-                IconButton(
+                TuiIconButton(
+                  icon: '↻',
+                  data: Icons.refresh,
                   tooltip: 'Run again',
-                  visualDensity: ShellScope.phone(context)
-                      ? VisualDensity.standard
-                      : VisualDensity.compact,
+                  size: ShellScope.phone(context)
+                      ? SidebarRow.touchHeight
+                      : null,
                   iconSize: 15,
                   color: p.muted,
-                  icon: const Icon(Icons.refresh),
                   onPressed: _running ? null : rerun,
                 ),
               ],
@@ -1054,6 +1055,7 @@ class _HistoryDialog extends StatefulWidget {
 
 class _HistoryDialogState extends State<_HistoryDialog> {
   final _q = TextEditingController();
+  final _qFocus = FocusNode();
 
   /// The queries kept already, whose entries wear a filled star.
   var _kept = const <String>{};
@@ -1080,13 +1082,15 @@ class _HistoryDialogState extends State<_HistoryDialog> {
   /// disabled button would let the press through to the row under it.
   Widget _star(HistoryEntry e, TermulPalette p) {
     final kept = _kept.contains(e.command.trim());
-    return IconButton(
+    return TuiIconButton(
       key: ValueKey(
         'favorite-${e.at.microsecondsSinceEpoch}-${e.command.hashCode}',
       ),
+      icon: kept ? '★' : '☆',
+      data: kept ? Icons.star : Icons.star_border,
       tooltip: kept ? 'In favorites' : 'Save to favorites',
+      size: TermulCards.phone(context) ? SidebarRow.touchHeight : null,
       color: kept ? p.accent : null,
-      icon: Icon(kept ? Icons.star : Icons.star_border),
       onPressed: () {
         if (!kept) unawaited(_keep(e.command));
       },
@@ -1096,6 +1100,7 @@ class _HistoryDialogState extends State<_HistoryDialog> {
   @override
   void dispose() {
     _q.dispose();
+    _qFocus.dispose();
     super.dispose();
   }
 
@@ -1120,47 +1125,52 @@ class _HistoryDialogState extends State<_HistoryDialog> {
       child: SizedBox(
         height: 360,
         child: Column(
+          spacing: 6,
           children: [
-            TextField(
-              key: const ValueKey('history-search'),
+            TuiSearchBox(
+              fieldKey: const ValueKey('history-search'),
               controller: _q,
+              focusNode: _qFocus,
+              hint: 'Search',
+              autocorrect: false,
+              touch: TermulCards.phone(context),
               onChanged: (_) => setState(() {}),
-              decoration: const InputDecoration(hintText: 'Search'),
+              onClear: () => setState(() => _q.clear()),
             ),
             Expanded(
               child: shown.isEmpty
-                  ? Center(
-                      child: Text(
-                        'Nothing here yet',
-                        style: TextStyle(color: p.dim),
-                      ),
+                  ? const Center(
+                      child: TuiText('Nothing here yet', tone: TuiTextTone.dim),
                     )
                   : ListView(
                       children: [
                         for (final e in shown)
-                          ListTile(
-                            dense: true,
+                          SidebarRow(
                             key: ValueKey(
                               'history-${e.at.microsecondsSinceEpoch}-${e.command.hashCode}',
                             ),
-                            title: Text(
+                            label: e.command,
+                            lines: 2,
+                            title: TuiText(
                               e.command,
+                              code: true,
+                              size: 12,
                               maxLines: 2,
                               overflow: TextOverflow.ellipsis,
-                              style: TextStyle(
-                                fontFamily: TermulFonts.mono,
-                                fontSize: 12,
-                                color: e.ok ? p.text : p.red,
-                              ),
+                              tone: e.ok ? TuiTextTone.normal : TuiTextTone.red,
                             ),
-                            subtitle: Text(
+                            subtitle: TuiText(
                               '${e.at.toLocal().toString().split('.').first} · ${e.ms} ms'
                               '${e.ok ? '' : ' · ${e.error}'}',
-                              style: TextStyle(fontSize: 11, color: p.muted),
+                              tone: TuiTextTone.muted,
+                              size: 11,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
                             ),
                             trailing: widget.favorites == null
                                 ? null
                                 : _star(e, p),
+                            touch: TermulCards.phone(context),
                             onTap: () => Navigator.of(context).pop(e.command),
                           ),
                       ],
@@ -1235,38 +1245,30 @@ class _FavoriteNameDialogState extends State<_FavoriteNameDialog> {
       child: Column(
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.stretch,
+        spacing: 8,
         children: [
-          TextField(
+          TuiField(
             key: const ValueKey('favorite-name'),
+            label: 'Name',
             controller: _name,
             autofocus: true,
-            maxLength: maxFavoriteName,
+            inputFormatters: [
+              LengthLimitingTextInputFormatter(maxFavoriteName),
+            ],
+            errorText: clash ? 'A favorite has that name' : null,
             onChanged: (_) => setState(() {}),
             onSubmitted: (_) {
               if (name.isNotEmpty && !clash) Navigator.of(context).pop(name);
             },
-            decoration: InputDecoration(
-              labelText: 'Name',
-              errorText: clash ? 'A favorite has that name' : null,
-            ),
           ),
-          const SizedBox(height: 8),
-          Container(
+          TuiBlock(
             key: const ValueKey('favorite-sql'),
-            padding: const EdgeInsets.all(8),
-            constraints: const BoxConstraints(maxHeight: 120),
-            decoration: BoxDecoration(
-              border: Border.all(color: p.border),
-              color: p.bg,
-            ),
-            child: SingleChildScrollView(
-              child: Text(
-                widget.sql,
-                style: TextStyle(
-                  fontFamily: TermulFonts.mono,
-                  fontSize: 12,
-                  color: p.text,
-                ),
+            color: p.bg,
+            edge: p.border,
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxHeight: 120),
+              child: SingleChildScrollView(
+                child: TuiText(widget.sql, code: true, size: 12),
               ),
             ),
           ),
@@ -1287,12 +1289,21 @@ class _FavoritesDialog extends StatefulWidget {
 }
 
 class _FavoritesDialogState extends State<_FavoritesDialog> {
+  final _q = TextEditingController();
+  final _qFocus = FocusNode();
   List<FavoriteQuery>? _all;
 
   @override
   void initState() {
     super.initState();
     unawaited(_load());
+  }
+
+  @override
+  void dispose() {
+    _q.dispose();
+    _qFocus.dispose();
+    super.dispose();
   }
 
   Future<void> _load() async {
@@ -1336,8 +1347,18 @@ class _FavoritesDialogState extends State<_FavoritesDialog> {
 
   @override
   Widget build(BuildContext context) {
-    final p = TermulThemeData.of(context).palette;
     final all = _all;
+    final q = _q.text.toLowerCase();
+    final shown = all == null
+        ? const <FavoriteQuery>[]
+        : [
+            for (final f in all)
+              if (q.isEmpty ||
+                  f.name.toLowerCase().contains(q) ||
+                  f.sql.toLowerCase().contains(q))
+                f,
+          ];
+    final phone = TermulCards.phone(context);
     return TuiDialog(
       title: 'Favorites',
       maxWidth: 640,
@@ -1350,73 +1371,93 @@ class _FavoritesDialogState extends State<_FavoritesDialog> {
       ],
       child: SizedBox(
         height: 360,
-        child: all == null
-            ? const SizedBox()
-            : all.isEmpty
-            ? Center(
-                child: Text(
-                  'No favorites yet. Save a query with ★ Save.',
-                  key: const ValueKey('favorites-empty'),
-                  style: TextStyle(color: p.dim),
-                ),
-              )
-            : ListView(
-                key: const ValueKey('favorites'),
-                children: [
-                  for (final f in all)
-                    Padding(
-                      key: ValueKey('favorite-${f.id}'),
-                      padding: const EdgeInsets.symmetric(vertical: 6),
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(
-                            f.name,
-                            style: TextStyle(
-                              color: p.accent,
-                              fontWeight: FontWeight.w600,
-                            ),
-                          ),
-                          Text(
-                            f.sql,
-                            maxLines: 2,
-                            overflow: TextOverflow.ellipsis,
-                            style: TextStyle(
-                              fontFamily: TermulFonts.mono,
-                              fontSize: 12,
-                              color: p.text,
-                            ),
-                          ),
-                          const SizedBox(height: 6),
-                          Wrap(
-                            spacing: 8,
-                            runSpacing: 6,
-                            children: [
-                              TuiButton(
-                                label: 'Run',
-                                logName: 'Run favorite',
-                                onPressed: () =>
-                                    Navigator.of(context).pop(f.sql),
-                              ),
-                              TuiButton(
-                                label: 'Rename',
-                                logName: 'Rename favorite',
-                                variant: TuiButtonVariant.secondary,
-                                onPressed: () => _rename(f),
-                              ),
-                              TuiButton(
-                                label: 'Delete',
-                                logName: 'Delete favorite',
-                                variant: TuiButtonVariant.secondary,
-                                onPressed: () => _delete(f),
-                              ),
-                            ],
-                          ),
-                        ],
+        child: Column(
+          spacing: 6,
+          children: [
+            TuiSearchBox(
+              fieldKey: const ValueKey('favorites-search'),
+              controller: _q,
+              focusNode: _qFocus,
+              hint: 'Search',
+              autocorrect: false,
+              touch: phone,
+              onChanged: (_) => setState(() {}),
+              onClear: () => setState(() => _q.clear()),
+            ),
+            Expanded(
+              child: all == null
+                  ? const SizedBox()
+                  : all.isEmpty
+                  ? const Center(
+                      child: TuiText(
+                        'No favorites yet. Save a query with ★ Save.',
+                        key: ValueKey('favorites-empty'),
+                        tone: TuiTextTone.dim,
                       ),
+                    )
+                  : shown.isEmpty
+                  ? const Center(
+                      child: TuiText('Nothing here yet', tone: TuiTextTone.dim),
+                    )
+                  : ListView(
+                      key: const ValueKey('favorites'),
+                      children: [
+                        for (final f in shown)
+                          SidebarRow(
+                            key: ValueKey('favorite-${f.id}'),
+                            label: f.name,
+                            title: TuiText(
+                              f.name,
+                              tone: TuiTextTone.accent,
+                              bold: true,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                            ),
+                            subtitle: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              spacing: 6,
+                              children: [
+                                TuiText(
+                                  f.sql,
+                                  code: true,
+                                  size: 12,
+                                  maxLines: 2,
+                                  overflow: TextOverflow.ellipsis,
+                                ),
+                                Wrap(
+                                  spacing: 8,
+                                  runSpacing: 6,
+                                  children: [
+                                    TuiButton(
+                                      label: 'Run',
+                                      logName: 'Run favorite',
+                                      onPressed: () =>
+                                          Navigator.of(context).pop(f.sql),
+                                    ),
+                                    TuiButton(
+                                      label: 'Rename',
+                                      logName: 'Rename favorite',
+                                      variant: TuiButtonVariant.secondary,
+                                      onPressed: () => _rename(f),
+                                    ),
+                                    TuiButton(
+                                      label: 'Delete',
+                                      logName: 'Delete favorite',
+                                      variant: TuiButtonVariant.secondary,
+                                      onPressed: () => _delete(f),
+                                    ),
+                                  ],
+                                ),
+                              ],
+                            ),
+                            touch: phone,
+                            onTap: () => Navigator.of(context).pop(f.sql),
+                          ),
+                      ],
                     ),
-                ],
-              ),
+            ),
+          ],
+        ),
       ),
     );
   }

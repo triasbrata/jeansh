@@ -20,7 +20,12 @@ func splitDashDash(args []string) (before, after []string) {
 	return args, nil
 }
 
-func cmdStart(args []string) int { return startAgent(args, false) }
+func cmdStart(args []string) int {
+	if code, handled := tryDaemonStart(args, false); handled {
+		return code
+	}
+	return startAgent(args, false)
+}
 
 // startAgent is cmdStart. The answer says `was_running` when the agent was
 // there before this call, existed saying so for one with no relay up: whoever
@@ -34,16 +39,35 @@ func startAgent(args []string, existed bool) int {
 	name := fs.String("name", "", "")
 	model := fs.String("model", "", "")
 	perm := fs.String("permission-mode", "", "")
+	backend := fs.String("backend", "", "")
+	provider := fs.String("provider", "", "")
 	resume := fs.String("resume", "", "")
 	idle := fs.String("idle", "", "")
 	via := fs.String("via", "", "")
 	if err := fs.Parse(args); err != nil {
 		return fail(2, "start: %v", err)
 	}
+	if *provider != "" {
+		if !validID(*provider) {
+			return fail(2, "start: --provider must match [a-z0-9-]{1,64}")
+		}
+		target := BackendClaudeAPIPrefix + *provider
+		if profile, _, err := lookupProvider(*provider); err == nil {
+			target = backendIDForProvider(profile)
+		}
+		if *backend != "" && *backend != target {
+			return fail(2, "start: --backend %q conflicts with --provider %q", *backend, *provider)
+		}
+		*backend = target
+	}
+	backendID, err := parseBackend(*backend)
+	if err != nil {
+		return fail(2, "start: %v", err)
+	}
 	if !validID(*ws) || !validID(*tab) {
 		return fail(2, "start: --ws and --tab must match [a-z0-9-]{1,64}")
 	}
-	if *resume != "" && !validSession(*resume) {
+	if *resume != "" && !validSessionForBackend(backendID, *resume) {
 		return fail(2, "start: --resume is not a session id")
 	}
 	if *cwd == "" {
@@ -79,6 +103,9 @@ func startAgent(args []string, existed bool) int {
 		// A relay that left while its agent slept comes back from meta.
 		if m, err := readMeta(dir); err == nil && m.State == "sleeping" && m.SessionID != "" {
 			sid, *resume = m.SessionID, m.SessionID
+			if *backend == "" && m.Backend != "" {
+				backendID = normalizeBackend(m.Backend)
+			}
 		} else {
 			sid = uuidV4()
 		}
@@ -89,7 +116,7 @@ func startAgent(args []string, existed bool) int {
 	if err != nil {
 		return fail(1, "start: %v", err)
 	}
-	sargs := []string{"_serve", "--ws", *ws, "--tab", *tab, "--cwd", abs, "--session", sid}
+	sargs := []string{"_serve", "--ws", *ws, "--tab", *tab, "--cwd", abs, "--session", sid, "--backend", backendID}
 	if *resume != "" {
 		sargs = append(sargs, "--resume")
 	}
@@ -124,7 +151,11 @@ func startAgent(args []string, existed bool) int {
 		select {
 		case <-tick.C:
 			if _, err := os.Stat(filepath.Join(dir, "ready")); err == nil {
-				return printJSON(map[string]any{"session_id": sid, "agent": agent, "was_running": existed})
+				outSid := sid
+				if m, err := readMeta(dir); err == nil && m.SessionID != "" {
+					outSid = m.SessionID
+				}
+				return printJSON(map[string]any{"session_id": outSid, "agent": agent, "was_running": existed})
 			}
 		case <-exited:
 			if b, err := os.ReadFile(filepath.Join(dir, "startup.err")); err == nil && len(b) > 0 {
@@ -221,7 +252,31 @@ func validSession(s string) bool {
 	return true
 }
 
+// validSessionForBackend validates a --resume session id for backend: strict
+// UUID for Claude Code, and safe opaque identifiers ([A-Za-z0-9._-]{1,128})
+// for non-Claude backends such as ACP/agy.
+func validSessionForBackend(backend, s string) bool {
+	if isClaudeBackend(normalizeBackend(backend)) {
+		return validSession(s)
+	}
+	if len(s) == 0 || len(s) > 128 {
+		return false
+	}
+	for _, c := range s {
+		switch {
+		case (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9'):
+		case c == '.' || c == '_' || c == '-':
+		default:
+			return false
+		}
+	}
+	return true
+}
+
 func cmdList(args []string) int {
+	if code, handled := tryDaemonList(args, false); handled {
+		return code
+	}
 	fs := newFlags("list")
 	only := fs.String("ws", "", "")
 	if err := fs.Parse(args); err != nil {
@@ -230,6 +285,7 @@ func cmdList(args []string) int {
 	type row struct {
 		Ws        string `json:"ws"`
 		Tab       string `json:"tab"`
+		Backend   string `json:"backend"`
 		Session   string `json:"session"`
 		Pid       int    `json:"pid"`
 		ClaudePid int    `json:"claude_pid"`
@@ -281,7 +337,7 @@ func cmdList(args []string) int {
 				continue
 			}
 			alive := agentRunning(dir)
-			r := row{Ws: w.Name(), Tab: t.Name(), Session: m.SessionID, Alive: alive,
+			r := row{Ws: w.Name(), Tab: t.Name(), Backend: normalizeBackend(m.Backend), Session: m.SessionID, Alive: alive,
 				Cwd: m.Cwd, Name: m.Name, Started: m.Started, Exited: m.Exited, ExitCode: m.ExitCode}
 			r.State, r.ClaudeInstalled = m.State, m.ClaudeInstalled
 			for _, row := range jobRows(dir) {
@@ -317,6 +373,9 @@ func cmdList(args []string) int {
 }
 
 func cmdStop(args []string) int {
+	if code, handled := tryDaemonStop(args, false); handled {
+		return code
+	}
 	fs := newFlags("stop")
 	ws := fs.String("ws", "", "")
 	tab := fs.String("tab", "", "")

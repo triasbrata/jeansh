@@ -2058,7 +2058,15 @@ void main() {
       rig.server.engine.hold!.complete();
       await _settle(tester);
       expect(find.byKey(const ValueKey('sql-note')), findsOneWidget);
-      expect(height(tester, finger('Run again')), greaterThanOrEqualTo(44));
+      expect(
+        height(
+          tester,
+          find.byWidgetPredicate(
+            (w) => w is TuiIconButton && w.tooltip == 'Run again',
+          ),
+        ),
+        greaterThanOrEqualTo(44),
+      );
       expect(height(tester, button('Save')), greaterThanOrEqualTo(44));
 
       await _type(tester, 'SELECT created_at FROM orders');

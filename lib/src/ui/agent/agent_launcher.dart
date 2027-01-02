@@ -8,13 +8,15 @@ import 'package:flutter/services.dart';
 
 import '../../dictation.dart';
 import '../../agent/agent_attach.dart';
+import '../../agent/agent_chat.dart' show BackendInfo;
 import '../../agent/agent_cli.dart';
 import '../../agent/agent_import.dart';
 import '../../agent/agent_search.dart';
 import '../../agent/command_check.dart';
 import '../../agent/workspace.dart';
-import '../../chat/claude_chat.dart' show ClaudeChat;
-import '../../chat/claude_models.dart' show hostModelCatalog, lastModelCatalog;
+import '../../chat/claude_chat.dart' show ChatModel, ChatPermission, ClaudeChat;
+import '../../chat/claude_models.dart'
+    show hostModelCatalog, lastModelCatalog, modelCatalogVersion;
 import '../../chat/slash_commands.dart';
 import '../../files/file_browser.dart';
 import '../../files/transfers.dart';
@@ -24,7 +26,6 @@ import '../../session/terminal_session.dart' show SshSessionException;
 import '../composer_chips.dart'
     show
         ComposerInfo,
-        composerModes,
         composerSheetBelow,
         confirmBypass,
         modeColour,
@@ -61,14 +62,15 @@ sealed class LauncherChoice {
   const LauncherChoice();
 }
 
-/// A new agent in [projectId], [text] and [images] its first message. [model]
-/// and [permission] are what applies to this one.
+/// A new agent in [projectId], [text] and [images] its first message. [model],
+/// [permission], and [backend] are what applies to this one.
 class LaunchNew extends LauncherChoice {
   const LaunchNew({
     required this.projectId,
     required this.text,
     required this.model,
     required this.permission,
+    this.backend = AgentBackend.defaultId,
     this.effort,
     this.images = const [],
   });
@@ -77,6 +79,7 @@ class LaunchNew extends LauncherChoice {
   final String text;
   final String model;
   final String permission;
+  final String backend;
 
   /// The level the agent is given, or null for the model's own.
   final String? effort;
@@ -158,6 +161,8 @@ Future<LauncherChoice?> showAgentLauncher(
   required List<LauncherAgent> agents,
   required AgentSearch search,
   required Future<List<ImportSession>> Function() loadSessions,
+  List<HostBackend>? backends,
+  Future<List<HostBackend>> Function()? loadBackends,
   AgentDefaults? defaults,
   bool sessionsOnly = false,
   bool openers = false,
@@ -181,6 +186,8 @@ Future<LauncherChoice?> showAgentLauncher(
     agents: agents,
     search: search,
     loadSessions: loadSessions,
+    backends: backends,
+    loadBackends: loadBackends,
     defaults: defaults ?? agentDefaults,
     sessionsOnly: sessionsOnly,
     openers: openers,
@@ -212,6 +219,7 @@ Future<LauncherChoice?> showHostLauncher(
   required List<AgentProject> projects,
   Map<String, Color> colours = const {},
   AgentProject? project,
+  List<HostBackend>? backends,
   bool sessionsOnly = false,
   bool openers = false,
   String machine = '',
@@ -267,6 +275,8 @@ Future<LauncherChoice?> showHostLauncher(
       files: files,
       run: run,
       connected: connected,
+      backends: backends,
+      loadBackends: backends == null ? cli.backends : null,
       loadSessions: () async => [
         for (final g in await cli.importList())
           for (final s in g.sessions)
@@ -287,6 +297,9 @@ class _Item {
     this.action,
     this.choice, {
     this.code = false,
+    this.badge,
+    this.badgeIcon,
+    this.badgeTone = TuiTextTone.muted,
   });
   final String id;
   final IconData icon;
@@ -299,6 +312,9 @@ class _Item {
 
   /// [detail] is a command: in the terminal's font, and shown whole.
   final bool code;
+  final String? badge;
+  final IconData? badgeIcon;
+  final TuiTextTone badgeTone;
 }
 
 class AgentLauncher extends StatefulWidget {
@@ -309,6 +325,8 @@ class AgentLauncher extends StatefulWidget {
     required this.agents,
     required this.search,
     required this.loadSessions,
+    this.backends,
+    this.loadBackends,
     required this.defaults,
     this.project,
     this.sessionsOnly = false,
@@ -350,6 +368,8 @@ class AgentLauncher extends StatefulWidget {
   final List<LauncherAgent> agents;
   final AgentSearch search;
   final Future<List<ImportSession>> Function() loadSessions;
+  final List<HostBackend>? backends;
+  final Future<List<HostBackend>> Function()? loadBackends;
   final AgentDefaults defaults;
   final bool sessionsOnly;
   final bool openers;
@@ -437,6 +457,7 @@ class _AgentLauncherState extends State<AgentLauncher>
   final _rowKeys = <String, GlobalKey>{};
 
   List<ImportSession>? _sessions;
+  List<HostBackend>? _hostBackends;
   late bool _sessionsOnly = widget.sessionsOnly;
 
   /// The panel is the new agent's composer rather than the list.
@@ -463,9 +484,15 @@ class _AgentLauncherState extends State<AgentLauncher>
   /// The new terminal's project: none until the user picks one, whatever the
   /// sidebar is on.
   String _terminalProject = '';
+  String? _backend;
   String? _model;
   ({String? level})? _effort;
   String? _permission;
+
+  late final Listenable _catalogUpdates = Listenable.merge([
+    lastModelCatalog,
+    modelCatalogVersion,
+  ]);
 
   @override
   TextEditingController get attachText => _text;
@@ -523,6 +550,15 @@ class _AgentLauncherState extends State<AgentLauncher>
     widget.search.addListener(_changed);
     _text.addListener(_onText);
     _auto = _autoId(_items());
+    _hostBackends = widget.backends;
+    if (_hostBackends == null && widget.loadBackends != null) {
+      unawaited(
+        widget.loadBackends!().then((list) {
+          if (!mounted) return;
+          setState(() => _hostBackends = list);
+        }, onError: (_) {}),
+      );
+    }
     widget.loadSessions().then(
       (s) {
         _sessions = s;
@@ -746,12 +782,32 @@ class _AgentLauncherState extends State<AgentLauncher>
 
   String get _projectId =>
       _project ?? (widget.project ?? widget.projects.first).id;
-  String get _modelAlias => _model ?? widget.defaults.value.model;
+  String get _defaultBackend => widget.projects.isEmpty
+      ? AgentBackend.defaultId
+      : _chosen.defaultBackend ?? AgentBackend.defaultId;
+  String get _backendId => _backend ?? _defaultBackend;
+  List<ChatPermission> get _availableModes =>
+      BackendInfo.defaultsFor(_backendId).modes;
+  String get _modelAlias =>
+      _model ??
+      (_backendId == AgentBackend.defaultId
+          ? widget.defaults.value.model
+          : ChatModel.defaultAlias);
   String? get _effortLevel => switch (_effort) {
-    null => widget.defaults.effort.value,
+    null =>
+      _backendId == AgentBackend.defaultId
+          ? widget.defaults.effort.value
+          : null,
     final picked => picked.level,
   };
-  String get _permissionFlag => _permission ?? widget.defaults.value.permission;
+  String get _permissionFlag {
+    final raw = _permission ?? widget.defaults.value.permission;
+    final parsed = ChatPermission.reported(raw);
+    if (parsed == null || !_availableModes.contains(parsed)) {
+      return ChatPermission.manual.flag;
+    }
+    return parsed.flag;
+  }
 
   bool _matches(String q, Iterable<String> fields) {
     final hay = fields.join('\n').toLowerCase();
@@ -857,10 +913,18 @@ class _AgentLauncherState extends State<AgentLauncher>
       }
     }
     final sessions = [...?_sessions]
-      ..sort((a, b) => b.startedAt.compareTo(a.startedAt));
+      ..sort((a, b) => b.effectiveTimestamp.compareTo(a.effectiveTimestamp));
     final pool = q.isEmpty
         ? sessions.take(_sessionsOnly ? 30 : 5)
-        : sessions.where((s) => _matches(q, [s.title, s.cwd, s.name]));
+        : sessions.where(
+            (s) => _matches(q, [
+              s.title,
+              s.cwd,
+              s.name,
+              s.backend,
+              s.backendLabel,
+            ]),
+          );
     for (final s in pool) {
       matches.add(
         _Item(
@@ -874,6 +938,11 @@ class _AgentLauncherState extends State<AgentLauncher>
           ].join(' · '),
           'Import & resume',
           LaunchImport(s),
+          badge: s.backendLabel,
+          badgeIcon: agentBackendIcon(s.backend),
+          badgeTone: s.backend == AgentBackend.agy
+              ? TuiTextTone.accent
+              : TuiTextTone.muted,
         ),
       );
     }
@@ -943,7 +1012,18 @@ class _AgentLauncherState extends State<AgentLauncher>
     final moved = !terminal && id != _projectId;
     setState(() {
       if (!terminal) {
+        final prevBackend = _backendId;
         _project = id;
+        if (_backendId != prevBackend) {
+          _model = null;
+          _effort = null;
+          if (_permission != null) {
+            final parsed = ChatPermission.reported(_permission);
+            if (parsed == null || !_availableModes.contains(parsed)) {
+              _permission = null;
+            }
+          }
+        }
         return;
       }
       _runWas = _runs ? _checkKey.$1 : null;
@@ -1303,8 +1383,9 @@ class _AgentLauncherState extends State<AgentLauncher>
         text: _typed,
         model: _modelAlias,
         permission: _permissionFlag,
+        backend: _backendId,
         effort: startEffort(
-          hostModelCatalog(widget.host),
+          hostModelCatalog(widget.host, backend: _backendId),
           _modelAlias,
           _effortLevel,
         ),
@@ -1691,21 +1772,15 @@ class _AgentLauncherState extends State<AgentLauncher>
                 Icon(Icons.add, size: 16, color: p.accent),
                 const SizedBox(width: 8),
                 const Expanded(child: TuiText('New agent', bold: true)),
-                InkWell(
+                TuiButton(
                   key: const ValueKey('launcher-back'),
-                  onTap: _back,
-                  borderRadius: BorderRadius.circular(8),
-                  child: Padding(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 8,
-                      vertical: 4,
-                    ),
-                    child: TuiText(
-                      narrow ? '‹ Back' : 'Esc back',
-                      size: 12,
-                      tone: narrow ? TuiTextTone.accent : TuiTextTone.dim,
-                    ),
-                  ),
+                  label: narrow ? '‹ Back' : 'Esc back',
+                  variant: narrow
+                      ? TuiButtonVariant.link
+                      : TuiButtonVariant.ghost,
+                  size: TuiButtonSize.small,
+                  compact: true,
+                  onPressed: _back,
                 ),
               ],
             ),
@@ -1738,6 +1813,7 @@ class _AgentLauncherState extends State<AgentLauncher>
                             runSpacing: 6,
                             children: [
                               _projectChip(),
+                              _backendChip(),
                               _Chip<String>(
                                 keyName: 'machine',
                                 composer: true,
@@ -1787,13 +1863,15 @@ class _AgentLauncherState extends State<AgentLauncher>
                           ),
                           lead: [
                             Builder(
-                              builder: (anchor) => IconButton(
+                              builder: (anchor) => TuiIconButton(
                                 key: const ValueKey('launcher-attach'),
                                 tooltip: 'Add a photo or a file',
-                                visualDensity: VisualDensity.compact,
-                                iconSize: 18,
+                                size: isDesktop
+                                    ? TermulButtons.square
+                                    : TermulButtons.phoneSquare,
+                                icon: '+',
+                                data: Icons.add,
                                 onPressed: () => unawaited(_attachMenu(anchor)),
-                                icon: const Icon(Icons.add),
                               ),
                             ),
                             const SizedBox(width: 4),
@@ -1805,7 +1883,7 @@ class _AgentLauncherState extends State<AgentLauncher>
                               : null,
                           end: [
                             const SizedBox(width: 4),
-                            DictationButton(_dictation, iconSize: 18),
+                            DictationButton(_dictation),
                             const SizedBox(width: 4),
                             ListenableBuilder(
                               listenable: _text,
@@ -1883,14 +1961,77 @@ class _AgentLauncherState extends State<AgentLauncher>
     onPicked: (v) => _pickProject(v, terminal: false),
   );
 
+  Widget _backendChip() => _Chip<String>(
+    keyName: 'backend',
+    composer: true,
+    icon: agentBackendIcon(_backendId),
+    picked: _backendId,
+    label: HostBackend.labelFor(_backendId, _hostBackends),
+    overridden: _backend != null && _backend != _defaultBackend,
+    menu: _pickBackend,
+  );
+
+  Future<void> _pickBackend(BuildContext anchor) async {
+    final choices = _hostBackends != null && _hostBackends!.isNotEmpty
+        ? _hostBackends!
+        : [
+            for (final id in AgentBackend.ids)
+              HostBackend(
+                id: id,
+                name: AgentBackend.label(id),
+                available: true,
+              ),
+          ];
+    final picked = await showComposerMenu<String>(
+      context,
+      anchor: anchor,
+      width: 240,
+      fromLeft: true,
+      flip: true,
+      entries: [
+        const TuiMenuHeader('Backend'),
+        for (final b in choices)
+          TuiMenuItem<String>(
+            key: ValueKey('choice-backend-${b.id}'),
+            value: b.id,
+            label: b.name,
+            leading: Icon(agentBackendIcon(b.id)),
+            checked: b.id == _backendId,
+            enabled: b.available,
+            line: !b.available
+                ? 'Not installed on this host'
+                : b.baseUrl.isNotEmpty
+                ? b.baseUrl
+                : null,
+          ),
+      ],
+    );
+    if (!mounted) return;
+    if (picked != null && picked != _backendId) {
+      setState(() {
+        _backend = picked;
+        _model = null;
+        _effort = null;
+        if (_permission != null) {
+          final parsed = ChatPermission.reported(_permission);
+          if (parsed == null ||
+              !BackendInfo.defaultsFor(picked).modes.contains(parsed)) {
+            _permission = null;
+          }
+        }
+      });
+    }
+    _focus.requestFocus();
+  }
+
   // Drawn again as a host's list arrives.
-  Widget _modelChip() => ValueListenableBuilder(
-    valueListenable: lastModelCatalog,
-    builder: (context, _, _) => _modelChipNow(),
+  Widget _modelChip() => ListenableBuilder(
+    listenable: _catalogUpdates,
+    builder: (context, _) => _modelChipNow(),
   );
 
   Widget _modelChipNow() {
-    final catalog = hostModelCatalog(widget.host);
+    final catalog = hostModelCatalog(widget.host, backend: _backendId);
     final label = modelLabel(catalog, _modelAlias);
     // Not said beside a model that does not take it.
     final effort = startEffort(catalog, _modelAlias, _effortLevel);
@@ -1915,13 +2056,13 @@ class _AgentLauncherState extends State<AgentLauncher>
       anchor: anchor,
       fromLeft: true,
       flip: true,
-      listenable: lastModelCatalog,
+      listenable: _catalogUpdates,
       info: () => ComposerInfo(
         modelAlias: _modelAlias,
         effort: _effortLevel,
-        catalog: hostModelCatalog(widget.host),
+        catalog: hostModelCatalog(widget.host, backend: _backendId),
         canPickModel: true,
-        canPickEffort: true,
+        canPickEffort: BackendInfo.defaultsFor(_backendId).supportsEffort,
       ),
     );
     if (picked == null || !mounted) return;
@@ -1936,9 +2077,10 @@ class _AgentLauncherState extends State<AgentLauncher>
   }
 
   Widget _modeChip() {
-    final mode = composerModes.firstWhere(
+    final modes = _availableModes;
+    final mode = modes.firstWhere(
       (m) => m.flag == _permissionFlag,
-      orElse: () => composerModes.first,
+      orElse: () => modes.first,
     );
     return _Chip<String>(
       keyName: 'permission',
@@ -1948,7 +2090,7 @@ class _AgentLauncherState extends State<AgentLauncher>
       picked: mode.flag,
       label: mode.label,
       overridden: _permission != null,
-      options: [for (final m in composerModes) (m.flag, m.label)],
+      options: [for (final m in modes) (m.flag, m.label)],
       onPicked: (v) async {
         if (v == 'bypassPermissions' &&
             !await confirmBypass(context, restarts: false)) {
@@ -2010,7 +2152,7 @@ class _AgentLauncherState extends State<AgentLauncher>
               ),
             ),
           const SizedBox(width: 8),
-          DictationButton(_dictation, iconSize: 18),
+          DictationButton(_dictation),
           const SizedBox(width: 8),
           TuiButton(
             key: const ValueKey('launcher-go'),
@@ -2234,81 +2376,32 @@ class _Chip<T> extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final p = TermulThemeData.of(context).palette;
-    final color = overridden ? p.accent : p.text;
     final iconColor = switch (tint) {
       final picked? => tuiProjectInk(context, picked, on: p.panel),
       null => null,
     };
-    if (composer) {
-      return TuiChip(
-        key: ValueKey('launcher-chip-$keyName'),
-        label: label,
-        // The whole name, where the chip cuts it.
-        tip: [label, ?tip].join('\n'),
-        dot: dot?.call(p),
-        icon: dot == null ? icon : null,
-        tint: iconColor,
-        words: [label],
-        ink: overridden ? p.accent : null,
-        chevron: options.isNotEmpty || menu != null,
-        onTap:
-            menu ??
-            (options.isEmpty ? null : (anchor) => _menu(context, anchor)),
-      );
-    }
-    Widget chip = Container(
-      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-      decoration: BoxDecoration(
-        borderRadius: TermulInputs.radius,
-        border: Border.all(color: overridden || framed ? p.accent : p.border),
-      ),
-      child: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          if (icon != null) ...[
-            Icon(icon, size: 14, color: iconColor ?? color),
-            const SizedBox(width: 6),
-          ],
-          Flexible(
-            child: Text(
-              label,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: TextStyle(fontSize: 12, color: color),
-            ),
-          ),
-          if (options.isNotEmpty) ...[
-            const SizedBox(width: 4),
-            Icon(Icons.expand_more, size: 14, color: p.muted),
-          ],
-        ],
-      ),
-    );
-    if (tip != null) chip = TuiTooltip(message: tip!, child: chip);
-    if (onTap != null) {
-      return Semantics(
-        button: true,
-        toggled: keyName == 'sessions' ? overridden : null,
-        child: InkWell(
-          onTap: onTap,
-          borderRadius: TermulInputs.radius,
-          child: chip,
-        ),
-      );
-    }
-    if (options.isEmpty) {
-      return KeyedSubtree(key: ValueKey('launcher-chip-$keyName'), child: chip);
-    }
-    return Builder(
-      key: ValueKey('launcher-chip-$keyName'),
-      builder: (anchor) => Semantics(
-        button: true,
-        child: InkWell(
-          onTap: () => _menu(context, anchor),
-          borderRadius: TermulInputs.radius,
-          child: chip,
-        ),
-      ),
+    final Future<void> Function(BuildContext anchor)? tap =
+        menu ??
+        (options.isNotEmpty
+            ? (anchor) => _menu(context, anchor)
+            : onTap != null
+            ? (_) async => onTap!()
+            : null);
+    return TuiChip(
+      key: key == null ? ValueKey('launcher-chip-$keyName') : null,
+      label: label,
+      // The whole name, where the chip cuts it.
+      tip: composer ? [label, ?tip].join('\n') : tip ?? '',
+      dot: dot?.call(p),
+      icon: dot == null ? icon : null,
+      tint: iconColor,
+      words: [label],
+      ink: overridden ? p.accent : null,
+      outlined: !composer,
+      framed: !composer && (overridden || framed),
+      toggled: keyName == 'sessions' ? overridden : null,
+      chevron: options.isNotEmpty || menu != null,
+      onTap: tap,
     );
   }
 }
@@ -2337,73 +2430,83 @@ class _LauncherRow extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final p = TermulThemeData.of(context).palette;
-    final radius = BorderRadius.circular(10);
-    Widget line(
-      String text, {
-      Color? color,
-      double size = 13,
-      bool bold = false,
-    }) => Text(
-      text,
-      maxLines: 1,
-      overflow: TextOverflow.ellipsis,
-      style: TextStyle(
-        color: color ?? p.text,
-        fontSize: size,
-        fontWeight: bold ? FontWeight.w600 : null,
-      ),
-    );
     return TuiPickRow(
       key: ValueKey('launcher-${item.id}'),
       onTap: onTap,
       onPoint: onPoint,
-      borderRadius: radius,
-      child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-        decoration: BoxDecoration(
-          color: selected ? p.selection : null,
-          borderRadius: radius,
-        ),
-        child: Row(
-          children: [
-            Icon(item.icon, size: 16, color: selected ? p.accent : p.muted),
-            const SizedBox(width: 10),
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  line(item.title, bold: true),
-                  if (item.code)
-                    // Whole, however long: it scrolls past a few lines.
-                    ConstrainedBox(
-                      constraints: const BoxConstraints(maxHeight: 72),
-                      child: SingleChildScrollView(
-                        child: TuiText(
-                          item.detail,
-                          code: true,
-                          size: 12,
-                          tone: TuiTextTone.muted,
-                        ),
-                      ),
-                    )
-                  else
-                    line(item.detail, color: p.muted, size: 11),
-                ],
-              ),
-            ),
-            const SizedBox(width: 10),
-            if (shortcut case final shortcut?) ...[
-              TuiText(shortcut, size: 11, tone: TuiTextTone.muted),
+      borderRadius: TermulInputs.rowRadius,
+      child: TuiRowLight(
+        selected: selected,
+        hover: false,
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+          child: Row(
+            children: [
+              Icon(item.icon, size: 16, color: selected ? p.accent : p.muted),
               const SizedBox(width: 10),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    TuiText(
+                      item.title,
+                      size: 13,
+                      bold: true,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                    if (item.code)
+                      // Whole, however long: it scrolls past a few lines.
+                      ConstrainedBox(
+                        constraints: const BoxConstraints(maxHeight: 72),
+                        child: SingleChildScrollView(
+                          child: TuiText(
+                            item.detail,
+                            code: true,
+                            size: 12,
+                            tone: TuiTextTone.muted,
+                          ),
+                        ),
+                      )
+                    else
+                      TuiText(
+                        item.detail,
+                        size: 11,
+                        tone: TuiTextTone.muted,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                  ],
+                ),
+              ),
+              const SizedBox(width: 10),
+              if (item.badge case final badge?) ...[
+                TuiBadge(
+                  label: badge,
+                  icon: item.badgeIcon,
+                  tone: item.badgeTone,
+                ),
+                const SizedBox(width: 8),
+              ],
+              if (shortcut case final shortcut?) ...[
+                TuiText(shortcut, size: 11, tone: TuiTextTone.muted),
+                const SizedBox(width: 10),
+              ],
+              if (choice case final choice?)
+                ConstrainedBox(
+                  constraints: const BoxConstraints(maxWidth: 180),
+                  child: choice,
+                )
+              else
+                TuiText(
+                  item.action,
+                  size: 11,
+                  tone: TuiTextTone.muted,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                ),
             ],
-            if (choice case final choice?)
-              ConstrainedBox(
-                constraints: const BoxConstraints(maxWidth: 180),
-                child: choice,
-              )
-            else
-              line(item.action, color: p.muted, size: 11),
-          ],
+          ),
         ),
       ),
     );

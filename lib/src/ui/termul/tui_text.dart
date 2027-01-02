@@ -25,6 +25,49 @@ enum TuiTextTone {
   magenta,
 }
 
+/// Jeansh: [text], its [marks] and what matches a word of [words], in lower
+/// case, in [strong]: a list's row marking what was typed to find it.
+TextSpan tuiMarked(
+  String text,
+  List<String> words,
+  TextStyle strong, {
+  List<(int, int)> marks = const [],
+}) {
+  if (words.isEmpty && marks.isEmpty) return TextSpan(text: text);
+  final marked = List.filled(text.length, false);
+  for (final (from, to) in marks) {
+    final start = from.clamp(0, text.length);
+    marked.fillRange(start, to.clamp(start, text.length), true);
+  }
+  final lower = text.toLowerCase();
+  // A letter whose lower case is longer would put the marks out of place.
+  if (lower.length == text.length) {
+    for (final word in words) {
+      for (
+        var at = lower.indexOf(word);
+        at >= 0;
+        at = lower.indexOf(word, at + word.length)
+      ) {
+        marked.fillRange(at, at + word.length, true);
+      }
+    }
+  }
+  if (!marked.contains(true)) return TextSpan(text: text);
+  final spans = <TextSpan>[];
+  var from = 0;
+  for (var i = 1; i <= text.length; i++) {
+    if (i < text.length && marked[i] == marked[from]) continue;
+    spans.add(
+      TextSpan(
+        text: text.substring(from, i),
+        style: marked[from] ? strong : null,
+      ),
+    );
+    from = i;
+  }
+  return TextSpan(children: spans);
+}
+
 /// Mono body line — primary typography primitive for panes and chrome.
 class TuiText extends StatelessWidget {
   const TuiText(

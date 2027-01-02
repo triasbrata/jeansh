@@ -116,6 +116,13 @@ class PictureDraft {
 
   void clear() => _pictures.clear();
 
+  /// Replaces the held pictures with [pictures] (e.g. when restoring a draft).
+  void restore(List<ChatPicture> pictures) {
+    _pictures
+      ..clear()
+      ..addAll(pictures);
+  }
+
   static ChatPicture _numbered(ChatPicture picture, int number) => ChatPicture(
     path: picture.path,
     bytes: picture.bytes,

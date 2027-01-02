@@ -876,13 +876,7 @@ class SqlWorkspaceState extends State<SqlWorkspace> {
 
   /// One condition: its tick, column, operator and value. Stacked in a
   /// phone's sheet, where a row of three would be too narrow.
-  Widget _condition(
-    int i,
-    _Cond c,
-    List<String> columns,
-    TextStyle mono,
-    bool stacked,
-  ) {
+  Widget _condition(int i, _Cond c, List<String> columns, bool stacked) {
     final tick = TuiCheckbox(
       value: c.on,
       onChanged: (on) => _upd(() => c.on = on ?? true),
@@ -904,30 +898,27 @@ class SqlWorkspaceState extends State<SqlWorkspace> {
       onChanged: (o) => _upd(() => c.op = o ?? SqlOp.eq),
     );
     final value = c.op.needsValue
-        ? TextField(
+        ? TuiField(
+            label: 'Value ${i + 1}',
             controller: c.value,
-            style: mono,
+            mono: true,
             autocorrect: false,
             enableSuggestions: false,
             onSubmitted: (_) => _applyFilter(),
-            decoration: InputDecoration(
-              labelText: 'Value ${i + 1}',
-              hintText: switch (c.op) {
-                SqlOp.inList || SqlOp.notInList => 'a, b, c',
-                SqlOp.between => 'low, high',
-                _ => null,
-              },
-              isDense: true,
-              border: const OutlineInputBorder(),
-            ),
+            hint: switch (c.op) {
+              SqlOp.inList || SqlOp.notInList => 'a, b, c',
+              SqlOp.between => 'low, high',
+              _ => null,
+            },
           )
         : const SizedBox();
-    final remove = IconButton(
+    final remove = TuiIconButton(
+      icon: '',
+      data: Icons.remove_circle_outline,
       tooltip: 'Remove condition ${i + 1}',
       onPressed: _conds.length == 1
           ? null
           : () => _upd(() => _conds.removeAt(i).dispose()),
-      icon: const Icon(Icons.remove_circle_outline),
     );
     if (stacked) {
       return Column(
@@ -973,7 +964,6 @@ class SqlWorkspaceState extends State<SqlWorkspace> {
             !(_result?.columns.contains(c.column) ?? false))
           c.column,
     ];
-    final mono = TextStyle(fontFamily: TermulFonts.mono, fontSize: 12);
     return Padding(
       padding: const EdgeInsets.fromLTRB(12, 0, 12, 8),
       child: Column(
@@ -993,12 +983,12 @@ class SqlWorkspaceState extends State<SqlWorkspace> {
             ),
           ),
           if (_raw)
-            ..._rawFilter(columns, mono)
+            ..._rawFilter(columns)
           else
             for (final (i, c) in _conds.indexed)
               Padding(
                 padding: const EdgeInsets.only(bottom: 6),
-                child: _condition(i, c, columns, mono, stacked),
+                child: _condition(i, c, columns, stacked),
               ),
           Row(
             crossAxisAlignment: CrossAxisAlignment.start,
@@ -1046,7 +1036,7 @@ class SqlWorkspaceState extends State<SqlWorkspace> {
 
   /// The Raw filter's box, and the columns and keywords that complete the
   /// word at the end of what is typed.
-  List<Widget> _rawFilter(List<String> columns, TextStyle mono) {
+  List<Widget> _rawFilter(List<String> columns) {
     final text = _rawText.text;
     final offset = _rawText.selection.isValid
         ? _rawText.selection.end.clamp(0, text.length)
@@ -1073,23 +1063,19 @@ class SqlWorkspaceState extends State<SqlWorkspace> {
     return [
       Padding(
         padding: const EdgeInsets.only(bottom: 6),
-        child: TextField(
+        child: TuiField(
           key: const ValueKey('raw-filter'),
+          label: 'WHERE',
           controller: _rawText,
           focusNode: _rawFocus,
-          style: mono,
+          mono: true,
           minLines: 2,
           maxLines: 5,
           autocorrect: false,
           enableSuggestions: false,
           onChanged: (_) => _upd(() {}),
-          decoration: const InputDecoration(
-            labelText: 'WHERE',
-            hintText: "age > 30 AND city = 'Oslo'",
-            helperText: 'One expression: no ";" and no comments.',
-            isDense: true,
-            border: OutlineInputBorder(),
-          ),
+          hint: "age > 30 AND city = 'Oslo'",
+          helper: 'One expression: no ";" and no comments.',
         ),
       ),
       if (hints.isNotEmpty)
@@ -1287,17 +1273,17 @@ class SqlWorkspaceState extends State<SqlWorkspace> {
                     overflow: TextOverflow.ellipsis,
                   ),
                 ),
-                IconButton(
+                TuiIconButton(
+                  icon: '',
+                  data: Icons.content_copy,
                   tooltip: 'Copy JSON',
-                  visualDensity: VisualDensity.compact,
                   onPressed: () => _copyRowJson(d),
-                  icon: const Text('⎘'),
                 ),
-                IconButton(
+                TuiIconButton(
+                  icon: '',
+                  data: Icons.close,
                   tooltip: 'Close detail',
-                  visualDensity: VisualDensity.compact,
                   onPressed: () => setState(() => _detail = false),
-                  icon: const Text('×'),
                 ),
               ],
             ),
@@ -1511,10 +1497,11 @@ class SqlWorkspaceState extends State<SqlWorkspace> {
                             ),
                           ),
                         ),
-                        IconButton(
+                        TuiIconButton(
+                          icon: '',
+                          data: Icons.close,
                           tooltip: 'Remove change ${i + 1}',
                           onPressed: () => setState(() => _ddl.removeAt(i)),
-                          icon: const Icon(Icons.close, size: 16),
                         ),
                       ],
                     ),
@@ -1884,39 +1871,31 @@ class SqlWorkspaceState extends State<SqlWorkspace> {
               child: GestureDetector(
                 onLongPressStart: (e) =>
                     unawaited(_rowMenu(d, e.globalPosition)),
-                child: InkWell(
+                child: TuiBlock(
                   key: ValueKey('row-card-$d'),
+                  edge: cells.isNew ? p.green : null,
                   onTap: () => setState(() {
                     _sel = d;
                     _detail = true;
                   }),
-                  child: Container(
-                    constraints: const BoxConstraints(minHeight: 48),
-                    padding: const EdgeInsets.all(12),
-                    decoration: BoxDecoration(
-                      border: Border.all(
-                        color: cells.isNew ? p.green : p.border,
-                      ),
-                    ),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(
-                          cells.cells.first.value ?? 'NULL',
-                          style: style.copyWith(
-                            fontSize: 14,
-                            color: cells.deleted ? p.dim : p.text,
-                          ),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        cells.cells.first.value ?? 'NULL',
+                        style: style.copyWith(
+                          fontSize: 14,
+                          color: cells.deleted ? p.dim : p.text,
                         ),
-                        for (final line in shown)
-                          Text(
-                            line,
-                            maxLines: 2,
-                            overflow: TextOverflow.ellipsis,
-                            style: style,
-                          ),
-                      ],
-                    ),
+                      ),
+                      for (final line in shown)
+                        Text(
+                          line,
+                          maxLines: 2,
+                          overflow: TextOverflow.ellipsis,
+                          style: style,
+                        ),
+                    ],
                   ),
                 ),
               ),
@@ -1987,8 +1966,6 @@ class SqlWorkspaceState extends State<SqlWorkspace> {
         : '${from + 1}–${from + rows} of '
               '${_total.rows == null ? '?' : '${_total.exact ? '' : '≈ '}${_total.rows}'}'
               ' rows · $_ms ms';
-    // A phone's targets keep their 48 dp.
-    final dense = MediaQuery.sizeOf(context).width >= _phone;
     return DecoratedBox(
       decoration: BoxDecoration(
         border: Border(top: BorderSide(color: p.border)),
@@ -2017,26 +1994,26 @@ class SqlWorkspaceState extends State<SqlWorkspace> {
                   value: _size,
                   onChanged: _running ? null : (s) => unawaited(_resize(s)),
                 ),
-                IconButton(
+                TuiIconButton(
+                  icon: '',
+                  data: Icons.chevron_left,
                   tooltip: 'Previous page',
-                  visualDensity: dense ? VisualDensity.compact : null,
                   onPressed: _running || _index == 0
                       ? null
                       : () => unawaited(_go(_index - 1)),
-                  icon: const Text('‹'),
                 ),
                 Text(
                   pageLabel(_index, _size, _total),
                   style: small,
                   key: const ValueKey('page-label'),
                 ),
-                IconButton(
+                TuiIconButton(
+                  icon: '',
+                  data: Icons.chevron_right,
                   tooltip: 'Next page',
-                  visualDensity: dense ? VisualDensity.compact : null,
                   onPressed: _running || !_hasMore
                       ? null
                       : () => unawaited(_go(_index + 1)),
-                  icon: const Text('›'),
                 ),
               ],
             ),

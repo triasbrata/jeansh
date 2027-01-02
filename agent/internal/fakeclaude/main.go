@@ -305,6 +305,9 @@ func main() {
 			ok(map[string]any{"mode": mode})
 			emit(map[string]any{"type": "system", "subtype": "status", "status": nil, "permissionMode": mode})
 		case "set_model":
+			if is("silent-model") {
+				return
+			}
 			// An unknown model is refused, as the CLI's own check does, and late:
 			// it asks the API first.
 			if c.Request.Model == "no-such-model" {
@@ -335,6 +338,9 @@ func main() {
 				// A claude that does not take rules this way.
 				if is("dierules") {
 					os.Exit(1)
+				}
+				if is("hangrules") {
+					return
 				}
 				if is("norules") {
 					emit(map[string]any{"type": "control_response", "response": map[string]any{

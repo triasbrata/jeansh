@@ -489,9 +489,9 @@ Future<bool?> askAgentInstall(
       '• Download: ${target.asset}, '
       '${size == null ? 'a few MB' : formatBytes(size)}, from '
       'github.com/triasbrata/sshbox/releases, checked against its SHA-256.\n'
-      '${windowsDir != null ? '• Where: $windowsDir, with its state, workspaces and a search index of your conversations beside it.\n' : '• Where: ~/.local/share/jeansh/ in your home folder, only you can run it. No sudo.\n• It stores agent state in ~/.local/state/jeansh/agents and workspaces in ~/.local/share/jeansh/workspaces. The first search makes an index of your conversations in ~/.local/state/jeansh/search. Pictures from conversations are kept in ~/.local/state/jeansh/pictures.\n'}'
+      '${windowsDir != null ? '• Where: $windowsDir, with its state, workspaces and search/history indexes of your conversations beside it.\n' : '• Where: ~/.local/share/jeansh/ in your home folder, only you can run it. No sudo.\n• It stores agent state, conversation indexes and pictures in ~/.local/state/jeansh/ (agents, search, index, pictures) and workspaces in ~/.local/share/jeansh/workspaces.\n'}'
       '• Newer versions install themselves later, with a notice.\n'
-      '${local ? '• To remove it, delete ${windowsDir != null ? 'that folder' : '~/.local/share/jeansh/, the search index in ~/.local/state/jeansh/search and the pictures in ~/.local/state/jeansh/pictures'}; nothing else is touched.' : '• You can remove it from this host\'s settings.'}',
+      '${local ? '• To remove it, delete ${windowsDir != null ? 'that folder' : '~/.local/share/jeansh/ and ~/.local/state/jeansh/ (agents, search, index, pictures)'}; nothing else is touched.' : '• You can remove it from this host\'s settings.'}',
       style: Theme.of(ctx).textTheme.bodyMedium,
     ),
     actions: [
@@ -525,26 +525,35 @@ Future<bool> removeAgentFromServer(
     builder: (ctx) => StatefulBuilder(
       builder: (ctx, set) => TuiDialog(
         title: 'Remove jeansh-agent?',
-        maxWidth: 440,
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Text(
-              'Agents running on ${session.host.displayName} are stopped, the '
-              'program and its state are deleted.',
-              style: Theme.of(ctx).textTheme.bodyMedium,
-            ),
-            const SizedBox(height: 12),
-            TuiCheckboxRow(
-              value: workspaces,
-              onChanged: (v) => set(() => workspaces = v ?? false),
-              child: Text(
-                'Also delete saved workspaces (~/.local/share/jeansh/workspaces)',
+        maxWidth: 480,
+        child: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                'Removed from ${session.host.displayName}:\n'
+                '• Running agents, background daemon and its launchd/systemd service unit\n'
+                '• Program and helpers in ~/.local/share/jeansh/ (jeansh-agent, claude-hooks.json, claude-shell.sh, db/bridges)\n'
+                '• State, search & history indexes, caches, daemon and provider files in ~/.local/state/jeansh/ (agents, search, index, locks, pictures, signin, daemon.*, providers*)\n'
+                '• jeansh-agent hooks in ~/.claude/settings.json\n\n'
+                'Kept:\n'
+                '• Saved workspaces, prefs, closed tabs and DB grants in ~/.local/share/jeansh/ (workspaces, prefs.json, closed.json, db) — so re-installing restores them unless checked below\n'
+                '• Host settings and saved sign-in in ~/.config/jeansh/ (agent.json, claude.env) — so re-installing keeps your host config\n'
+                '• Claude Code\'s own files (~/.claude/) and your project folders — never touched',
                 style: Theme.of(ctx).textTheme.bodyMedium,
               ),
-            ),
-          ],
+              const SizedBox(height: 12),
+              TuiCheckboxRow(
+                value: workspaces,
+                onChanged: (v) => set(() => workspaces = v ?? false),
+                child: Text(
+                  'Also delete saved workspaces, prefs, closed tabs and DB grants (~/.local/share/jeansh/)',
+                  style: Theme.of(ctx).textTheme.bodyMedium,
+                ),
+              ),
+            ],
+          ),
         ),
         actions: [
           TuiButton(

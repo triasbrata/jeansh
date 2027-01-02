@@ -723,11 +723,16 @@ class AgentInstaller {
   Future<String?> installedVersion() async =>
       parseAgentVersion(await remote.exec(agentVersionCommand));
 
-  /// Stops every agent running there, deletes the binary and its state, and
-  /// with [deleteWorkspaces] the saved workspaces too.
+  /// Stops every agent running there (and the persistent daemon), uninstalls
+  /// jeansh-agent's Claude hooks, removes the OS service unit, deletes the
+  /// binary and its state/indexes, and with [deleteWorkspaces] the saved
+  /// workspaces, prefs, closed-tab list and DB grants too.
+  ///
+  /// Symlinks are never followed, and foreign files or folders that are not
+  /// ours are left alone.
   Future<void> remove({required bool deleteWorkspaces}) async {
     final list = await remote.exec(
-      r'''sh -c '"$HOME/.local/share/jeansh/jeansh-agent" list 2>/dev/null || true' ''',
+      r'''sh -c 'if [ ! -L "$HOME/.local" ] && [ ! -L "$HOME/.local/share" ] && [ ! -L "$HOME/.local/share/jeansh" ] && [ ! -L "$HOME/.local/share/jeansh/jeansh-agent" ] && [ -x "$HOME/.local/share/jeansh/jeansh-agent" ]; then "$HOME/.local/share/jeansh/jeansh-agent" list 2>/dev/null || true; fi' ''',
     );
     final id = RegExp(r'^[a-z0-9-]{1,64}$');
     for (final line in list.split('\n')) {
@@ -741,7 +746,7 @@ class AgentInstaller {
           final ws = '${a['ws']}', tab = '${a['tab']}';
           if (!id.hasMatch(ws) || !id.hasMatch(tab)) continue;
           await remote.exec(
-            '''sh -c '"\$HOME/.local/share/jeansh/jeansh-agent" stop --ws $ws --tab $tab >/dev/null 2>&1 || true' ''',
+            '''sh -c 'if [ ! -L "\$HOME/.local" ] && [ ! -L "\$HOME/.local/share" ] && [ ! -L "\$HOME/.local/share/jeansh" ] && [ ! -L "\$HOME/.local/share/jeansh/jeansh-agent" ] && [ -x "\$HOME/.local/share/jeansh/jeansh-agent" ]; then "\$HOME/.local/share/jeansh/jeansh-agent" stop --ws $ws --tab $tab >/dev/null 2>&1 || true; fi' ''',
           );
         }
       } catch (_) {}
@@ -757,12 +762,125 @@ class AgentInstaller {
   }
 
   static String _removeScript(bool workspaces) =>
-      '''
-d="\$HOME/.local/share/jeansh"
-rm -f "\$d/jeansh-agent" "\$d"/jeansh-agent.*
-rm -rf "\$HOME/.local/state/jeansh/agents" "\$HOME/.local/state/jeansh/search" "\$HOME/.local/state/jeansh/pictures"
-${workspaces ? 'rm -rf "\$d/workspaces"' : ''}
-rmdir "\$d" 2>/dev/null
+      r'''
+rm_file() {
+  [ ! -L "$1" ] && [ -e "$1" ] && [ ! -d "$1" ] && rm -f -- "$1"
+}
+rm_glob() {
+  for _p in "$@"; do
+    rm_file "$_p"
+  done
+}
+d="$HOME/.local/share/jeansh"
+s="$HOME/.local/state/jeansh"
+if [ ! -L "$HOME/.local" ] && [ ! -L "$HOME/.local/share" ] && [ ! -L "$d" ] && [ -d "$d" ]; then
+  b="$d/jeansh-agent"
+  if [ ! -L "$b" ] && [ -x "$b" ]; then
+    "$b" daemon stop >/dev/null 2>&1 || true
+    "$b" hook uninstall >/dev/null 2>&1 || true
+  fi
+fi
+if [ ! -L "$HOME/Library" ] && [ ! -L "$HOME/Library/LaunchAgents" ]; then
+  plist="$HOME/Library/LaunchAgents/dev.triasbrata.wren-agent.plist"
+  if [ ! -L "$plist" ] && [ -f "$plist" ]; then
+    if command -v launchctl >/dev/null 2>&1; then
+      launchctl bootout "gui/$(id -u)/dev.triasbrata.wren-agent" >/dev/null 2>&1 || true
+    fi
+    rm -f -- "$plist"
+  fi
+fi
+if [ ! -L "$HOME/.config" ] && [ ! -L "$HOME/.config/systemd" ] && [ ! -L "$HOME/.config/systemd/user" ]; then
+  unit="$HOME/.config/systemd/user/wren-agent.service"
+  if [ ! -L "$unit" ] && [ -f "$unit" ]; then
+    if command -v systemctl >/dev/null 2>&1; then
+      systemctl --user disable --now wren-agent.service >/dev/null 2>&1 || true
+    fi
+    rm -f -- "$unit"
+    if command -v systemctl >/dev/null 2>&1; then
+      systemctl --user daemon-reload >/dev/null 2>&1 || true
+    fi
+  fi
+fi
+if [ ! -L "$HOME/.local" ] && [ ! -L "$HOME/.local/state" ] && [ ! -L "$s" ] && [ -d "$s" ]; then
+  if [ ! -L "$s/agents" ] && [ -d "$s/agents" ]; then
+    for _ws in "$s/agents"/*; do
+      if [ ! -L "$_ws" ] && [ -d "$_ws" ]; then
+        for _tab in "$_ws"/*; do
+          if [ ! -L "$_tab" ] && [ -d "$_tab" ]; then
+            _ours=0
+            for _m in meta.json sock pid ready ledger.jsonl startup.err mcp.json settings.json outbox.json jobs claude-info.json acp-info.json rules.json limit.json restore.json sched.json wakeup idle; do
+              if [ -e "$_tab/$_m" ] || [ -L "$_tab/$_m" ]; then
+                _ours=1
+                break
+              fi
+            done
+            if [ "$_ours" -eq 1 ]; then
+              rm -rf -- "$_tab"
+            else
+              rmdir -- "$_tab" 2>/dev/null || true
+            fi
+          fi
+        done
+        rmdir -- "$_ws" 2>/dev/null || true
+      fi
+    done
+    rmdir -- "$s/agents" 2>/dev/null || true
+  fi
+  if [ ! -L "$s/search" ] && [ -d "$s/search" ]; then
+    rm_glob "$s/search/words.db" "$s/search/words.db-wal" "$s/search/words.db-shm" "$s/search/words.db-journal" "$s/search/lock"
+    rmdir -- "$s/search" 2>/dev/null || true
+  fi
+  if [ ! -L "$s/index" ] && [ -d "$s/index" ]; then
+    rm_glob "$s/index"/*.idx "$s/index"/*.idx.tmp-* "$s/index"/*.lock
+    rmdir -- "$s/index" 2>/dev/null || true
+  fi
+  if [ ! -L "$s/locks" ] && [ -d "$s/locks" ]; then
+    rm_glob "$s/locks"/settings-*
+    rmdir -- "$s/locks" 2>/dev/null || true
+  fi
+  if [ ! -L "$s/pictures" ] && [ -d "$s/pictures" ]; then
+    for _pic in "$s/pictures"/*; do
+      _base="${_pic##*/}"
+      case "$_base" in
+        *.tmp-*) rm_file "$_pic" ;;
+        *)
+          if [ "${#_base}" -eq 64 ] && [ -z "$(printf '%s' "$_base" | tr -d '0-9a-f')" ]; then
+            rm_file "$_pic"
+          fi
+          ;;
+      esac
+    done
+    rmdir -- "$s/pictures" 2>/dev/null || true
+  fi
+  rm_glob "$s/signin" "$s"/signin.tmp-* "$s/daemon.sock" "$s/daemon.lock" "$s/daemon.pid" "$s"/daemon.pid.tmp-* "$s/daemon_tabs.json" "$s"/daemon_tabs.json.tmp-* "$s/providers.json" "$s"/providers.json.tmp-* "$s/provider_secrets.json" "$s"/provider_secrets.json.tmp-* "$s/providers.lock"
+  rmdir -- "$s" 2>/dev/null || true
+fi
+if [ ! -L "$HOME/.local" ] && [ ! -L "$HOME/.local/share" ] && [ ! -L "$d" ] && [ -d "$d" ]; then
+  rm_glob "$d/jeansh-agent" "$d"/jeansh-agent.* "$d/claude-hooks.json" "$d"/claude-hooks.json.tmp-* "$d/claude-shell.sh" "$d"/claude-shell.sh.tmp-*
+  if [ ! -L "$d/db" ] && [ -d "$d/db" ]; then
+    if [ ! -L "$d/db/bridges" ] && [ -d "$d/db/bridges" ]; then
+      for _sock in "$d/db/bridges"/*; do
+        [ ! -L "$_sock" ] && [ -S "$_sock" ] && rm -f -- "$_sock"
+      done
+      rmdir -- "$d/db/bridges" 2>/dev/null || true
+    fi
+    rmdir -- "$d/db" 2>/dev/null || true
+  fi
+''' +
+      (workspaces
+          ? r'''  if [ ! -L "$d/workspaces" ] && [ -d "$d/workspaces" ]; then
+    rm_glob "$d/workspaces"/*.json "$d/workspaces"/*.json.tmp-* "$d/workspaces/.lock"
+    rmdir -- "$d/workspaces" 2>/dev/null || true
+  fi
+  rm_glob "$d/prefs.json" "$d"/prefs.json.tmp-* "$d/closed.json" "$d"/closed.json.tmp-*
+  if [ ! -L "$d/db" ] && [ -d "$d/db" ]; then
+    rm_glob "$d/db"/*.json "$d/db"/*.json.tmp-* "$d/db/.lock"
+    rmdir -- "$d/db" 2>/dev/null || true
+  fi
+'''
+          : '') +
+      r'''  rmdir -- "$d" 2>/dev/null || true
+fi
 echo removed
 ''';
 }

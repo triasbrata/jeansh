@@ -13,7 +13,10 @@ import 'package:flutter/rendering.dart' show ScrollDirection, SelectedContent;
 import 'package:flutter/services.dart';
 import 'package:flutter_markdown_plus/flutter_markdown_plus.dart';
 
+import '../agent/agent_draft_store.dart';
+import '../agent/agent_history.dart';
 import '../agent/sub_message.dart';
+import 'agent/agent_bus_controls.dart';
 import '../screen_poll.dart';
 import '../security/app_lock.dart';
 import '../windows/windows.dart' show WindowKey;
@@ -83,6 +86,12 @@ class ChatPage extends StatefulWidget {
   /// whether a tab is wanted at all.
   final void Function(Uri url)? onOpenWeb;
 
+  /// From this page width the sessions stay in view beside the conversation, as
+  /// a sidebar; below it they slide in over it, as the files drawer does beside
+  /// a terminal. v1 asked for an 840 window; in the v2 card the same window,
+  /// with the sidebar collapsed, leaves the page a little more than this.
+  static const wideFrom = 760.0;
+
   @override
   State<ChatPage> createState() => _ChatPageState();
 }
@@ -100,6 +109,13 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
   /// The pictures the message being written carries: a card each above the
   /// box, and an `[Image #N]` each in its text.
   final _draft = PictureDraft();
+  AgentDraftStore? _ownDrafts;
+  AgentDraftStore? _boundDrafts;
+  AgentDraftStore get _drafts => _boundDrafts ??=
+      AgentDraftScope.maybeOf(context) ?? (_ownDrafts ??= AgentDraftStore());
+  bool _restoringDraft = false;
+  ChatDraftKey get _chatDraftKey =>
+      (hostId: widget.session.host.id, sessionId: '');
 
   /// The pastes and attachments a send waits for, and why those that failed
   /// under a waiting send did: a card each until removed.
@@ -411,6 +427,10 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
     // What the outbox sends again by itself puts its pictures on the host
     // the way a message sent from the box does.
     _chat.defaultUpload = widget.session.canUploadFiles ? _upload : null;
+    _input.addListener(_saveChatDraft);
+    _boundDrafts =
+        AgentDraftScope.maybeOf(context) ?? (_ownDrafts ??= AgentDraftStore());
+    _restoreChatDraft();
     _onChanged();
     unawaited(_loadFolder());
     // A new chat shows what an earlier run left unsent for it; a picked
@@ -518,6 +538,43 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
     }
   }
 
+  void _saveChatDraft() {
+    if (_restoringDraft) return;
+    _drafts.setChat(
+      _chatDraftKey,
+      SavedChatDraft(
+        text: _input.text,
+        selection: _input.selection,
+        pictures: _draft.pictures,
+      ),
+    );
+  }
+
+  void _restoreChatDraft() {
+    final saved = _drafts.getChat(_chatDraftKey);
+    if (saved == null) return;
+    _restoringDraft = true;
+    try {
+      _draft.restore(saved.pictures);
+      final len = saved.text.length;
+      final sel = saved.selection.isValid
+          ? TextSelection(
+              baseOffset: saved.selection.baseOffset.clamp(0, len),
+              extentOffset: saved.selection.extentOffset.clamp(0, len),
+            )
+          : TextSelection.collapsed(offset: len);
+      _input.value = TextEditingValue(text: saved.text, selection: sel);
+    } finally {
+      _restoringDraft = false;
+    }
+  }
+
+  bool _savedPictureIn(Directory dir) {
+    final saved = _boundDrafts?.getChat(_chatDraftKey);
+    if (saved == null) return false;
+    return saved.pictures.any((p) => p.path?.startsWith(dir.path) ?? false);
+  }
+
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
@@ -530,17 +587,22 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
     HardwareKeyboard.instance.removeHandler(_onHardwareKey);
     widget.session.removeListener(_onChanged);
     _chat.removeListener(_onChanged);
+    _input.removeListener(_saveChatDraft);
     _listing.dispose();
     _stale.dispose();
     _input.dispose();
     _inputFocus.dispose();
     _menuOpen.dispose();
     _scroll.dispose();
-    try {
-      _picturesDir?.deleteSync(recursive: true);
-    } on FileSystemException {
-      // Already gone.
+    final dir = _picturesDir;
+    if (dir != null && !_savedPictureIn(dir)) {
+      try {
+        dir.deleteSync(recursive: true);
+      } on FileSystemException {
+        // Already gone.
+      }
     }
+    _ownDrafts?.clear();
     super.dispose();
   }
 
@@ -595,6 +657,7 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
         _chat.nextPicture,
       );
     });
+    _saveChatDraft();
   }
 
   /// The box's selection menu, its Paste taking a picture first — the only
@@ -1493,12 +1556,6 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
 
   final _scaffoldKey = GlobalKey<ScaffoldState>();
 
-  /// From this page width the sessions stay in view beside the conversation, as
-  /// a sidebar; below it they slide in over it, as the files drawer does beside
-  /// a terminal. v1 asked for an 840 window; in the v2 card the same window,
-  /// with the sidebar collapsed, leaves the page a little more than this.
-  static const _wideFrom = 760.0;
-
   /// Whether the sidebar is showing on a wide screen. It starts showing —
   /// that is where the sessions were asked to be — and the button beside the
   /// box hides it for more room to read.
@@ -1615,6 +1672,7 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
     );
     _draft.clear();
     _input.clear();
+    _drafts.removeChat(_chatDraftKey);
     // Sent from the box, or from a click on Send that took the focus off it
     // on a desktop: either way the next message goes into the box. On a
     // touch screen a box that was not being typed in stays as it was, so a
@@ -1670,7 +1728,7 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
 
   Widget _buildSession(BuildContext context) => LayoutBuilder(
     builder: (context, box) {
-      final wide = box.maxWidth >= _wideFrom;
+      final wide = box.maxWidth >= ChatPage.wideFrom;
       _sidebarWide = wide;
       final sidebar = wide && _sidebarOpen;
       // Chat at the content size, its sessions, messages, tool rows, code
@@ -2027,13 +2085,16 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
         for (final picture in _draft.pictures)
           _PictureCard(
             picture: picture,
-            onRemove: () => setState(() {
-              _input.value = _draft.remove(
-                _input.value,
-                picture,
-                _chat.nextPicture,
-              );
-            }),
+            onRemove: () {
+              setState(() {
+                _input.value = _draft.remove(
+                  _input.value,
+                  picture,
+                  _chat.nextPicture,
+                );
+              });
+              _saveChatDraft();
+            },
           ),
         for (final (i, why) in _failedAttach.indexed)
           _FailedCard(
@@ -2215,13 +2276,16 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
                             : 'Connect this session first',
                       ),
                       // A token deleted takes its card with it.
-                      onChanged: (_) => setState(() {
-                        final synced = _draft.sync(
-                          _input.value,
-                          _chat.nextPicture,
-                        );
-                        if (synced != _input.value) _input.value = synced;
-                      }),
+                      onChanged: (_) {
+                        setState(() {
+                          final synced = _draft.sync(
+                            _input.value,
+                            _chat.nextPicture,
+                          );
+                          if (synced != _input.value) _input.value = synced;
+                        });
+                        _saveChatDraft();
+                      },
                     ),
                   ),
                 ),
@@ -2289,6 +2353,7 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
                                 mode: chat.permission,
                                 enabled: chat.canPickPermission,
                                 disabledHint: ClaudeChat.permissionReadOnlyHint,
+                                fromLeft: false,
                                 onPick: (mode) => unawaited(_pickMode(mode)),
                               ),
                             ),
@@ -2707,6 +2772,8 @@ Widget _drawEntry(
     permission == null ? const SizedBox.shrink() : permission(p),
   // Agent mode's alone.
   ChatDbRequest() => const SizedBox.shrink(),
+  final ChatBusMessage m => AgentBusMessageCard(message: m),
+  final ChatBusAsk a => AgentBusAskCard(ask: a),
 };
 
 Widget _subRow(ChatSaid said, Widget? footer) {
@@ -2719,6 +2786,46 @@ Widget _subRow(ChatSaid said, Widget? footer) {
   );
 }
 
+/// Whether [entries] at [index] is the first reply text block of its turn,
+/// so the agent's header is drawn above it once and not repeated above later
+/// blocks of the same turn.
+bool replyStartsTurn(List<ChatEntry> entries, int index) {
+  if (index < 0 || index >= entries.length) return false;
+  final current = entries[index];
+  if (current is! ChatSaid || current.mine) return false;
+  for (var i = index - 1; i >= 0; i--) {
+    final prev = entries[i];
+    switch (prev) {
+      case ChatSaid(mine: false):
+        return false;
+      case ChatSaid(mine: true):
+      case ChatCommand():
+      case ChatAsked():
+      case ChatCompacted():
+      case ChatHole():
+        return true;
+      case ChatNotice(:final backendSwitch, :final reload, :final text)
+          when backendSwitch ||
+              reload ||
+              text == 'Interrupted' ||
+              text == 'Scheduled wakeup' ||
+              text == 'Limit reset, continued automatically' ||
+              text == 'Continued after the limit':
+        return true;
+      case ChatNotice():
+      case ChatToolRun():
+      case ChatRestore():
+      case ChatQuestion():
+      case ChatPermissionRequest():
+      case ChatDbRequest():
+      case ChatBusMessage():
+      case ChatBusAsk():
+        continue;
+    }
+  }
+  return true;
+}
+
 /// One entry of an Agent mode tab's conversation, drawn with the very widgets
 /// Chat mode uses: Markdown with tables and code blocks, tool rows with their
 /// input as a tree, notices. [question] and [permission] draw the two entries
@@ -2727,6 +2834,7 @@ Widget _subRow(ChatSaid said, Widget? footer) {
 Widget drawAgentEntry(
   ChatEntry entry, {
   required void Function(String text, String? href, String title) onTapLink,
+  String? agent,
   Widget Function(ChatQuestion question)? question,
   Widget Function(ChatPermissionRequest request)? permission,
   Widget? Function(ChatToolRun run)? refused,
@@ -2735,6 +2843,8 @@ Widget drawAgentEntry(
   Widget? footer,
   Widget? Function(ChatToolRun run)? ended,
   Widget Function(ChatDbRequest request)? database,
+  Widget Function(ChatBusMessage message)? busMessage,
+  Widget Function(ChatBusAsk ask)? busAsk,
   void Function(String selected, double near)? onQuote,
 }) => switch (entry) {
   ChatSaid(mine: true) when parseSubMessage(entry.text) != null => _subRow(
@@ -2753,6 +2863,7 @@ Widget drawAgentEntry(
     text: text,
     onTapLink: onTapLink,
     onQuote: onQuote,
+    agent: agent,
   ),
   final ChatToolRun run =>
     (run.denied ? refused?.call(run) : null) ??
@@ -2771,6 +2882,9 @@ Widget drawAgentEntry(
     permission == null ? const SizedBox.shrink() : permission(p),
   final ChatDbRequest d =>
     database == null ? const SizedBox.shrink() : database(d),
+  final ChatBusMessage m =>
+    busMessage == null ? AgentBusMessageCard(message: m) : busMessage(m),
+  final ChatBusAsk a => busAsk == null ? AgentBusAskCard(ask: a) : busAsk(a),
 };
 
 /// One level of sub-agent views over a chat: the view's own chat, and what the
@@ -3198,13 +3312,21 @@ final chatMarkdownBuilders = <String, MarkdownElementBuilder>{
 
 /// What Claude said, as Markdown: it writes lists, headings and code.
 class _Answer extends StatelessWidget {
-  const _Answer({required this.text, required this.onTapLink, this.onQuote});
+  const _Answer({
+    required this.text,
+    required this.onTapLink,
+    this.onQuote,
+    this.agent,
+  });
 
   final String text;
   final MarkdownTapLinkCallback onTapLink;
 
   /// Set where a selection in the answer can be quoted: see [QuoteTarget].
   final void Function(String selected, double near)? onQuote;
+
+  /// Agent's name shown above the reply; null hides the header.
+  final String? agent;
 
   // termul's answer, holding the Markdown renderer the preview uses. It is
   // already a SelectionArea: a second one inside it takes the press, and so
@@ -3214,6 +3336,7 @@ class _Answer extends StatelessWidget {
   Widget build(BuildContext context) {
     final markdown = _ChatMarkdown(text: text, onTapLink: onTapLink);
     return TuiChatAnswer(
+      agent: agent,
       child: onQuote == null
           ? markdown
           : QuoteTarget(onQuote: onQuote!, child: markdown),
@@ -3279,7 +3402,8 @@ List<_Piece> _pieces(String text) {
 }
 
 /// Copies the pieces as the text they were cut from.
-class _PiecesDelegate extends StaticSelectionContainerDelegate {
+class _PiecesDelegate extends StaticSelectionContainerDelegate
+    with BackwardsSelectionRects {
   List<_Piece> pieces = const [];
 
   @override
@@ -4187,6 +4311,33 @@ class _NoticeState extends State<_Notice> {
           ? theme.colorScheme.error
           : theme.colorScheme.onSurfaceVariant,
     );
+    if (notice.backendSwitch) {
+      return Padding(
+        key: const ValueKey('backend-switch-divider'),
+        padding: const EdgeInsets.symmetric(vertical: 10, horizontal: 8),
+        child: Row(
+          children: [
+            const Expanded(child: TuiDivider()),
+            const SizedBox(width: 10),
+            Icon(
+              Icons.swap_horiz,
+              size: 14,
+              color: theme.colorScheme.onSurfaceVariant,
+            ),
+            const SizedBox(width: 6),
+            Flexible(
+              child: SelectableText(
+                notice.text,
+                textAlign: TextAlign.center,
+                style: style,
+              ),
+            ),
+            const SizedBox(width: 10),
+            const Expanded(child: TuiDivider()),
+          ],
+        ),
+      );
+    }
     return Padding(
       padding: const EdgeInsets.symmetric(vertical: 8, horizontal: 8),
       child: Column(

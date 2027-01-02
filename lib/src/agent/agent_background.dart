@@ -1,6 +1,7 @@
 import 'dart:convert';
 
 import '../chat/claude_chat.dart';
+import '../db/ai/db_result.dart';
 
 /// Background work in an Agent mode conversation: shells started with
 /// `run_in_background`, monitors, and sub-agents. Everything here is read
@@ -257,9 +258,9 @@ List<String> toolResultPictures(Object? content) => [
           '',
 ];
 
-/// The text of a tool result's content, which is a string or a list of
-/// blocks, cut at 4000 characters.
-String toolResultText(Object? content) {
+/// The full text of a tool result's content, which is a string or a list of
+/// blocks, with control characters stripped.
+String toolResultRawText(Object? content) {
   final text = switch (content) {
     String s => s,
     List l => [
@@ -269,9 +270,17 @@ String toolResultText(Object? content) {
     ].join('\n'),
     _ => '',
   };
-  final clean = stripControls(text);
-  return clean.length > 4000 ? '${clean.substring(0, 4000)}…' : clean;
+  return stripControls(text);
 }
+
+/// Truncates [text] at 4000 characters for display in a tool row.
+String truncateToolResult(String text) =>
+    text.length > 4000 ? '${text.substring(0, 4000)}…' : text;
+
+/// The text of a tool result's content, which is a string or a list of
+/// blocks, cut at 4000 characters.
+String toolResultText(Object? content) =>
+    truncateToolResult(toolResultRawText(content));
 
 /// What the background holds, rebuilt from events alone: a device that
 /// attaches late, or again, reaches the same state by reading the same events
@@ -545,7 +554,7 @@ class SubAgentRun {
   final Map<String, ChatToolRun> tools = {};
 
   String get type {
-    final t = call?.input['subagent_type'];
+    final t = call?.input['subagent_type'] ?? call?.input['TypeName'];
     if (t is String && t.trim().isNotEmpty) return BackgroundTask.text(t, 60);
     final fromTask = task?.subagentType;
     return fromTask != null && fromTask.isNotEmpty ? fromTask : 'agent';
@@ -554,7 +563,7 @@ class SubAgentRun {
   /// What it was asked to do, not what it does now
   /// ([BackgroundTask.description]).
   String get description {
-    final d = call?.input['description'];
+    final d = call?.input['description'] ?? call?.input['Role'];
     if (d is String && d.trim().isNotEmpty) return BackgroundTask.text(d, 200);
     return task?.name ?? '';
   }
@@ -629,9 +638,13 @@ class SubAgentRun {
         final id = block['tool_use_id'];
         final run = id is String ? tools[id] : null;
         if (run == null) continue;
-        run.result = toolResultText(block['content']);
-        run.pictures = toolResultPictures(block['content']);
-        run.failed = block['is_error'] == true;
+        final raw = toolResultRawText(block['content']);
+        final failed = block['is_error'] == true;
+        run
+          ..result = truncateToolResult(raw)
+          ..pictures = toolResultPictures(block['content'])
+          ..failed = failed
+          ..dbResult = parseDbToolResult(run.name, raw, failed: failed);
         changed = true;
       }
       return changed;

@@ -15,7 +15,7 @@ import '../../agent/agent_files.dart'
 import '../../chat/claude_chat.dart' show ChatToolRun;
 import '../../files/file_browser.dart';
 import '../file_editor_page.dart'
-    show isImageFile, pictureByteLimit, pictureMaxPixels, pictureSize;
+    show isImageFile, pictureMaxPixels, pictureSize;
 import '../termul/tui_button.dart';
 import '../termul/tui_text.dart';
 import '../termul/tui_thumbnail.dart';

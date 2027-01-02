@@ -15,6 +15,7 @@ import 'package:sshbox/src/db/ai/ade_databases.dart';
 import 'package:sshbox/src/db/ai/db_ai_policy.dart';
 import 'package:sshbox/src/db/ai/db_bridge.dart';
 import 'package:sshbox/src/db/ai/db_identity.dart';
+import 'package:sshbox/src/db/ai/db_result.dart';
 import 'package:sshbox/src/db/db_session.dart';
 import 'package:sshbox/src/db/wire.dart' show DbException;
 import 'package:sshbox/src/db/safety/safety_gate.dart';
@@ -23,10 +24,18 @@ import 'package:sshbox/src/models/host_profile.dart';
 import 'package:sshbox/src/session/terminal_session.dart';
 import 'package:sshbox/src/ui/agent/ade_db_card.dart';
 import 'package:sshbox/src/ui/agent/db_access_cards.dart';
+import 'package:sshbox/src/ui/agent/db_add_connection.dart';
 import 'package:sshbox/src/ui/agent/db_result_cards.dart';
 import 'package:sshbox/src/ui/agent/permission_card.dart' show AskGate;
 import 'package:sshbox/src/ui/toast.dart' show shownToasts;
-import 'package:sshbox/src/ui/tui.dart' show jeanshTheme;
+import 'package:sshbox/src/ui/tui.dart'
+    show
+        TuiDialog,
+        TuiDropdown,
+        TuiField,
+        TuiIconButton,
+        TuiSpinner,
+        jeanshTheme;
 
 import 'support/dialog_frame.dart';
 
@@ -707,7 +716,10 @@ void main() {
       await tester.pumpAndSettle();
     }
 
-    Finder field(String label) => find.byKey(ValueKey('db-add-$label'));
+    Finder field(String label) => find.descendant(
+      of: find.byKey(ValueKey('db-add-$label')),
+      matching: find.byType(TextField),
+    );
     Future<void> open() async {
       await tester.tap(find.bySemanticsLabel('Set up now'));
       await tester.pumpAndSettle();
@@ -736,18 +748,40 @@ void main() {
     expect(sent(), isNot(contains('ready')));
 
     await open();
+    expect(find.byType(TuiDialog), findsOneWidget);
+    expect(
+      find.descendant(
+        of: find.byType(TuiDialog),
+        matching: find.byType(TuiIconButton),
+      ),
+      findsOneWidget,
+    );
     for (final e in {
       'Type': 'PostgreSQL',
       'Host': 'localhost',
       'Port': '5432',
       'Database': 'shop',
     }.entries) {
+      expect(find.byKey(ValueKey('db-add-${e.key}')), findsOneWidget);
+      final tuiField = tester.widget<TuiField>(
+        find.byKey(ValueKey('db-add-${e.key}')),
+      );
+      expect(tuiField.readOnly, true, reason: e.key);
       final box = tester.widget<TextField>(field(e.key));
       expect(box.controller!.text, e.value, reason: e.key);
       expect(box.readOnly, true, reason: e.key);
     }
     expect(field('User'), findsNothing);
     expect(find.text('Through'), findsNothing);
+    final passwordField = tester.widget<TuiField>(
+      find.byKey(const ValueKey('db-add-Password')),
+    );
+    expect(passwordField.obscure, true);
+    final passwordBox = tester.widget<TextField>(field('Password'));
+    expect(passwordBox.obscureText, true);
+    expect(passwordBox.autocorrect, false);
+    expect(passwordBox.enableSuggestions, false);
+    expect(passwordBox.enableIMEPersonalizedLearning, false);
     expect(
       find.text('Only the password is missing. It stays on this device.'),
       findsOneWidget,
@@ -787,6 +821,7 @@ void main() {
     await tester.pumpAndSettle();
     await show('x', pin: 'SHA256:new');
     await open();
+    expect(find.byType(TuiDropdown<String>), findsOneWidget);
     await tester.tap(find.byKey(const ValueKey('db-add-through')));
     await tester.pumpAndSettle();
     await tester.tap(find.text('fresh').last);
@@ -1046,6 +1081,128 @@ void main() {
     await tester.pumpWidget(const SizedBox());
   });
 
+  testWidgets('database access shows TuiSpinner while waiting for grants', (
+    tester,
+  ) async {
+    final pending = Completer<String>();
+    final hub = AdeDatabases(
+      host: _box,
+      open: (_) => throw UnimplementedError(),
+      cli: AgentCli((_) => pending.future),
+      secrets: InMemorySecretStore(),
+      label: 'mac',
+      connected: () => false,
+      dial: (_) => throw UnimplementedError(),
+      confirm: (_, _) async => false,
+    );
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Builder(
+          builder: (context) => Scaffold(
+            body: TextButton(
+              onPressed: () => showDbAccess(
+                context,
+                hub,
+                const Workspace(id: 'w', name: 'edot', projects: []),
+              ),
+              child: const Text('open'),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.tap(find.text('open'));
+    await tester.pump();
+    await tester.pump();
+    expect(find.byType(TuiDialog), findsOneWidget);
+    expect(find.byType(TuiIconButton), findsOneWidget);
+    expect(find.byType(TuiSpinner), findsOneWidget);
+    pending.complete('{"path":"p","workspace":[],"agents":{}}');
+    await tester.pumpAndSettle();
+    expect(find.byType(TuiSpinner), findsNothing);
+    expect(find.text('WHOLE WORKSPACE'), findsOneWidget);
+    await tester.tap(find.byTooltip('Close'));
+    await tester.pumpAndSettle();
+    hub.dispose();
+  });
+
+  testWidgets('DbAddConnection: long through list filters in TuiDropdown and '
+      'password stays obscured', (tester) async {
+    final hosts = [
+      for (var i = 0; i < 10; i++)
+        HostProfile(
+          id: 'h$i',
+          label: 'jump-$i',
+          host: '10.0.0.$i',
+          username: 'me',
+        ),
+    ];
+    DbAdded? added;
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Builder(
+          builder: (context) => Scaffold(
+            body: TextButton(
+              onPressed: () async {
+                added = await showDialog<DbAdded>(
+                  context: context,
+                  builder: (_) => DbAddConnection(
+                    grant: const DbGrant(
+                      fp: 'f',
+                      name: 'orders',
+                      engine: 'PostgreSQL',
+                      env: DbEnvironment.development,
+                      host: 'db',
+                      port: 5432,
+                      database: 'shop',
+                      user: 'app',
+                    ),
+                    kind: 'PostgreSQL',
+                    host: 'dev-box',
+                    phone: false,
+                    through: hosts,
+                    initialThrough: 'h0',
+                  ),
+                );
+              },
+              child: const Text('open'),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.tap(find.text('open'));
+    await tester.pumpAndSettle();
+
+    expect(find.byType(TuiDialog), findsOneWidget);
+    expect(find.byType(TuiField), findsNWidgets(6));
+    expect(find.byType(TuiDropdown<String>), findsOneWidget);
+
+    await tester.tap(find.byKey(const ValueKey('db-add-through')));
+    await tester.pumpAndSettle();
+    await tester.enterText(
+      find.descendant(
+        of: find.byType(CustomSingleChildLayout),
+        matching: find.byType(TextField),
+      ),
+      'jump-9',
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('jump-9').last);
+    await tester.pumpAndSettle();
+
+    await tester.enterText(
+      find.descendant(
+        of: find.byKey(const ValueKey('db-add-Password')),
+        matching: find.byType(TextField),
+      ),
+      's3cr3t',
+    );
+    await tester.tap(find.bySemanticsLabel('Save & allow'));
+    await tester.pumpAndSettle();
+    expect(added, (password: 's3cr3t', through: 'h9'));
+  });
+
   testWidgets('a result under its tool row: the panel on a desktop, the card '
       'and its sheet on a phone', (tester) async {
     final rig = _Rig();
@@ -1124,6 +1281,295 @@ void main() {
       await show(other);
       expect(find.text('row'), findsOneWidget, reason: other.id);
     }
+    rig.hub.dispose();
+  });
+
+  testWidgets('a write already shown by its DbAskCard adds no second result; '
+      'without the card it shows one affected line, never a grid (#1162)', (
+    tester,
+  ) async {
+    final rig = _Rig();
+    await rig.save([_db('orders')]);
+    await rig.hub.start();
+    await tester.pumpAndSettle();
+    final fp = dbFingerprint(_db('orders'), hostPin: null)!;
+    final writeJson = jsonEncode({
+      'connection': fp.substring(0, 16),
+      'name': 'orders',
+      'engine': 'postgres',
+      'env': 'dev',
+      'statement': "UPDATE people SET city='Rome' WHERE id=1",
+      'class': 'write',
+      'columns': [
+        {'name': 'id', 'type': 'int4'},
+      ],
+      'rows': [
+        [1],
+        [2],
+      ],
+      'row_count': 2,
+      'affected': 1,
+      'ms': 343,
+      'ran_on': 'device-1',
+    });
+    final writeResult = DbAiResult.parse(writeJson)!;
+    final run =
+        ChatToolRun(
+            id: 'w1',
+            name: 'mcp__jeansh-db__query',
+            input: {
+              'connection': fp.substring(0, 16),
+              'statement': writeResult.statement,
+            },
+          )
+          ..result = writeJson
+          ..dbResult = writeResult;
+
+    Future<Widget?> buildResult({
+      String tab = 't1',
+      Iterable<ChatDbRequest> dbRequests = const [],
+    }) async {
+      Widget? built;
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: Builder(
+              builder: (context) {
+                built = adeDbResult(
+                  context,
+                  run,
+                  databases: rig.hub,
+                  tab: tab,
+                  dbRequests: dbRequests,
+                );
+                return built ?? const Text('none');
+              },
+            ),
+          ),
+        ),
+      );
+      return built;
+    }
+
+    // No DbAskCard in conversation (history fallback): one concise line using
+    // `affected` (1), never row_count (2), never a grid or "0 rows".
+    final fallback = await buildResult();
+    expect(fallback, isNotNull);
+    expect(find.text('1 row updated · 343 ms'), findsOneWidget);
+    expect(find.byType(DbResultPanel), findsNothing);
+    expect(find.byType(DbResultCard), findsNothing);
+    expect(find.textContaining('0 rows'), findsNothing);
+    expect(find.textContaining('2 rows'), findsNothing);
+
+    // Live DbAskCard in DbAskState.done with the matching result suppresses it.
+    await rig.hub.bridge!.onLine(
+      jsonEncode({
+        't': 'ask',
+        'id': 'ask-w1',
+        'ws': 'w1',
+        'tab': 't1',
+        'session': 's1',
+        'kind': 'write',
+        'fp': fp,
+        'name': 'orders',
+        'statement': writeResult.statement,
+        'mask': const <String>[],
+        'max_rows': 200,
+      }),
+    );
+    final ask = rig.hub.bridge!.request('ask-w1')! as DbAsk
+      ..state = DbAskState.done
+      ..result = writeResult;
+    final req = ChatDbRequest('ask-w1', {
+      'kind': 'write',
+      'name': 'orders',
+      'fp': fp,
+      'statement': writeResult.statement,
+    });
+    expect(await buildResult(dbRequests: [req]), isNull);
+    expect(find.text('none'), findsOneWidget);
+
+    // Different tab or unlinked history request still shows the one-line
+    // fallback.
+    expect(await buildResult(tab: 'other', dbRequests: [req]), isNotNull);
+    expect(find.text('1 row updated · 343 ms'), findsOneWidget);
+    expect(
+      await buildResult(
+        dbRequests: [
+          ChatDbRequest('missing-id', {'kind': 'write', 'name': 'orders'}),
+        ],
+      ),
+      isNotNull,
+    );
+    expect(find.text('1 row updated · 343 ms'), findsOneWidget);
+
+    // Answered on another device with matching outcome.affected also
+    // suppresses the duplicate line.
+    ask
+      ..result = null
+      ..state = DbAskState.elsewhere
+      ..outcome = (allowed: true, affected: 1, error: '');
+    expect(await buildResult(dbRequests: [req]), isNull);
+    expect(find.text('none'), findsOneWidget);
+
+    // Without outcome.affected, the card does not say what changed, so the
+    // single affected line stays visible.
+    ask.outcome = null;
+    expect(await buildResult(dbRequests: [req]), isNotNull);
+    expect(find.text('1 row updated · 343 ms'), findsOneWidget);
+
+    rig.hub.dispose();
+  });
+
+  testWidgets('a failed database query renders DbFailedCard with opener '
+      '(run: false) on desktop and phone, while refusals render nothing '
+      '(#1163)', (tester) async {
+    final db = DbConnection(
+      id: 'orders',
+      kind: DbKind.postgres,
+      hostId: 'mine',
+      port: 5432,
+      name: 'orders',
+      address: 'db.example.com',
+      database: 'shop',
+      safety: DbSafety.defaultsFor(DbEnvironment.staging),
+    );
+    final rig = _Rig();
+    await rig.save([db]);
+    await rig.hub.start();
+    await tester.pumpAndSettle();
+    final fp = dbFingerprint(db, hostPin: null)!;
+    final opened = <(String, bool)>[];
+
+    ChatToolRun failedRun(String id, String error, {String? statement}) =>
+        ChatToolRun(
+            id: id,
+            name: 'mcp__jeansh-db__query',
+            input: {
+              'connection': fp.substring(0, 16),
+              'statement': statement ?? 'select * from nope',
+            },
+          )
+          ..result = error
+          ..failed = true;
+
+    Future<void> show(
+      ChatToolRun run, {
+      String tab = 't1',
+      Iterable<ChatDbRequest> dbRequests = const [],
+    }) => tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: SingleChildScrollView(
+            child: Builder(
+              builder: (context) =>
+                  adeDbResult(
+                    context,
+                    run,
+                    databases: rig.hub,
+                    tab: tab,
+                    dbRequests: dbRequests,
+                    onOpen: (conn, stmt, {required run}) =>
+                        opened.add((stmt, run)),
+                  ) ??
+                  const Text('row'),
+            ),
+          ),
+        ),
+      ),
+    );
+
+    const pgError = 'ERROR: relation "nope" does not exist';
+    await show(failedRun('f1', pgError));
+    expect(find.byType(DbFailedCard), findsOneWidget);
+    final wideCard = tester.widget<DbFailedCard>(find.byType(DbFailedCard));
+    expect(wideCard.wide, isTrue);
+    expect(wideCard.name, 'orders');
+    expect(wideCard.engine, 'postgres');
+    expect(wideCard.env, DbEnvironment.staging);
+    expect(wideCard.statement, 'select * from nope');
+    expect(wideCard.error, pgError);
+    expect(find.text(pgError), findsOneWidget);
+    expect(find.text('select * from nope'), findsOneWidget);
+    expect(find.text('STAGING'), findsOneWidget);
+    await tester.tap(_openButton);
+    expect(opened, [('select * from nope', false)]);
+
+    // Phone width uses the compact form (wide: false).
+    tester.view.physicalSize = const Size(390, 800);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    await show(failedRun('f1-phone', pgError));
+    expect(find.byType(DbFailedCard), findsOneWidget);
+    expect(tester.widget<DbFailedCard>(find.byType(DbFailedCard)).wide, isFalse);
+    await tester.tap(_openButton);
+    expect(opened, hasLength(2));
+    expect(opened.last, ('select * from nope', false));
+    tester.view.reset();
+
+    // Denied/refused/connection/missing-connection notices get no DbFailedCard.
+    for (final msg in [
+      'Wren is not connected',
+      'Jeansh is not connected',
+      'Wren refused: orders is read-only',
+      'Wren refused: that database is set to Never for AI access',
+      'No database called "nope" can be used. Call list_connections to see the ones you may use.',
+      "Not available: this database's settings aren't on any connected device",
+      'The user did not allow it',
+      'Denied by the user',
+      'Cancelled by the user',
+      'Wren did not answer',
+      'The device that allowed it disconnected before reporting a result.',
+      'Unknown tool or a missing argument',
+      '',
+    ]) {
+      await tester.pumpWidget(const SizedBox());
+      await show(failedRun('refused', msg));
+      expect(find.byType(DbFailedCard), findsNothing, reason: msg);
+      expect(find.text('row'), findsOneWidget, reason: msg);
+    }
+
+    // Skipped and denied flags also get no DbFailedCard.
+    for (final run in [
+      failedRun('denied-flag', pgError)..denied = true,
+      failedRun('skipped-flag', pgError)..skipped = true,
+    ]) {
+      await tester.pumpWidget(const SizedBox());
+      await show(run);
+      expect(find.byType(DbFailedCard), findsNothing, reason: run.id);
+      expect(find.text('row'), findsOneWidget, reason: run.id);
+    }
+
+    // A live DbAskCard already showing the same failure avoids a duplicate.
+    await rig.hub.bridge!.onLine(
+      jsonEncode({
+        't': 'ask',
+        'id': 'ask-f1',
+        'ws': 'w1',
+        'tab': 't1',
+        'session': 's1',
+        'kind': 'write',
+        'fp': fp,
+        'name': 'orders',
+        'statement': 'select * from nope',
+        'mask': const <String>[],
+        'max_rows': 200,
+      }),
+    );
+    rig.hub.bridge!.request('ask-f1') as DbAsk
+      ..state = DbAskState.failed
+      ..error = pgError;
+    final req = ChatDbRequest('ask-f1', {
+      'kind': 'write',
+      'name': 'orders',
+      'fp': fp,
+      'statement': 'select * from nope',
+    });
+    await tester.pumpWidget(const SizedBox());
+    await show(failedRun('f1-dup', pgError), dbRequests: [req]);
+    expect(find.byType(DbFailedCard), findsNothing);
+    expect(find.text('row'), findsOneWidget);
+
     rig.hub.dispose();
   });
 }

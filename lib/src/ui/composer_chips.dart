@@ -203,7 +203,9 @@ class ComposerInfo {
       return defaults!.name;
     }
     return said ??
-        (id == null ? null : unlistedModelName(id) ?? id) ??
+        (id == null
+            ? null
+            : catalog.of(id)?.name ?? unlistedModelName(id) ?? id) ??
         defaults?.name ??
         modelName;
   }
@@ -309,7 +311,7 @@ Future<T?> showComposerPopup<T>(
       // The window as it is now: one made narrower, or shorter, keeps the
       // popup inside.
       final Size(width: across, height: down) = MediaQuery.sizeOf(ctx);
-      final w = math.min(width, across - 16);
+      final w = math.max(0.0, math.min(width, across - 16));
       final most = math.max(
         math.min(80.0, tallest),
         tallest - (screen.height - down),
@@ -323,10 +325,7 @@ Future<T?> showComposerPopup<T>(
                 : null,
             right: fromLeft
                 ? null
-                : math.max(
-                    8,
-                    math.min(screen.width - right, across - w - 8),
-                  ),
+                : math.max(8, math.min(screen.width - right, across - w - 8)),
             top: under ? foot + 6 : null,
             bottom: under ? null : screen.height - top.dy + 6,
             width: w,
@@ -406,14 +405,19 @@ const composerModes = [
 ];
 
 /// The mode after [mode] in a Shift+Tab: bypass is never entered by a cycle,
-/// it takes its own confirm.
-ChatPermission nextMode(ChatPermission mode) {
-  const cycle = [
-    ChatPermission.manual,
-    ChatPermission.acceptEdits,
-    ChatPermission.plan,
-    ChatPermission.auto,
+/// it takes its own confirm. When [allowed] is given, only modes in [allowed]
+/// are visited.
+ChatPermission nextMode(ChatPermission mode, {List<ChatPermission>? allowed}) {
+  final cycle = [
+    for (final m in const [
+      ChatPermission.manual,
+      ChatPermission.acceptEdits,
+      ChatPermission.plan,
+      ChatPermission.auto,
+    ])
+      if (allowed == null || allowed.contains(m)) m,
   ];
+  if (cycle.isEmpty) return mode;
   final at = cycle.indexOf(mode);
   return cycle[(at + 1) % cycle.length];
 }
@@ -452,9 +456,11 @@ class ModeChip extends StatelessWidget {
     super.key,
     required this.mode,
     required this.onPick,
+    this.modes = composerModes,
     this.enabled = true,
     this.disabledHint,
     this.compact = false,
+    this.fromLeft = true,
     this.box,
   });
 
@@ -462,8 +468,15 @@ class ModeChip extends StatelessWidget {
   final bool compact;
   final ChatPermission mode;
   final ValueChanged<ChatPermission> onPick;
+
+  /// Modes supported by the active backend.
+  final List<ChatPermission> modes;
   final bool enabled;
   final String? disabledHint;
+
+  /// Whether the mode menu opens from the chip's left edge rather than
+  /// right-aligned to the chip.
+  final bool fromLeft;
 
   /// The message box, which the keys go back to when the menu closes.
   final FocusNode? box;
@@ -495,11 +508,18 @@ class ModeChip extends StatelessWidget {
   }
 
   Future<void> _pick(BuildContext context, BuildContext anchor) async {
+    final hasBypass = modes.contains(ChatPermission.bypass);
     final picked = await showComposerMenu<ChatPermission>(
       context,
       anchor: anchor,
-      footer: 'Shift+Tab cycles modes · Bypass asks to confirm',
-      entries: [const TuiMenuHeader('Mode'), ...modeEntries(mode, (m) => m)],
+      fromLeft: fromLeft,
+      footer: hasBypass
+          ? 'Shift+Tab cycles modes · Bypass asks to confirm'
+          : 'Shift+Tab cycles modes',
+      entries: [
+        const TuiMenuHeader('Mode'),
+        ...modeEntries(mode, (m) => m, modes: modes),
+      ],
     );
     _refocus(box);
     if (picked != null) onPick(picked);
@@ -509,9 +529,10 @@ class ModeChip extends StatelessWidget {
 /// The rows of the modes, [current] ticked.
 List<TuiMenuItem<T>> modeEntries<T>(
   ChatPermission current,
-  T Function(ChatPermission mode) value,
-) => [
-  for (final m in composerModes)
+  T Function(ChatPermission mode) value, {
+  List<ChatPermission> modes = composerModes,
+}) => [
+  for (final m in modes)
     TuiMenuItem(
       key: ValueKey('choice-${m.name}'),
       value: value(m),
@@ -687,10 +708,7 @@ class InfoChip extends StatelessWidget {
         : p.yellow;
     final warn = fraction != null && fraction >= warnFraction;
     final effort = effortInUse(i);
-    final parts = [
-      ?name,
-      if (effort != null) ComposerInfo.shortEffort(effort),
-    ];
+    final parts = [?name, if (effort != null) ComposerInfo.shortEffort(effort)];
     // Said in full whatever the screen: the chip drops the version on a phone.
     final label = [
       ?model,

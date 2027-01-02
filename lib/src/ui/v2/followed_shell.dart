@@ -55,7 +55,8 @@ String folderFromHome(String folder, HostProfile host) {
   return folder;
 }
 
-/// Builds on the folder [shell] is in, or the host's root where it cannot say.
+/// Builds on the folder [shell] is in; where it cannot say, the last known
+/// one, or the host's root.
 /// Nothing tells of a `cd`, so the folder is read when this is first shown,
 /// when another shell is followed or another [tab] shown, when [builder]'s
 /// `reread` is called, and every [every] where the read is free; rarely (see
@@ -68,7 +69,12 @@ class ShellFolder extends StatefulWidget {
     required this.builder,
     this.tab,
     this.onScreen,
+    this.lastKnown,
   });
+
+  /// Where the shell was last known to be, kept while it gives no answer;
+  /// null, or none yet: the host's root.
+  final String? Function()? lastKnown;
 
   /// The tab showing.
   final int? tab;
@@ -150,7 +156,8 @@ class _ShellFolderState extends State<ShellFolder> {
     final cwd = await shellFolder(shell);
     if (!mounted || asked != _asked) return;
     final root = shell.host.fileRoot.trim();
-    final folder = cwd ?? (root.isEmpty ? '~' : root);
+    final folder =
+        cwd ?? widget.lastKnown?.call() ?? (root.isEmpty ? '~' : root);
     widget.onFolder(folder);
     // The same answer again draws nothing.
     if (folder != _folder) setState(() => _folder = folder);

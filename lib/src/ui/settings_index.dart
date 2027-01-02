@@ -519,6 +519,26 @@ final List<SettingEntry> settingsIndex = [
     keywords: ['limit', 'usage', 'reset', 'continue', 'quota', 'agent'],
   ),
   const SettingEntry(
+    'agents.providers',
+    'API providers',
+    'agents',
+    help:
+        'custom Anthropic-compatible API endpoints stored on each host with '
+        '0600 API keys',
+    keywords: [
+      'api',
+      'provider',
+      'providers',
+      'anthropic',
+      'base url',
+      'proxy',
+      'endpoint',
+      'key',
+      'custom',
+      'claude',
+    ],
+  ),
+  const SettingEntry(
     'agents.notify',
     'Notify when an agent needs you',
     'agents',
@@ -531,6 +551,26 @@ final List<SettingEntry> settingsIndex = [
     'agents',
     help: 'the wake hook in Claude Code\'s settings file on each host',
     keywords: ['hook', 'hooks', 'wake', 'settings.json', 'install', 'remove'],
+  ),
+  const SettingEntry(
+    'agents.daemon',
+    'Host daemon',
+    'agents',
+    help:
+        'persistent jeansh-agent daemon status, active transport, restart and '
+        'OS service',
+    keywords: [
+      'daemon',
+      'grpc',
+      'legacy',
+      'transport',
+      'restart',
+      'launchagent',
+      'systemd',
+      'service',
+      'background',
+      'socket',
+    ],
   ),
   SettingEntry(
     'local.tmux',

@@ -8,6 +8,7 @@ import 'package:flutter/scheduler.dart';
 
 import '../../agent/agent_chat.dart' show Retried, RuleSave;
 import '../../agent/agent_permission_rules.dart';
+import '../../agent/workspace.dart';
 import '../../chat/claude_chat.dart';
 import '../../windows/windows.dart';
 import '../termul/tui_covered.dart';
@@ -65,12 +66,10 @@ class _Life with WidgetsBindingObserver {
 }
 
 /// What every Allow waits for, by click or by key: nothing is allowed that the
-/// user has not had time to see, or cannot see whole. For [settles] the card or
-/// row has been painted and uncovered, in an active window, with the same
-/// requests waiting, and nothing has brought Allow under the pointer; and a
-/// command that is cut has been opened or scrolled to its end. A key also wants
-/// every part of it to have been in view. A press is judged as it goes down
-/// too, see [aimed].
+/// user has not had time to see. For [settles] the card or row has been painted
+/// and uncovered, in an active window, with the same requests waiting, and
+/// nothing has brought Allow under the pointer. A press is judged as it goes
+/// down too, see [aimed].
 mixin AskGate<W extends StatefulWidget> on State<W> {
   static const settles = Duration(milliseconds: 500);
 
@@ -82,12 +81,8 @@ mixin AskGate<W extends StatefulWidget> on State<W> {
   final allowFocus = FocusNode();
   final moreFocus = FocusNode();
 
-  /// The command is opened to all of it, and has been in view.
+  /// The command is opened to all of it.
   bool open = false;
-  bool seen = false;
-
-  /// Every line of the command has been in view, or it is opened.
-  bool read = false;
 
   /// A click came too soon: the buttons read as not ready.
   bool early = false;
@@ -97,11 +92,9 @@ mixin AskGate<W extends StatefulWidget> on State<W> {
   /// them from under the pointer.
   String told = '';
 
-  /// Whom Enter answers, whether this card is read enough for it, whether it
-  /// would answer now (false during the wait or with something over it, null
-  /// where no key reaches it), and whether what is unread was jumped over
-  /// rather than still to come.
-  (EnterFor, bool, bool?, bool) hint = (EnterFor.here, true, false, false);
+  /// Whom Enter answers, and whether it would answer now (false during the wait
+  /// or with something over it, null where no key reaches it).
+  (EnterFor, bool?) hint = (EnterFor.here, false);
 
   Object? _was;
   bool _settled = false;
@@ -119,11 +112,6 @@ mixin AskGate<W extends StatefulWidget> on State<W> {
   /// The pointers that are down, or just lifted, whose press on Allow came
   /// too soon or where Allow had only just come.
   final _missed = <int>{};
-
-  /// What of the card has been in view, from its top, and the layout that
-  /// holds for.
-  final _covered = TuiSeen();
-  Object? _shape;
 
   late final _life = _Life(_again);
   Listenable? _window;
@@ -195,7 +183,6 @@ mixin AskGate<W extends StatefulWidget> on State<W> {
   void _watch() => WidgetsBinding.instance.addPostFrameCallback((_) {
     if (!mounted || !waiting) return;
     settled();
-    _see();
     _look();
     _watch();
   });
@@ -211,12 +198,7 @@ mixin AskGate<W extends StatefulWidget> on State<W> {
   /// Keeps [hint] true.
   void _look() {
     if (!mounted || !waiting) return;
-    final now = (
-      keys,
-      seen && read && _readable,
-      _shown && _answerable ? _settled && _clear : null,
-      _skipped,
-    );
+    final now = (keys, _shown && _answerable ? _settled && _clear : null);
     if (now != hint) setState(() => hint = now);
   }
 
@@ -231,8 +213,6 @@ mixin AskGate<W extends StatefulWidget> on State<W> {
               .ensureVisible(context.findRenderObject()!),
         );
       }
-      // What showed for that one frame was not read.
-      _covered.clear();
     });
     opening?.call();
   }
@@ -307,19 +287,6 @@ mixin AskGate<W extends StatefulWidget> on State<W> {
   void _lifted(PointerEvent e) =>
       scheduleMicrotask(() => _missed.remove(e.pointer));
 
-  void _see() {
-    if (_place case (final box, final view)) {
-      final shape = (box.width, open, MediaQuery.textScalerOf(context));
-      if (shape != _shape) {
-        _shape = shape;
-        _covered.clear();
-      }
-      if (!_shown || !_clear || !view.overlaps(box)) return;
-      final part = view.intersect(box);
-      _covered.add(part.top - box.top, part.bottom - box.top);
-    }
-  }
-
   /// Not under an [Offstage], a hidden tab or anything else kept unpainted.
   bool get _shown {
     var shown =
@@ -383,31 +350,6 @@ mixin AskGate<W extends StatefulWidget> on State<W> {
     return false;
   }
 
-  /// Read enough for a key: all of it on screen. One taller than the window
-  /// never is, so for it: every part of it seen, and Allow on screen.
-  bool get _readable {
-    if (_place case (final box, final view)) {
-      if (_within(view, box)) return true;
-      final allow = _allow;
-      return box.height > view.height &&
-          _covered.all(box.height) &&
-          allow != null &&
-          _within(view, allow);
-    }
-    return false;
-  }
-
-  /// The end has been shown, and something before it never was.
-  bool get _skipped {
-    if (seen && !read) return true;
-    if (_place case (final box, final view)) {
-      return box.height > view.height &&
-          _covered.end(box.height) &&
-          !_covered.all(box.height);
-    }
-    return false;
-  }
-
   /// Some of it is in view.
   bool get onScreen {
     if (!_shown) return false;
@@ -432,20 +374,15 @@ mixin AskGate<W extends StatefulWidget> on State<W> {
   }
 
   /// Whether a key may allow now.
-  bool keyReady() => settled() && seen && read && _shown && _readable && _clear;
+  bool keyReady() => settled() && _shown && _clear;
 
-  /// A click on Allow or its arrow: too soon, the buttons say so, and a
-  /// command still cut is opened first.
+  /// A click on Allow or its arrow: too soon, the buttons say so; once
+  /// settled, allows immediately without expanding a truncated preview.
   void allowing(VoidCallback go) {
     // A press that missed starts the wait over: the buttons are not ready
     // for as long as they look it.
     if (_missed.isNotEmpty) _was = null;
     if (!settled()) return _tooSoon();
-    if (!seen) {
-      _say('The whole command is open. Allow again to allow it.');
-      _tellCard('Read the whole call, then press again.');
-      return openUp();
-    }
     _tellCard('');
     go();
   }
@@ -509,13 +446,6 @@ class _AskGatedState extends State<AskGated> with AskGate<AskGated> {
   void allow() {}
 
   @override
-  void initState() {
-    super.initState();
-    // Nothing of it is cut.
-    seen = read = true;
-  }
-
-  @override
   Widget build(BuildContext context) => aimed(widget.builder(this));
 }
 
@@ -532,6 +462,7 @@ class PermissionCard extends StatefulWidget {
     this.onTell,
     this.rules = const [],
     this.project = 'this project',
+    this.backend = AgentBackend.defaultId,
     this.asks,
     this.keys,
     this.onGate,
@@ -556,6 +487,9 @@ class PermissionCard extends StatefulWidget {
 
   /// The project's name, in the menu and the answered line.
   final String project;
+
+  /// Active agent backend id (e.g. `claude`, `agy`) for the "Tell …" label.
+  final String? backend;
 
   /// See [AskGate.asks].
   final String Function()? asks;
@@ -599,18 +533,12 @@ class _PermissionCardState extends State<PermissionCard>
 
   /// What the card says of the keys, so that it is never untrue.
   String get _hint => switch (hint) {
-    (_, _, null, _) => '',
-    // No longer than the one below, or the card grows where that one does
-    // not, and Allow moves.
-    (EnterFor.here, false, _, true) =>
-      'Read skipped lines to allow ⏎ · esc deny',
-    (EnterFor.here, false, _, false) =>
-      'Read to the end to allow with ⏎ · esc deny',
-    (EnterFor.here, true, true, _) => TuiAskCard.keysHint,
-    (EnterFor.here, true, false, _) => 'esc deny',
-    (EnterFor.away, _, _, _) => 'Click the conversation to use ⏎ and esc',
-    (EnterFor.words, _, _, _) => 'Clear the message box to use ⏎ and esc',
-    (EnterFor.other || EnterFor.button || EnterFor.dictating, _, _, _) => '',
+    (_, null) => '',
+    (EnterFor.here, true) => TuiAskCard.keysHint,
+    (EnterFor.here, false) => 'esc deny',
+    (EnterFor.away, _) => 'Click the conversation to use ⏎ and esc',
+    (EnterFor.words, _) => 'Clear the message box to use ⏎ and esc',
+    (EnterFor.other || EnterFor.button || EnterFor.dictating, _) => '',
   };
 
   @override
@@ -659,8 +587,6 @@ class _PermissionCardState extends State<PermissionCard>
     final run = ChatToolRun(id: '', name: r.tool, input: r.input);
     final tool = visibleLine(run.title);
     final asked = askedOf(r.tool, r.input);
-    // Nothing to read is read.
-    if (asked.runs.isEmpty) seen = read = true;
     // What ran, not what Claude called it.
     final call = '$tool(${asked.runs.replaceAll('\n', ' ⏎ ')})';
     return KeyedSubtree(
@@ -674,8 +600,6 @@ class _PermissionCardState extends State<PermissionCard>
           warning: asked.unsandboxed ? _unsandboxed : '',
           open: open,
           onOpen: openUp,
-          onSeen: () => seen = true,
-          onRead: () => read = true,
           hint: _hint,
           unready: early,
           onAllow: allow,
@@ -687,6 +611,7 @@ class _PermissionCardState extends State<PermissionCard>
               ? null
               : (anchor) => allowing(() => unawaited(_more(anchor))),
           tell: _tell,
+          agentName: AgentBackend.label(AgentBackend.normalize(widget.backend)),
           onTellToggle: _toggleTell,
           onTell: widget.onTell == null
               ? null
@@ -789,14 +714,23 @@ class _RefusedRowState extends State<RefusedRow> with AskGate<RefusedRow> {
   static String _answer(Retried r, String project, bool checked) {
     if (r.rule == RuleSave.saving) return 'Saving the rule…';
     if (!r.told) {
-      return 'The rule is saved. The agent was not told to try again.';
+      return r.rule == RuleSave.notLive && r.why.contains('did not confirm')
+          ? 'The rule is saved, but the running Claude did not confirm it. '
+                'The agent was not told to try again.'
+          : 'The rule is saved. The agent was not told to try again.';
     }
     if (r.rule == RuleSave.unsaved) {
-      return 'Allowed, trying again. The rule was not saved: ${r.why}';
+      final why = r.why.startsWith('rule not saved: ')
+          ? r.why.substring('rule not saved: '.length)
+          : r.why;
+      return 'Allowed, trying again. The rule was not saved: $why';
     }
     if (r.rule == RuleSave.notLive) {
-      return 'Allowed, trying again. The rule is saved, but the running '
-          'Claude did not take it: it holds from its next start.';
+      return r.why.contains('did not confirm')
+          ? 'Allowed, trying again. The rule is saved, but the running '
+                'Claude did not confirm it.'
+          : 'Allowed, trying again. The rule is saved, but the running '
+                'Claude did not take it: it holds from its next start.';
     }
     if (r.scope != AllowScope.once && checked) {
       return 'Allowed, trying again. Auto mode still checks this kind of '
@@ -872,8 +806,6 @@ class _RefusedRowState extends State<RefusedRow> with AskGate<RefusedRow> {
           whyLabel: title == 'Denied by you' ? 'Details' : 'Why?',
           open: open,
           onOpen: openUp,
-          onSeen: () => seen = true,
-          onRead: () => read = true,
           actions: [
             if (untold)
               TuiButton(

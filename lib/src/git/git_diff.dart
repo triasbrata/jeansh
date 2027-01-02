@@ -13,6 +13,7 @@ class GitDiff {
     required this.subtitle,
     required this.read,
     this.blob,
+    this.picture,
     this.folder,
   });
 
@@ -35,6 +36,11 @@ class GitDiff {
   /// [DiffFile.oldBlob]. Null where there is no repository to ask, and then
   /// a hunk shows only the context git printed.
   final Future<String> Function(String id)? blob;
+
+  /// Reads one version of a picture by the id a diff's `index` line gives it,
+  /// at its path: see [GitRepo.version]. Null where there is no repository to
+  /// ask, and then a changed picture is a binary file like any other.
+  final Future<Uint8List> Function(String id, String path)? picture;
 
   /// The file it is of, else its repository's folder; null with no repository.
   final String? folder;
@@ -125,6 +131,10 @@ class DiffFile {
   /// working tree.
   String? oldBlob;
 
+  /// The id of the new side. For an unstaged or untracked change it is the
+  /// hash of the file in the checkout, which the repository may not hold.
+  String? newBlob;
+
   final hunks = <DiffHunk>[];
 
   /// This file's part of the diff, exactly as git printed it.
@@ -163,7 +173,7 @@ class ParsedDiff {
 }
 
 final _hunkHeader = RegExp(r'^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@');
-final _index = RegExp(r'^index ([0-9a-f]+)\.\.[0-9a-f]+');
+final _index = RegExp(r'^index ([0-9a-f]+)\.\.([0-9a-f]+)');
 
 bool _startsFile(String line) =>
     line.startsWith('diff --git ') ||
@@ -243,7 +253,9 @@ ParsedDiff parseDiff(String text) {
       } else if (line.startsWith('copy to ')) {
         file.newPath = _unquote(line.substring('copy to '.length));
       } else if (_index.firstMatch(line) case final match?) {
-        file.oldBlob = match.group(1);
+        file
+          ..oldBlob = match.group(1)
+          ..newBlob = match.group(2);
       } else if (line.startsWith('Binary files ') ||
           line == 'GIT binary patch') {
         file.binary = true;

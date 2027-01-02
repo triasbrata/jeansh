@@ -10,6 +10,7 @@
 import 'package:flutter/material.dart';
 
 import 'termul_theme.dart';
+import 'tui_menu.dart';
 import 'tui_text.dart';
 
 class TuiInput extends StatefulWidget {
@@ -31,7 +32,16 @@ class TuiInput extends StatefulWidget {
     this.maxLines = 1,
     this.minLines = 1,
     this.leading,
+    this.trailing,
     this.framed = true,
+    this.dense = false,
+    this.touch = false,
+    this.readOnly = false,
+    this.obscureText = false,
+    this.selectAllOnFocus,
+    this.onEditingComplete,
+    this.onTapOutside,
+    this.contextMenuBuilder,
   });
 
   final TextEditingController? controller;
@@ -58,8 +68,24 @@ class TuiInput extends StatefulWidget {
   /// Jeansh: drawn in the prompt's place, such as an icon.
   final Widget? leading;
 
+  /// Jeansh: drawn at the end of the field, such as a cancel button on touch.
+  final Widget? trailing;
+
   /// Jeansh: false where the field sits in a box of the caller's own.
   final bool framed;
+
+  /// Jeansh: a compact single-line field that fits inside a 28–30px row.
+  final bool dense;
+
+  /// Jeansh: sized for a finger (44px high) when [dense] is set.
+  final bool touch;
+
+  final bool readOnly;
+  final bool obscureText;
+  final bool? selectAllOnFocus;
+  final VoidCallback? onEditingComplete;
+  final TapRegionCallback? onTapOutside;
+  final EditableTextContextMenuBuilder? contextMenuBuilder;
 
   @override
   State<TuiInput> createState() => _TuiInputState();
@@ -106,22 +132,32 @@ class _TuiInputState extends State<TuiInput> {
   Widget _box(BuildContext context) {
     final p = TermulThemeData.of(context).palette;
     final focused = _focus.hasFocus;
+    final dense = widget.dense;
 
     return Semantics(
       textField: true,
       label: widget.hint.isNotEmpty ? widget.hint : 'command input',
       child: AnimatedContainer(
         duration: const Duration(milliseconds: 100),
-        padding: widget.framed
-            ? EdgeInsets.symmetric(
+        constraints: dense
+            ? BoxConstraints(
+                minHeight: widget.touch ? TermulInputs.phoneHeight : 28,
+              )
+            : null,
+        padding: !widget.framed
+            ? const EdgeInsets.fromLTRB(14, 12, 14, 10)
+            : dense
+            ? EdgeInsets.only(left: 8, right: widget.trailing == null ? 8 : 0)
+            : EdgeInsets.symmetric(
                 horizontal: 12,
                 vertical: TermulCards.phone(context) ? 12 : 8,
-              )
-            : const EdgeInsets.fromLTRB(14, 12, 14, 10),
+              ),
         decoration: widget.framed
             ? BoxDecoration(
-                color: p.panel,
-                borderRadius: TermulInputs.radius,
+                color: dense ? p.bg : p.panel,
+                borderRadius: dense
+                    ? TermulInputs.rowRadius
+                    : TermulInputs.radius,
                 border: Border.all(
                   color: focused
                       ? p.accent
@@ -130,7 +166,7 @@ class _TuiInputState extends State<TuiInput> {
                       : p.border,
                 ),
                 // The second shadow leaves 1 clear between box and ring.
-                boxShadow: focused
+                boxShadow: !dense && focused
                     ? [
                         BoxShadow(color: TermulInputs.ring(p), spreadRadius: 3),
                         BoxShadow(color: p.bg, spreadRadius: 1),
@@ -139,11 +175,13 @@ class _TuiInputState extends State<TuiInput> {
               )
             : null,
         child: Row(
-          crossAxisAlignment: CrossAxisAlignment.start,
+          crossAxisAlignment: dense
+              ? CrossAxisAlignment.center
+              : CrossAxisAlignment.start,
           children: [
             if (widget.leading != null) ...[
               widget.leading!,
-              const SizedBox(width: 8),
+              SizedBox(width: dense ? 7 : 8),
             ] else if (widget.prompt.isNotEmpty) ...[
               TuiText(widget.prompt, tone: TuiTextTone.accent, bold: true),
               const SizedBox(width: 8),
@@ -153,22 +191,30 @@ class _TuiInputState extends State<TuiInput> {
                 controller: _controller,
                 focusNode: _focus,
                 autofocus: widget.autofocus,
+                readOnly: widget.readOnly,
+                obscureText: widget.obscureText,
+                selectAllOnFocus: widget.selectAllOnFocus,
                 // Hide OS keyboard when driving a custom terminal keyboard.
                 keyboardType: widget.useCustomKeyboard
                     ? TextInputType.none
                     : (widget.keyboardType ??
-                          (widget.maxLines > 1
+                          (widget.maxLines > 1 && !widget.obscureText
                               ? TextInputType.multiline
                               : TextInputType.text)),
-                minLines: widget.minLines,
-                maxLines: widget.maxLines,
+                minLines: widget.obscureText ? 1 : widget.minLines,
+                maxLines: widget.obscureText ? 1 : widget.maxLines,
                 textInputAction: widget.textInputAction,
                 showCursor: true,
-                enableInteractiveSelection: true,
+                enableInteractiveSelection:
+                    !widget.readOnly || !widget.obscureText,
+                contextMenuBuilder:
+                    widget.contextMenuBuilder ?? tuiTextContextMenu,
                 cursorColor: p.accent,
                 cursorWidth: 1.5,
-                cursorHeight: 18,
-                style: TermulInputs.text(p).copyWith(height: 1.3),
+                cursorHeight: dense ? 16 : 18,
+                style: dense
+                    ? TermulInputs.row(p).copyWith(fontWeight: FontWeight.w400)
+                    : TermulInputs.text(p).copyWith(height: 1.3),
                 // The frame is this widget's own box above: the app theme's
                 // enabled/focused borders would draw a second box inside it.
                 decoration: InputDecoration(
@@ -181,7 +227,7 @@ class _TuiInputState extends State<TuiInput> {
                   errorBorder: InputBorder.none,
                   focusedErrorBorder: InputBorder.none,
                   hintText: widget.hint,
-                  hintStyle: TextStyle(color: p.dim, fontSize: 14),
+                  hintStyle: TextStyle(color: p.dim, fontSize: dense ? 13 : 14),
                   contentPadding: EdgeInsets.zero,
                 ),
                 onTap: () {
@@ -190,8 +236,11 @@ class _TuiInputState extends State<TuiInput> {
                 },
                 onChanged: widget.onChanged,
                 onSubmitted: widget.onSubmitted,
+                onEditingComplete: widget.onEditingComplete,
+                onTapOutside: widget.onTapOutside,
               ),
             ),
+            ?widget.trailing,
           ],
         ),
       ),

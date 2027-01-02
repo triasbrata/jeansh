@@ -64,7 +64,14 @@ class GitModeController extends ChangeNotifier {
   /// Whether the history is listed, which the header's menu turns on.
   bool history = false;
 
-  final message = TextEditingController();
+  /// The commit message typed for each repository, by root, on this
+  /// controller's machine.
+  final _drafts = <String, TextEditingController>{};
+
+  /// The message of the repository at [root]: a box shows and commits its own
+  /// repository's, whatever is looked at since.
+  TextEditingController draft(String root) =>
+      _drafts.putIfAbsent(root, TextEditingController.new);
   final branchName = TextEditingController();
 
   GitRepos? _repos;
@@ -107,6 +114,20 @@ class GitModeController extends ChangeNotifier {
 
   /// The repository what is below was read from.
   String? _loaded;
+
+  /// Repository/worktree roots last seen with uncommitted changes.
+  final Set<String> dirtyRoots = {};
+
+  /// Monotonically increasing usage order for repositories picked in Wren.
+  final Map<String, int> recentUsed = {};
+  int _useTick = 0;
+
+  /// Marks [root] (and its [mainRoot], if a worktree) as recently used.
+  void recordUsed(String root, {String? mainRoot}) {
+    final tick = ++_useTick;
+    recentUsed[root] = tick;
+    if (mainRoot != null) recentUsed[mainRoot] = tick;
+  }
 
   List<GitStatusEntry> status = const [];
 
@@ -156,8 +177,10 @@ class GitModeController extends ChangeNotifier {
   /// Something is being changed: the buttons wait for it.
   bool acting = false;
 
-  /// `Syncing main…`, while a sync runs.
-  String? progress;
+  /// `Syncing main…`, while a sync runs on the repository on screen.
+  String? get progress => _progressRoot == repo?.root ? _progress : null;
+  String? _progress;
+  String? _progressRoot;
 
   /// The last push was refused because the remote has moved.
   bool rejected = false;
@@ -192,7 +215,9 @@ class GitModeController extends ChangeNotifier {
   void dispose() {
     _disposed = true;
     _repos?.dispose();
-    message.dispose();
+    for (final draft in _drafts.values) {
+      draft.dispose();
+    }
     branchName.dispose();
     super.dispose();
   }
@@ -208,12 +233,19 @@ class GitModeController extends ChangeNotifier {
   /// Looking from a folder the person picked rather than its own.
   bool get picked => folder != _followed;
 
-  /// Looks from [to] instead, where a followed terminal has gone. The message
-  /// typed and the sections shut stay.
+  /// Looks from [to] instead, where a followed terminal has gone. The sections
+  /// shut stay, and each repository's message.
   void moveTo(String to) {
     if (to == _followed) return;
     _followed = to;
-    if (to != folder) return _lookFrom(to);
+    if (to != folder) {
+      // A cd asks no remote: the first read, a repository picked by hand and
+      // Refresh do.
+      final fetched = _fetched;
+      _lookFrom(to);
+      _fetched = fetched;
+      return;
+    }
     // The folder picked is where the terminal has come to.
     _tell();
   }
@@ -230,6 +262,12 @@ class GitModeController extends ChangeNotifier {
 
   /// Back to the folder this looked from before one was picked.
   void lookBack() => lookIn(_followed);
+
+  /// The folder followed: the project's, or where the terminal last was.
+  String get followed => _followed;
+
+  /// The folder looked from is not there, or may not be entered.
+  bool get gone => _repos?.gone ?? false;
 
   /// The search for repositories was cut short.
   bool get cut => _repos?.cut ?? false;
@@ -266,6 +304,8 @@ class GitModeController extends ChangeNotifier {
   /// Reads the repository again. The remote is asked what it has the first
   /// time, and with [fetch].
   Future<void> refresh({bool fetch = false}) async {
+    // Owed until done: by where this looks from by then, if it has moved.
+    if (fetch) _fetched = false;
     final generation = ++_generation;
     bool outdated() => _disposed || generation != _generation;
     reading = true;
@@ -348,6 +388,11 @@ class GitModeController extends ChangeNotifier {
     final userName = this.userName ?? await repo.userName();
     if (_disposed || generation != _generation) return;
     this.status = status;
+    if (status.isNotEmpty) {
+      dirtyRoots.add(repo.root);
+    } else {
+      dirtyRoots.remove(repo.root);
+    }
     this.folders = folders;
     openFolders.retainAll(folders.keys);
     // One opened while this was read keeps what its own listing brought.
@@ -465,9 +510,9 @@ class GitModeController extends ChangeNotifier {
   }
 
   /// A remote out of reach leaves what was last fetched.
-  Future<void> _fetch() async {
+  Future<void> _fetch([GitRepo? target]) async {
     try {
-      await repo?.fetch();
+      await (target ?? repo)?.fetch();
     } on Object {
       // Nothing to say: the counts are only as old as the last fetch.
     }
@@ -477,6 +522,7 @@ class GitModeController extends ChangeNotifier {
     final found = _repos;
     final picked = repos.where((r) => r.root == root).firstOrNull;
     if (found == null || picked == null || picked.root == repo?.root) return;
+    recordUsed(picked.root, mainRoot: picked.mainRoot);
     found.select(picked);
     _fetched = false;
     _forget();
@@ -505,17 +551,22 @@ class GitModeController extends ChangeNotifier {
     } catch (error) {
       why = '$error';
     }
-    // A refresh under way is out of date now: this read takes its place.
-    final generation = ++_generation;
-    try {
-      await _read(generation);
-      if (generation == _generation) readError = null;
-    } catch (error) {
-      readError = '$error';
+    // Moved to another repository meanwhile: the read of that one is under
+    // way, and is not to be outdated.
+    if (this.repo?.root == repo.root) {
+      // A refresh under way is out of date now: this read takes its place.
+      final generation = ++_generation;
+      try {
+        await _read(generation);
+        if (generation == _generation) readError = null;
+      } catch (error) {
+        readError = '$error';
+      }
+      if (generation == _generation) reading = false;
     }
-    if (generation == _generation) reading = false;
     acting = false;
-    progress = null;
+    _progress = null;
+    _progressRoot = null;
     _tell();
     return why;
   }
@@ -537,9 +588,14 @@ class GitModeController extends ChangeNotifier {
     _tell();
   }
 
-  Future<String?> stageAll() => _act((repo) => repo.stageAll());
-  Future<String?> stage(String path) => _act((repo) => repo.stage(path));
-  Future<String?> unstage(String path) => _act((repo) => repo.unstage(path));
+  // [root] is the repository the row or the button was drawn from: a press on
+  // one that has been left since changes nothing.
+  Future<String?> stageAll({required String root}) =>
+      _act(on: root, (repo) => repo.stageAll());
+  Future<String?> stage(String path, {required String root}) =>
+      _act(on: root, (repo) => repo.stage(path));
+  Future<String?> unstage(String path, {required String root}) =>
+      _act(on: root, (repo) => repo.unstage(path));
 
   Future<String?> discard(GitStatusEntry entry, {required String root}) => _act(
     on: root,
@@ -564,39 +620,47 @@ class GitModeController extends ChangeNotifier {
     return (now, why);
   }
 
-  /// The new commit's short sha, or null with [commitError] set.
-  Future<String?> commit() async {
+  /// Commits what is staged in the repository at [root] with its message, and
+  /// empties that one. The new commit's short sha; else, where [commitError]
+  /// cannot say it because [root] is no longer the repository here, why.
+  Future<(String?, String?)> commit(String root) async {
     String? sha;
     commitError = null;
-    final why = await _act((repo) async {
-      await repo.commit(message.text);
-      message.clear();
+    final why = await _act(on: root, (repo) async {
+      final message = draft(root);
+      final text = message.text;
+      await repo.commit(text);
+      if (message.text == text) message.clear();
       sha = committed = await repo.head();
     });
-    if (why != null) {
-      commitError = 'Commit failed: ${_reason(why)}';
-      _tell();
-    }
-    return sha;
+    if (why == null) return (sha, null);
+    if (repo?.root != root) return (null, why);
+    commitError = 'Commit failed: ${_reason(why)}';
+    _tell();
+    return (null, null);
   }
 
-  /// Pulls, then pushes what the remote has not. A pull that stops, on a
-  /// conflict or because git refuses, ends it there: nothing is pushed. A
-  /// branch that tracks nothing yet is published.
-  Future<void> pullThenPush() async {
-    if (repo == null || acting) return;
+  /// Pulls, then pushes what the remote has not in the repository at [root].
+  /// A pull that stops, on a conflict or because git refuses, ends it there:
+  /// nothing is pushed. A branch that tracks nothing yet is published.
+  Future<String?> pullThenPush({required String root}) async {
+    if (repo?.root != root) return moved;
+    if (acting) return null;
     rejected = false;
     syncError = null;
-    progress = 'Syncing $branch…';
-    await _act((repo) async {
+    _progressRoot = root;
+    _progress = 'Syncing $branch…';
+    String? error;
+    var refused = false;
+    final why = await _act(on: root, (repo) async {
       if ((await repo.sync()).upstream) {
         try {
           await repo.pull();
-        } on GitConflicts catch (error) {
-          syncError = error.message;
+        } on GitConflicts catch (e) {
+          error = e.message;
           return;
-        } on GitException catch (error) {
-          syncError = 'Pull failed: ${_reason(error.message)}';
+        } on GitException catch (e) {
+          error = 'Pull failed: ${_reason(e.message)}';
           return;
         }
         // Nothing of ours to send, which a remote only read from would still
@@ -606,13 +670,24 @@ class GitModeController extends ChangeNotifier {
       try {
         await repo.push();
       } on GitPushRejected {
-        rejected = true;
+        refused = true;
         // So the count of what to pull is the remote's own.
-        await _fetch();
-      } on GitException catch (error) {
-        syncError = 'Push failed: ${_reason(error.message)}';
+        await _fetch(repo);
+      } on GitException catch (e) {
+        error = 'Push failed: ${_reason(e.message)}';
       }
     });
+    if (repo?.root != root) {
+      return why ?? error ?? (refused ? const GitPushRejected().message : null);
+    }
+    if (error != null) {
+      syncError = error;
+      _tell();
+    } else if (refused) {
+      rejected = true;
+      _tell();
+    }
+    return null;
   }
 
   /// Whether [target] is now checked out.
@@ -651,15 +726,22 @@ class GitModeController extends ChangeNotifier {
     _tell();
   }
 
-  Future<void> createBranch() async {
+  Future<String?> createBranch({required String root}) async {
+    if (repo?.root != root) return moved;
+    if (acting) return null;
     nameError = null;
-    final why = await _act((repo) => repo.createBranch(branchName.text));
+    final why = await _act(
+      on: root,
+      (repo) => repo.createBranch(branchName.text),
+    );
+    if (repo?.root != root) return why;
     if (why == null) {
       naming = false;
     } else {
       nameError = _reason(why);
     }
     _tell();
+    return null;
   }
 
   Future<void> init() async {
@@ -713,6 +795,7 @@ class GitModeController extends ChangeNotifier {
     subtitle: 'since it parted from $branch',
     read: () => repo.compare(other.ref),
     blob: repo.blob,
+    picture: repo.version,
     folder: repo.root,
   );
 
@@ -725,6 +808,7 @@ class GitModeController extends ChangeNotifier {
         subtitle: '$path · ${RemotePath.basename(repo.root)}',
         read: () => repo.diff(path, staged: staged),
         blob: repo.blob,
+        picture: repo.version,
         folder: '${repo.root}/$path',
       );
 
@@ -735,13 +819,17 @@ class GitModeController extends ChangeNotifier {
       final counts = await repo.commitCounts(commit.sha);
       var added = 0;
       var removed = 0;
+      var hasLines = false;
       for (final file in counts.values) {
+        if (file.added != null || file.removed != null) hasLines = true;
         added += file.added ?? 0;
         removed += file.removed ?? 0;
       }
       if (counts.isNotEmpty) {
         final files = counts.length == 1 ? 'file' : 'files';
-        size = ' · ${counts.length} $files · +$added −$removed';
+        size = hasLines
+            ? ' · ${counts.length} $files · +$added −$removed'
+            : ' · ${counts.length} $files';
       }
     } on GitException {
       // The diff itself will say what is wrong.
@@ -752,6 +840,7 @@ class GitModeController extends ChangeNotifier {
       subtitle: '${commit.subject}$size',
       read: () => repo.show(commit.sha),
       blob: repo.blob,
+      picture: repo.version,
       folder: repo.root,
     );
   }

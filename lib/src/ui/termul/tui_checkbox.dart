@@ -158,6 +158,7 @@ class TuiCheckboxRow extends StatelessWidget {
     this.dense = true,
     this.label,
     this.touch = false,
+    this.button = false,
   });
 
   final bool? value;
@@ -172,6 +173,10 @@ class TuiCheckboxRow extends StatelessWidget {
   /// Jeansh: tall enough for a finger, as on a phone. For a row with a
   /// [label].
   final bool touch;
+
+  /// Jeansh: announced as a button named by [label] alone, keeping the child's
+  /// own semantics (such as a description) inside it.
+  final bool button;
 
   /// Jeansh: how tall a row with a [label] is around a [TuiRowWords] of two
   /// short lines, for a list that shows whole rows only.
@@ -212,7 +217,9 @@ class TuiCheckboxRow extends StatelessWidget {
       onTap: onChanged == null ? null : box._tap,
       dense: dense,
       touch: touch,
-      mark: box,
+      button: button,
+      excludeSemantics: !button,
+      mark: button ? ExcludeSemantics(child: box) : box,
       child: child,
     );
   }
@@ -231,6 +238,8 @@ class TuiRadioRow extends StatelessWidget {
     this.dense = true,
     this.touch = false,
     this.shrink = false,
+    this.button = false,
+    this.below,
   });
 
   final bool selected;
@@ -248,6 +257,13 @@ class TuiRadioRow extends StatelessWidget {
 
   /// As wide as its words, to stand beside others in a line.
   final bool shrink;
+
+  /// Jeansh: announced as a button named by [label] alone, keeping [note] as
+  /// its own node inside it.
+  final bool button;
+
+  /// Jeansh: extra content drawn below [label] and [note], such as a preview.
+  final Widget? below;
 
   @override
   Widget build(BuildContext context) {
@@ -281,17 +297,29 @@ class TuiRadioRow extends StatelessWidget {
       ),
     );
     return _ChoiceControl(
-      label: note == null ? label : '$label, $note',
+      label: button || note == null ? label : '$label, $note',
       checked: selected,
       exclusive: true,
+      button: button,
+      excludeSemantics: !button,
       onTap: onSelected,
       dense: dense,
       touch: touch,
       shrink: shrink,
-      mark: enabled
-          ? mark
-          : Opacity(opacity: TermulInputs.disabled, child: mark),
-      child: TuiRowWords(title: label, note: note, muted: !enabled, wrap: true),
+      mark: ExcludeSemantics(
+        excluding: button,
+        child: enabled
+            ? mark
+            : Opacity(opacity: TermulInputs.disabled, child: mark),
+      ),
+      child: TuiRowWords(
+        title: label,
+        note: note,
+        muted: !enabled,
+        wrap: true,
+        separateNote: button,
+        below: below,
+      ),
     );
   }
 }
@@ -302,13 +330,23 @@ class TuiRowWords extends StatelessWidget {
     super.key,
     required this.title,
     this.note,
+    this.more,
+    this.titleLines = 1,
     this.muted = false,
     this.warning = false,
     this.wrap = false,
+    this.separateNote = false,
+    this.below,
   });
 
   final String title;
   final String? note;
+
+  /// A further quiet line, such as what choosing it does: it wraps.
+  final String? more;
+
+  /// How many lines the name may take before it is cut.
+  final int titleLines;
 
   /// The name of a choice that cannot be made.
   final bool muted;
@@ -319,22 +357,46 @@ class TuiRowWords extends StatelessWidget {
   /// Words too long for the row go on to a next line, rather than end in …
   final bool wrap;
 
+  /// Jeansh: keeps [note] as its own semantics node while hiding [title] and
+  /// [below] from the enclosing button's label.
+  final bool separateNote;
+
+  /// Jeansh: extra content drawn below the words, such as a preview.
+  final Widget? below;
+
   @override
   Widget build(BuildContext context) {
     final p = TermulThemeData.of(context).palette;
-    Text line(String words, TextStyle style) => Text(
+    Text line(String words, TextStyle style, [int? lines = 1]) => Text(
       words,
-      maxLines: wrap ? null : 1,
-      overflow: wrap ? null : TextOverflow.ellipsis,
+      maxLines: wrap ? null : lines,
+      overflow: wrap || lines == null ? null : TextOverflow.ellipsis,
       style: style,
     );
+    final titleLine = line(
+      title,
+      TermulInputs.row(p, muted ? p.muted : p.text),
+      titleLines,
+    );
+    final noteLine = note == null
+        ? null
+        : line(note!, TermulInputs.note(p, warning ? p.yellow : p.muted));
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       mainAxisSize: MainAxisSize.min,
       children: [
-        line(title, TermulInputs.row(p, muted ? p.muted : p.text)),
-        if (note case final note?)
-          line(note, TermulInputs.note(p, warning ? p.yellow : p.muted)),
+        if (separateNote) ExcludeSemantics(child: titleLine) else titleLine,
+        if (noteLine != null)
+          if (separateNote)
+            Semantics(container: true, child: noteLine)
+          else
+            noteLine,
+        if (more case final more?)
+          line(more, TermulInputs.note(p, p.muted), null),
+        if (below case final below?) ...[
+          const SizedBox(height: 4),
+          if (separateNote) ExcludeSemantics(child: below) else below,
+        ],
       ],
     );
   }
@@ -352,6 +414,8 @@ class _ChoiceControl extends StatelessWidget {
     required this.touch,
     this.exclusive = false,
     this.shrink = false,
+    this.button = false,
+    this.excludeSemantics = true,
   });
 
   static double minHeight(bool touch) =>
@@ -372,22 +436,26 @@ class _ChoiceControl extends StatelessWidget {
   /// A radio: ticking one unticks the others.
   final bool exclusive;
   final bool shrink;
+  final bool button;
+  final bool excludeSemantics;
 
   @override
   Widget build(BuildContext context) => Semantics(
     container: true,
+    button: button ? true : null,
     inMutuallyExclusiveGroup: exclusive ? true : null,
     checked: checked,
     mixed: checked == null ? true : null,
     enabled: onTap != null,
     label: label,
-    excludeSemantics: true,
+    excludeSemantics: excludeSemantics,
     onTap: onTap,
     // A card under the row has a ground of its own, which would hide the
     // wash of a hover or of the keyboard.
     child: Material(
       type: MaterialType.transparency,
       child: InkWell(
+        excludeFromSemantics: !excludeSemantics,
         borderRadius: TermulInputs.rowRadius,
         onTap: onTap,
         child: ConstrainedBox(
