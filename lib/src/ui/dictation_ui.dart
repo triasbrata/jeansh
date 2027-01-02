@@ -10,6 +10,7 @@ import 'settings_index.dart';
 import 'settings_page.dart';
 import 'termul/termul_theme.dart';
 import 'termul/tui_button.dart';
+import 'termul/tui_engine_tile.dart';
 import 'termul/tui_menu.dart';
 import 'termul/tui_text.dart';
 import 'termul/tui_tooltip.dart';
@@ -432,72 +433,50 @@ class DictationOptions extends StatelessWidget {
     required this.engines,
     required this.chosen,
     required this.onPick,
+    this.modelStates = const {},
+    this.onDownload,
+    this.onRetry,
+    this.onRemove,
   });
 
   final List<DictationEngine> engines;
   final String? chosen;
   final ValueChanged<DictationEngine> onPick;
 
+  /// Optional download / disk state keyed by [DictationEngine.id] for local
+  /// model engines.
+  final Map<String, TuiEngineModelState> modelStates;
+  final ValueChanged<DictationEngine>? onDownload;
+  final ValueChanged<DictationEngine>? onRetry;
+  final ValueChanged<DictationEngine>? onRemove;
+
   @override
   Widget build(BuildContext context) {
-    final p = TermulThemeData.of(context).palette;
     return Column(
       mainAxisSize: MainAxisSize.min,
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         for (final e in engines)
-          Padding(
-            padding: const EdgeInsets.only(bottom: 8),
-            child: Semantics(
-              inMutuallyExclusiveGroup: true,
-              checked: e.id == chosen,
-              child: Material(
-                color: e.id == chosen ? p.selection : Colors.transparent,
-                shape: RoundedRectangleBorder(
-                  side: BorderSide(color: e.id == chosen ? p.accent : p.border),
-                  borderRadius: BorderRadius.circular(10),
-                ),
-                child: InkWell(
-                  key: ValueKey('dictation-engine-${e.id}'),
-                  onTap: () => onPick(e),
-                  borderRadius: BorderRadius.circular(10),
-                  child: Padding(
-                    padding: const EdgeInsets.all(10),
-                    child: Row(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Icon(
-                          e.id == chosen
-                              ? Icons.radio_button_checked
-                              : Icons.radio_button_unchecked,
-                          size: 16,
-                          color: e.id == chosen ? p.accent : p.dim,
-                        ),
-                        const SizedBox(width: 10),
-                        Expanded(
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              TuiText(e.label, bold: true),
-                              const SizedBox(height: 4),
-                              TuiText(
-                                e.about,
-                                size: 12,
-                                tone: e.leavesDevice
-                                    ? TuiTextTone.yellow
-                                    : TuiTextTone.muted,
-                              ),
-                            ],
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                ),
-              ),
-            ),
-          ),
+          Padding(padding: const EdgeInsets.only(bottom: 8), child: _tile(e)),
       ],
+    );
+  }
+
+  Widget _tile(DictationEngine e) {
+    final modelState = modelStates[e.id];
+    final canPick = modelState == null || modelState.selectable;
+    return TuiEngineTile.choice(
+      key: ValueKey('dictation-engine-${e.id}'),
+      name: e.label,
+      subtitle: e.about,
+      selected: canPick && e.id == chosen,
+      warning: e.leavesDevice,
+      badge: e.leavesDevice ? e.marker : null,
+      modelState: modelState,
+      onTap: canPick ? () => onPick(e) : null,
+      onDownload: onDownload == null ? null : () => onDownload!(e),
+      onRetry: onRetry == null ? null : () => onRetry!(e),
+      onRemove: onRemove == null ? null : () => onRemove!(e),
     );
   }
 }
