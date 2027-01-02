@@ -728,6 +728,7 @@ abstract class DbSession {
         'Its host was deleted. Edit it and pick another.',
       );
     }
+    Future<String> placeNow(String id) async => placeOfChain(id, await hosts());
     final through =
         transport ??
         IsolateTransport(
@@ -736,13 +737,14 @@ abstract class DbSession {
             final url = LiveSession.extractAuthUrl(banner);
             if (url != null) onSignIn?.call(url);
           },
+          onSecret: secretHandler(typed, askSecret, placeNow: placeNow),
         );
     final TerminalSession ssh;
     try {
       ssh = await connectAsking(
         typed,
         askSecret,
-        placeNow: (id) async => placeOfChain(id, await hosts()),
+        placeNow: placeNow,
         () async {
           // As it is now: one edited under a question is asked about again.
           host = await saved() ?? host;

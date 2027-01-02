@@ -224,6 +224,73 @@ StrictModes no
   }
 }
 
+/// A TCP proxy in front of a real sshd, counting how many times the jump host
+/// is dialled and when each connection from the client closes.
+class _JumpProxy {
+  _JumpProxy._(this._server, this._targetPort) {
+    _server.listen((client) {
+      connections++;
+      final closed = Completer<void>();
+      _closed.add(closed);
+      if (!firstAccepted.isCompleted) firstAccepted.complete();
+      Socket.connect('127.0.0.1', _targetPort).then(
+        (upstream) {
+          _sockets
+            ..add(client)
+            ..add(upstream);
+          client.listen(
+            upstream.add,
+            onError: (_) {},
+            onDone: () {
+              upstream.destroy();
+              client.destroy();
+              closedCount++;
+              if (!closed.isCompleted) closed.complete();
+              if (!firstClosed.isCompleted) firstClosed.complete();
+            },
+          );
+          upstream.listen(
+            client.add,
+            onError: (_) {},
+            onDone: () {
+              client.destroy();
+              upstream.destroy();
+              if (!closed.isCompleted) closed.complete();
+            },
+          );
+        },
+        onError: (_) {
+          client.destroy();
+          if (!closed.isCompleted) closed.complete();
+        },
+      );
+    });
+  }
+
+  final ServerSocket _server;
+  final int _targetPort;
+  final _sockets = <Socket>[];
+  final _closed = <Completer<void>>[];
+
+  int get port => _server.port;
+  int connections = 0;
+  int closedCount = 0;
+  final firstAccepted = Completer<void>();
+  final firstClosed = Completer<void>();
+
+  static Future<_JumpProxy> start(int targetPort) async {
+    final server = await ServerSocket.bind(InternetAddress.loopbackIPv4, 0);
+    return _JumpProxy._(server, targetPort);
+  }
+
+  Future<void> stop() async {
+    for (final socket in _sockets) {
+      socket.destroy();
+    }
+    await _server.close();
+  }
+}
+
 /// A keychain that holds a password and will not give it, as a Deny does, and
 /// counts what is written.
 class _Refusing extends InMemorySecretStore {
@@ -408,6 +475,144 @@ void main() {
       expect(await secrets.read(SecretKeys.privateKey('gate')), isNull);
       expect(await secrets.read(SecretKeys.privateKey('box')), isNotNull);
     });
+
+    test('through a jump host, a machine with nothing saved asks while the '
+        'jump host stays connected and reuses it once answered', () async {
+      final proxy = await _JumpProxy.start(server.port);
+      addTearDown(proxy.stop);
+      final jump = host('gate', port: proxy.port);
+      final box = host('box', jump: 'gate');
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setString(
+        'sshbox.hosts.v1',
+        jsonEncode([jump.toJson(), box.toJson()]),
+      );
+      await secrets.write(SecretKeys.privateKey('gate'), server.key('plain'));
+
+      final session = manager.create(box);
+      await session.connect(
+        secrets: secrets,
+        confirmHostKey: (_) async => true,
+        askSecret: (ask) async {
+          asked.add(ask);
+          // Jump host is already open and stays open while the prompt is up.
+          expect(proxy.connections, 1);
+          expect(proxy.closedCount, 0);
+          return SecretAnswer(server.key('plain'));
+        },
+      );
+
+      expect(session.error, isNull);
+      expect(session.isConnected, isTrue);
+      expect(proxy.connections, 1);
+      expect(
+        [for (final ask in asked) (ask.host!.id, ask.via, ask.kind, ask.wrong)],
+        [('box', '', SecretKind.privateKey, false)],
+      );
+    });
+
+    test('through a jump host, a refused typed secret on the target reuses '
+        'the same jump host connection', () async {
+      final proxy = await _JumpProxy.start(server.port);
+      addTearDown(proxy.stop);
+      final jump = host('gate', port: proxy.port);
+      final box = host('box', jump: 'gate');
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setString(
+        'sshbox.hosts.v1',
+        jsonEncode([jump.toJson(), box.toJson()]),
+      );
+      await secrets.write(SecretKeys.privateKey('gate'), server.key('plain'));
+
+      final answers = [
+        SecretAnswer(server.key('stranger')),
+        SecretAnswer(server.key('plain')),
+      ];
+      final session = await connect(box, answers);
+
+      expect(session.error, isNull);
+      expect(session.isConnected, isTrue);
+      expect(proxy.connections, 1);
+      expect(
+        [for (final ask in asked) (ask.host!.id, ask.kind, ask.wrong)],
+        [
+          ('box', SecretKind.privateKey, false),
+          ('box', SecretKind.privateKey, true),
+        ],
+      );
+    });
+
+    test('cancelling at the machine\'s question closes the jump host\'s '
+        'connection', () async {
+      final proxy = await _JumpProxy.start(server.port);
+      addTearDown(proxy.stop);
+      final jump = host('gate', port: proxy.port);
+      final box = host('box', auth: SshAuthMethod.password, jump: 'gate');
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setString(
+        'sshbox.hosts.v1',
+        jsonEncode([jump.toJson(), box.toJson()]),
+      );
+      await secrets.write(SecretKeys.privateKey('gate'), server.key('plain'));
+
+      final session = manager.create(box);
+      await session.connect(
+        secrets: secrets,
+        confirmHostKey: (_) async => true,
+        askSecret: (ask) async {
+          asked.add(ask);
+          expect(proxy.connections, 1);
+          expect(proxy.closedCount, 0);
+          return null;
+        },
+      );
+
+      expect(session.isConnected, isFalse);
+      expect(session.error, 'Connection cancelled.');
+      expect(session.needsSecret, SecretKind.password);
+      expect(asked.single.host!.id, 'box');
+      expect(asked.single.kind, SecretKind.password);
+      await proxy.firstClosed.future.timeout(const Duration(seconds: 5));
+      expect(proxy.connections, 1);
+    });
+
+    test('editing the target while its question is up closes the jump host '
+        'and asks again for the new place', () async {
+      final proxy = await _JumpProxy.start(server.port);
+      addTearDown(proxy.stop);
+      final jump = host('gate', port: proxy.port);
+      final box = host('box', jump: 'gate');
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setString(
+        'sshbox.hosts.v1',
+        jsonEncode([jump.toJson(), box.toJson()]),
+      );
+      await secrets.write(SecretKeys.privateKey('gate'), server.key('plain'));
+
+      final session = manager.create(box);
+      await session.connect(
+        secrets: secrets,
+        confirmHostKey: (_) async => true,
+        askSecret: (ask) async {
+          asked.add(ask);
+          if (asked.length == 1) {
+            final moved = box.copyWith(altHost: 'alt.example');
+            session.host = moved;
+            await prefs.setString(
+              'sshbox.hosts.v1',
+              jsonEncode([jump.toJson(), moved.toJson()]),
+            );
+          }
+          return SecretAnswer(server.key('plain'));
+        },
+      );
+
+      expect(session.error, isNull);
+      expect(session.isConnected, isTrue);
+      await proxy.firstClosed.future.timeout(const Duration(seconds: 5));
+      expect(proxy.connections, 2);
+      expect([for (final a in asked) a.host!.altHost], ['', 'alt.example']);
+    });
   }, skip: _which('sshd') == null || _which('ssh-keygen') == null);
 
   test('a password the server asked about again is not saved', () async {
@@ -423,6 +628,88 @@ void main() {
     await typed.save();
 
     expect(await saved.read(SecretKeys.password('h')), isNull);
+  });
+
+  test('secretHandler returns retry, cancelled, moved, and stop, and '
+      'connectAsking restarts on SecretMovedException', () async {
+    const gate = HostProfile(
+      id: 'gate',
+      label: 'gate',
+      host: 'gate.example',
+      username: 'u',
+    );
+    var box = const HostProfile(
+      id: 'box',
+      label: 'box',
+      host: 'old.example',
+      username: 'u',
+      jumpHostId: 'gate',
+    );
+    Future<String> placeNow(String id) async => placeOfChain(id, [gate, box]);
+
+    final typed = TypedSecrets(InMemorySecretStore());
+    final handler = secretHandler(
+      typed,
+      (ask) async => const SecretAnswer('pw'),
+      placeNow: placeNow,
+    )!;
+    final stopped = SecretException(
+      'Needs its password.',
+      host: box,
+      kind: SecretKind.password,
+      chain: [gate, box],
+    );
+    expect(await handler(stopped), SecretReply.retry);
+    expect(await typed.read(SecretKeys.password('box')), 'pw');
+
+    final cancelHandler = secretHandler(
+      typed,
+      (ask) async => null,
+      placeNow: placeNow,
+    )!;
+    expect(await cancelHandler(stopped), SecretReply.cancelled);
+
+    // A saved secret refused by the server cannot be helped by asking.
+    final savedTyped = TypedSecrets(InMemorySecretStore());
+    final refused = SecretException(
+      'Rejected.',
+      host: box,
+      chain: [gate, box],
+    );
+    final stopHandler = secretHandler(
+      savedTyped,
+      (ask) async => const SecretAnswer('pw'),
+      placeNow: placeNow,
+    )!;
+    expect(await stopHandler(refused), SecretReply.stop);
+
+    // Editing the machine while the question is up drops the answer and
+    // returns moved so connectAsking restarts cleanly.
+    final movedTyped = TypedSecrets(InMemorySecretStore());
+    final movedHandler = secretHandler(
+      movedTyped,
+      (ask) async {
+        box = box.copyWith(host: 'new.example');
+        return const SecretAnswer('old-pw');
+      },
+      placeNow: placeNow,
+    )!;
+    expect(await movedHandler(stopped), SecretReply.moved);
+    expect(await movedTyped.read(SecretKeys.password('box')), isNull);
+
+    // connectAsking catches SecretMovedException and runs again.
+    var runs = 0;
+    final out = await connectAsking(
+      movedTyped,
+      null,
+      placeNow: placeNow,
+      () async {
+        if (++runs == 1) throw const SecretMovedException();
+        return 'ok';
+      },
+    );
+    expect(out, 'ok');
+    expect(runs, 2);
   });
 
   group('a database', () {
