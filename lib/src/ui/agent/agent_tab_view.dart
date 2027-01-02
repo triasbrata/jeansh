@@ -815,11 +815,24 @@ class _AgentTabViewState extends State<AgentTabView>
   void _jumpToPrompt(ChatEntry prompt) {
     final at = _shown.indexOf(prompt);
     if (at < 0 || !_scroll.hasClients) return;
-    ChatEntry? around(int step) {
-      for (var k = at + step; k >= 0 && k < _shown.length; k += step) {
-        if (promptOf(_shown[k]) != null) return _shown[k];
+    ChatEntry? previous;
+    var gap = false;
+    for (var k = at - 1; k >= 0; k--) {
+      if (_shown[k] is ChatHole) {
+        gap = true;
+        break;
       }
-      return null;
+      if (promptOf(_shown[k]) != null) {
+        previous = _shown[k];
+        break;
+      }
+    }
+    ChatEntry? next;
+    for (var k = at + 1; k < _shown.length; k++) {
+      if (promptOf(_shown[k]) != null) {
+        next = _shown[k];
+        break;
+      }
     }
 
     setState(() {
@@ -830,13 +843,14 @@ class _AgentTabViewState extends State<AgentTabView>
     _anchor = null;
     _jump = (entry: prompt, top: null);
     // So that ↑ pressed again on the way goes on from here.
-    final previous = around(-1);
     _pin.value = (
       shown: true,
       pinned: null,
       previous: previous,
-      next: around(1),
-      earlier: previous == null && (_chat?.moreBefore ?? false) ? prompt : null,
+      next: next,
+      earlier: previous == null && (gap || (_chat?.moreBefore ?? false))
+          ? prompt
+          : null,
     );
     _restoring = true;
     _restoreTo(
@@ -856,8 +870,8 @@ class _AgentTabViewState extends State<AgentTabView>
     _lookingBack.value = false;
   }
 
-  /// ↑ where the prompt before [from] is in a page not read yet: the pages are
-  /// read until it is there, and the view goes to it.
+  /// ↑ where the prompt before [from] is in a gap or a page not read yet: it
+  /// is read until the prompt is there, and the view goes to it.
   Future<void> _lookBack(ChatEntry from) async {
     final chat = _chat;
     if (chat == null || _lookingBack.value) return;
@@ -868,11 +882,18 @@ class _AgentTabViewState extends State<AgentTabView>
       final entries = chat.drawn;
       // Gone, with a conversation read anew: there is nothing to go from.
       final at = entries.indexOf(from);
+      ChatHole? hole;
       for (var k = at - 1; k >= 0 && found == null; k--) {
+        if (entries[k] is ChatHole) {
+          hole = entries[k] as ChatHole;
+          break;
+        }
         if (promptOf(entries[k]) != null) found = entries[k];
       }
-      if (found != null || at < 0 || !chat.moreBefore) break;
-      final read = await chat.loadOlder(asked: true);
+      if (found != null || at < 0 || (hole == null && !chat.moreBefore)) break;
+      final read = hole != null
+          ? await chat.fillHole(hole, down: false)
+          : await chat.loadOlder(asked: true);
       if (!mounted || mine != _lookBacks) return;
       if (!read) {
         showToast(
@@ -1948,11 +1969,19 @@ class _AgentTabViewState extends State<AgentTabView>
       _restoreTo(entry, saved.offset, 0, walk: walk);
       return;
     }
+    final mine = _lookBacks;
     unawaited(() async {
       // `u:<uuid>`, with `#n` for a message's later blocks.
       final uuid = id!.substring(2).split('#').first;
       await chat.reveal(uuid);
       if (!mounted || walk != _walk) return;
+      if (mine != _lookBacks) {
+        // Taken while the page was read: where the view is now says whether
+        // new output is followed.
+        _restoring = false;
+        _onScroll();
+        return;
+      }
       final found = chat.entryOfId(id) ?? chat.entryOfUuid(uuid);
       if (found == null) {
         _restoring = false;
