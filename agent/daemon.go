@@ -1840,7 +1840,7 @@ func attachClientMessageToLine(msg *agentpb.AttachClientMessage) ([]byte, bool) 
 
 // ---- CLI entry point -------------------------------------------------------
 
-// cmdDaemon implements `jeansh-agent daemon [install|status|restart|stop] [--sock <path>]`,
+// cmdDaemon implements `jeansh-agent daemon [install|uninstall|status|restart|stop] [--sock <path>]`,
 // either managing the OS background service or running the persistent
 // single-process tab supervisor in the foreground until SIGINT or SIGTERM.
 func cmdDaemon(args []string) int {
@@ -1848,6 +1848,8 @@ func cmdDaemon(args []string) int {
 		switch args[0] {
 		case "install":
 			return cmdDaemonInstall(args[1:])
+		case "uninstall":
+			return cmdDaemonUninstall(args[1:])
 		case "status":
 			return cmdDaemonStatus(args[1:])
 		case "stop":
@@ -1855,7 +1857,7 @@ func cmdDaemon(args []string) int {
 		case "restart":
 			return cmdDaemonRestart(args[1:])
 		default:
-			return fail(2, "daemon: unknown subcommand %q (want install|status|restart|stop)", args[0])
+			return fail(2, "daemon: unknown subcommand %q (want install|uninstall|status|restart|stop)", args[0])
 		}
 	}
 

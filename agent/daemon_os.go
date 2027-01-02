@@ -62,12 +62,14 @@ type daemonStatusTab struct {
 }
 
 type daemonStatusResult struct {
-	Running        bool              `json:"running"`
-	PID            int               `json:"pid"`
-	Version        string            `json:"version"`
-	Socket         string            `json:"socket"`
-	ServiceManager string            `json:"service_manager"`
-	Tabs           []daemonStatusTab `json:"tabs"`
+	Running          bool              `json:"running"`
+	PID              int               `json:"pid"`
+	Version          string            `json:"version"`
+	Socket           string            `json:"socket"`
+	ServiceManager   string            `json:"service_manager"`
+	ServiceInstalled bool              `json:"service_installed"`
+	ServicePath      string            `json:"service_path,omitempty"`
+	Tabs             []daemonStatusTab `json:"tabs"`
 }
 
 type daemonInstallResult struct {
@@ -76,6 +78,14 @@ type daemonInstallResult struct {
 	ServicePath    string `json:"service_path,omitempty"`
 	Socket         string `json:"socket"`
 	Fallback       bool   `json:"fallback,omitempty"`
+}
+
+type daemonUninstallResult struct {
+	Uninstalled    bool   `json:"uninstalled"`
+	WasRunning     bool   `json:"was_running"`
+	ServiceManager string `json:"service_manager"`
+	ServicePath    string `json:"service_path,omitempty"`
+	Socket         string `json:"socket"`
 }
 
 type daemonStopResult struct {
@@ -507,13 +517,25 @@ func (e *daemonServiceEnv) install(ctx context.Context) (*daemonInstallResult, e
 func (e *daemonServiceEnv) status(ctx context.Context) *daemonStatusResult {
 	e.normalize()
 	mgr := e.detectServiceManager(ctx)
+	var servicePath string
+	var serviceInstalled bool
+	switch mgr {
+	case serviceManagerLaunchd:
+		servicePath = launchAgentPath(e.homeDir)
+		serviceInstalled = fileExists(servicePath)
+	case serviceManagerSystemd:
+		servicePath = systemdUnitPath(e.homeDir)
+		serviceInstalled = fileExists(servicePath)
+	}
 	res := &daemonStatusResult{
-		Running:        false,
-		PID:            0,
-		Version:        "",
-		Socket:         e.sockPath,
-		ServiceManager: mgr,
-		Tabs:           []daemonStatusTab{},
+		Running:          false,
+		PID:              0,
+		Version:          "",
+		Socket:           e.sockPath,
+		ServiceManager:   mgr,
+		ServiceInstalled: serviceInstalled,
+		ServicePath:      servicePath,
+		Tabs:             []daemonStatusTab{},
 	}
 
 	pid := readDaemonLockPID(e.lockPath)
@@ -667,6 +689,43 @@ func (e *daemonServiceEnv) restart(ctx context.Context) (*daemonRestartResult, e
 	}, nil
 }
 
+func (e *daemonServiceEnv) uninstall(ctx context.Context) (*daemonUninstallResult, error) {
+	e.normalize()
+	mgr := e.detectServiceManager(ctx)
+	stopRes, err := e.stop(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("stop existing daemon: %w", err)
+	}
+
+	var servicePath string
+	switch mgr {
+	case serviceManagerLaunchd:
+		servicePath = launchAgentPath(e.homeDir)
+		target := fmt.Sprintf("gui/%d/%s", e.uid, launchAgentLabel)
+		_, _ = e.runCmd(ctx, "launchctl", "bootout", target)
+		_, _ = e.runCmd(ctx, "launchctl", "disable", target)
+		if err := os.Remove(servicePath); err != nil && !errors.Is(err, os.ErrNotExist) {
+			return nil, fmt.Errorf("remove LaunchAgent plist: %w", err)
+		}
+
+	case serviceManagerSystemd:
+		servicePath = systemdUnitPath(e.homeDir)
+		_, _ = e.runCmd(ctx, "systemctl", "--user", "disable", "--now", systemdUnitName)
+		if err := os.Remove(servicePath); err != nil && !errors.Is(err, os.ErrNotExist) {
+			return nil, fmt.Errorf("remove systemd unit: %w", err)
+		}
+		_, _ = e.runCmd(ctx, "systemctl", "--user", "daemon-reload")
+	}
+
+	return &daemonUninstallResult{
+		Uninstalled:    true,
+		WasRunning:     stopRes.WasRunning,
+		ServiceManager: mgr,
+		ServicePath:    servicePath,
+		Socket:         e.sockPath,
+	}, nil
+}
+
 // ---- CLI subcommand handlers -----------------------------------------------
 
 func cmdDaemonInstall(args []string) int {
@@ -687,6 +746,31 @@ func cmdDaemonInstall(args []string) int {
 	res, err := env.install(context.Background())
 	if err != nil {
 		return fail(1, "daemon install: %v", err)
+	}
+	return printJSON(res)
+}
+
+func cmdDaemonUninstall(args []string) int {
+	fs := flag.NewFlagSet("daemon uninstall", flag.ContinueOnError)
+	fs.SetOutput(os.Stderr)
+	sockPath := fs.String("sock", "", "path to daemon Unix domain socket")
+	timeout := fs.Duration("timeout", daemonServiceStopTimeout, "maximum time to wait for daemon exit")
+	if err := fs.Parse(args); err != nil {
+		return 2
+	}
+	if fs.NArg() != 0 {
+		return fail(2, "daemon uninstall: unexpected arguments: %v", fs.Args())
+	}
+	env, err := defaultDaemonServiceEnv(*sockPath, "")
+	if err != nil {
+		return fail(1, "daemon uninstall: %v", err)
+	}
+	if *timeout > 0 {
+		env.stopTimeout = *timeout
+	}
+	res, err := env.uninstall(context.Background())
+	if err != nil {
+		return fail(1, "daemon uninstall: %v", err)
 	}
 	return printJSON(res)
 }
